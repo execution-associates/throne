@@ -78,7 +78,8 @@ export class Link {
     prove: (asked: SessionProve) => Promise<PasskeyProof>,
   ): Promise<unknown> {
     const mux = this.mux
-    if (!mux || this.requesting || !this.sharing) throw new Error("Open the machine and try again.")
+    if (!mux || this.requesting || (!this.sharing && action !== "throne_updates"))
+      throw new Error("Open the machine and try again.")
     this.requesting = true
     const ask = (message: Control) =>
       new Promise<Control>((resolve, reject) => {
@@ -100,6 +101,7 @@ export class Link {
         })
         answer = await ask({ t: "owner-proof", proof })
       }
+      if (answer.t === "owner-error" && !this.mux) throw new Lost()
       if (answer.t !== "owner-result")
         throw new Error(String(answer.error ?? "Check the machine and try again."))
       return answer.value
@@ -319,8 +321,8 @@ export class Link {
   /** Everything on the session is over; what is asked from now on waits for the next. */
   private fell() {
     const { mux, session } = this
-    this.ownerReply?.({ t: "owner-error" })
     this.mux = this.session = undefined
+    this.ownerReply?.({ t: "owner-error" })
     if (!mux) return
     this.ready = Promise.withResolvers()
     const all = [...this.live.values()]

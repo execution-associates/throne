@@ -2848,6 +2848,59 @@ and a one-off that fired here in the last hour may fire again. Deploying this
 release again moves each mirrored job back from its `chat_jobs` row, at the
 next time that row holds; check the log for `was not moved` and the Inbox.
 
+## Updating Throne
+
+Settings › Server › Throne updates and `throne update --check` ask for the newest stable
+server release. `throne update` installs it through the running server. The daily check
+uses the public GitHub releases list with a fixed user agent. GitHub's Latest label is for
+the desktop apps. A failed check leaves the previous notes in Settings. Dismissal applies
+to one version. There is no Inbox or push notification.
+
+The runner checks the schedule every minute. `kv.throne_release_updates` keeps the
+chosen weekdays (Sunday is zero), local clock, IANA zone, release information and pending
+attempt across restarts. Automatic updates start off. The default time is 04:00 in the
+machine's zone. `dueDay` in `claude-updates.ts` gives the three-hour window and the day
+it belongs to, even past midnight. Throne waits for herdr-core to report a quiet fleet.
+A failed version waits for a manual retry. Only the owner can install or change the
+schedule. Linked browsers prove each change with a fresh passkey. On a shared machine
+use the paired browser, since guests' programs can reach the local HTTP listener too.
+The HTTP endpoint exposes status to readers. MCP and the assistant have no update action.
+
+A service installation uses `infra/src/update-unit.ts`. The sudoers grant allows one
+exact start command. Systemd runs the root-owned script as the service account with
+`NoNewPrivileges`. All downloads, extraction, version checks, file changes and signals
+use that account. The worker takes the same nonblocking file lock as a deploy. It
+exchanges the whole install directory with a staged sibling in one filesystem operation.
+The command links still point into that directory. Throne and its model gateway restart
+under systemd. The tap and herdr-core continue. A program-only installation takes effect
+on the next start. Source deployments only report updates. The host updates cloud machines.
+
+The release workflow checks out the full history. `scripts/compile-server.ts` records
+the last change to host deployment inputs and the last change affecting migrations.
+A release asset named `throne-host-<commit>` lets the scheduler choose the newest
+compatible release of the same major version. The worker checks the downloaded
+program's own version and history before switching. A changed host setup requires the
+installer. It refreshes the source checkout, then Alchemy reconciles the actual files.
+`infra/host.ts` asks the installed binary for its version before allowing a deploy.
+The checkout and Alchemy state record the last full deploy. They are never edited by
+the updater. Add new host inputs to `hostInputs` alongside their deploy rules.
+
+Every download must match `checksums.txt`. Automatic updates also require a recent
+GitHub CLI (`gh attestation verify` with `--bundle`, `--source-ref`, `--cert-identity`
+and `--deny-self-hosted-runners`) on the worker's PATH. The release workflow signs the
+checksum manifest with GitHub Actions OIDC. The worker checks the supplied Sigstore
+bundle for this repository, workflow and exact tag. Missing tools or evidence stop
+an automatic update. A manual update trusts GitHub's release and its accompanying checksum.
+
+The previous bundle stays beside the installation. A boot during a switch uses the
+saved worker and pending attempt. The worker waits up to 90 seconds for the expected
+version and `/healthz`. Chat and Throne apply numbered SQL steps in separate transactions
+(`packages/chat/server/src/pg.ts`). A failed start may already have committed some of
+them. There are no down migrations, and DBOS also manages its own schema. Automatic
+rollback therefore requires matching migration history. If that history changed,
+inspect `journalctl -u throne -u throne-update` and run the installer with a corrected
+release. Restore the database from a matching backup before attempting a downgrade.
+
 ## Connections
 
 Connections (`packages/ui/src/connections/`) is a place in the sidebar between the Library

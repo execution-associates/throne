@@ -176,6 +176,12 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
   page("connections", "shares", "Shared Pages and Docs", ["Unshare"]),
 
   // Only on a page that can take in more machines (`shown` leaves it out elsewhere).
+  row("server", "updates", "Throne updates", [
+    "Version",
+    "Automatic updates",
+    "Check now",
+    "Update now",
+  ]),
   row("server", "beside", "Your machines", ["Add a machine", "Another Throne", "Main machine"]),
   row("server", "machines", "Machines", ["Add a machine", "ssh target"]),
   row("server", "owner", "Your name", ["First name"]),

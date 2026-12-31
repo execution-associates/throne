@@ -65,6 +65,24 @@ test("asks, and hears the answer; what is asked before the link is up waits for 
   expect(await answer.text()).toBe("POST /api/now")
 })
 
+test("without sharing only the update request can reach the owner channel", async () => {
+  const { link, sessions, asked } = machine()
+  link.unlock()
+  await until(() => link.state.at === "open")
+  const prove = async () => {
+    throw new Error("passkey cancelled")
+  }
+  await expect(link.owner("access_view", {}, prove)).rejects.toThrow(/Open the machine/)
+  const update = link.owner("throne_updates", { action: "check" }, prove)
+  await until(() => asked.some((message) => message.t === "owner"))
+  expect(asked.filter((message) => message.t === "owner")).toEqual([
+    { t: "owner", action: "throne_updates", args: { action: "check" } },
+  ])
+  sessions[0]!.mux.control({ t: "owner-prove", challenge: "challenge", passkey: "key" })
+  await expect(update).rejects.toThrow("passkey cancelled")
+  expect(asked.some((message) => message.t === "owner-proof")).toBe(false)
+})
+
 test("a change under way when the link goes is told as lost, never asked again; a read is", async () => {
   const { link, sessions, asked, state } = machine()
   link.unlock()

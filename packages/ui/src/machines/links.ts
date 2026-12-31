@@ -94,6 +94,12 @@ export const openLinks = async (
           ? (action: string, args: Record<string, unknown>) => link.owner(action, args, prove)
           : undefined
       },
+      ...(prove
+        ? {
+            throneUpdates: (args: Record<string, unknown>) =>
+              link.owner("throne_updates", args, prove),
+          }
+        : {}),
       invite: () => prove && letAnotherIn(link, prove),
       // Whoever locks this page means all that it shows.
       lock: lockAll,

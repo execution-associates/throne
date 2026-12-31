@@ -4,8 +4,8 @@ import { Effect, Schema } from "effect"
 import { request } from "../api.ts"
 import type { MarkKind } from "../ui.ts"
 import { Button } from "../ui/Button.ts"
-import { fieldClass } from "../ui/Field.ts"
-import { Form, FormRow, Hint } from "../ui/FormRow.ts"
+import { UpdateClock } from "./UpdateClock.ts"
+import { Form } from "../ui/FormRow.ts"
 import { Skeleton } from "../ui/Loading.ts"
 import { Intro } from "../ui/Panel.ts"
 import { Switch } from "../ui/Switch.ts"
@@ -256,34 +256,7 @@ export const ClaudeUpdatesPanel = Html.component({
         .attr("aria-label", "When Claude Code updates run")
         .on("submit", M.Submitted(), { preventDefault: true })
         .children(
-          Form(
-            h,
-            FormRow(
-              h,
-              { label: "Time of day", for: h.id("time"), key: "time" },
-              h.input
-                .id(h.id("time"))
-                .class(fieldClass("max-w-24"))
-                .attr("type", "time")
-                .value(model.time)
-                .on("input", ({ value }) => M.EditedTime({ value })),
-              Hint(h, "On a 24-hour clock, in the timezone below."),
-            ),
-            FormRow(
-              h,
-              { label: "Timezone", for: h.id("zone"), key: "zone" },
-              h.input
-                .id(h.id("zone"))
-                .class(fieldClass("max-w-field font-mono"))
-                .attr("autocomplete", "off")
-                .attr("autocapitalize", "none")
-                .attr("spellcheck", "false")
-                .attr("placeholder", "America/Los_Angeles")
-                .value(model.zone)
-                .on("input", ({ value }) => M.EditedZone({ value })),
-              Hint(h, "An IANA name, such as America/Los_Angeles, Europe/Berlin or UTC."),
-            ),
-          ),
+          Form(h, ...UpdateClock(h, model, h.id("time"), h.id("zone"), M.EditedTime, M.EditedZone)),
           h.div.class("flex items-center gap-2").children(
             Button(h, {
               kind: "primary",
