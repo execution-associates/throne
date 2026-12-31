@@ -729,7 +729,10 @@ export const web: Host = {
     who: async () => (await user())?.email ?? null,
     start: async () => {
       const one = await user()
-      if (!one) return toSignIn()
+      if (!one) {
+        toSignIn()
+        return new Promise<never>(() => undefined)
+      }
       await registerBrowser(one)
     },
   },

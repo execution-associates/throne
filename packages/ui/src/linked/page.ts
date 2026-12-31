@@ -72,8 +72,20 @@ export const start = async (host: Host, enrolled?: Chosen) => {
   host.onAnother?.(startAnew)
   // For the browser's other tabs, which hear of it.
   if (host.signIn.at === "here") void host.signIn.who().catch(() => undefined)
-  // Somebody who has a cloud machine needs no other: it is the one this page begins with, unless
-  // this tab had another open.
+  // An explicit add link takes precedence over both a remembered machine and the cloud.
+  if (
+    !enrolled &&
+    host.name === "browser" &&
+    new URL(location.href).searchParams.get("add") === "1"
+  ) {
+    enrolled = await choose(host, null, {
+      adding: true,
+      words: "Back to Machines",
+      press: () => location.replace("/machines"),
+    }).catch(() => undefined)
+    if (!enrolled) return
+    history.replaceState(null, "", location.pathname)
+  }
   const last = sessionStorage.getItem(openKey)
   const given = await host.cloud?.about().catch(() => null)
   const machine =
@@ -154,6 +166,7 @@ export const start = async (host: Host, enrolled?: Chosen) => {
       },
     )
   setAdd(() => {
+    if (host.name === "browser") return location.assign("/open/?add=1")
     void (async () => {
       // The machines' own covers wait until this is done with.
       links.aside(true)

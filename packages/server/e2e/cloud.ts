@@ -106,7 +106,16 @@ export async function run(s: System) {
     }
     return undefined
   }
-  const { relay, page, site, mistakes, go, feedback } = await openInBrowser(s, more, () => frames)
+  // A new browser can add its own machine even with a cloud machine already on the account.
+  cloud.on = true
+  cloud.open = false
+  const { relay, page, site, mistakes, go, feedback } = await openInBrowser(
+    s,
+    more,
+    () => frames,
+    true,
+  )
+  cloud.open = true
   const { vars, pages } = await import("../../cloud/test/outside.ts")
   const { ownAccount } = await import("../../cloud/test/agent.ts")
   const efforts = new Map<string, string | undefined>()
@@ -155,7 +164,6 @@ export async function run(s: System) {
     ) as { ask_id: string }
 
     // Somebody who has one begins with it, and their own machine is beside it, with no tap.
-    cloud.on = true
     await page.evaluate(() => sessionStorage.clear())
     await page.goto(`${site}/open/`)
     await isOpen(page)

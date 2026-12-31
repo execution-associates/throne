@@ -5,9 +5,10 @@ import { joinGuest, setupOrder, web } from "./web.ts"
 
 const query = new URL(location.href).searchParams
 const setup = query.has("prepare") || query.has("enrol")
+const adding = query.get("add") === "1"
 const fragment = location.hash.startsWith("#join=")
   ? location.hash.slice(6)
-  : setup
+  : setup || adding
     ? null
     : sessionStorage.getItem("throne-join")
 if (fragment) {
