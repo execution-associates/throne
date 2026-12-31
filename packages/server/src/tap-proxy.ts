@@ -241,6 +241,11 @@ export function writeTrust(
 const queueLimit = 1024 * 1024
 /** How long the far side of a client that is gone has to take what is left and close. */
 const leftMs = 10_000
+/**
+ * How long a side may take nothing while the other is not read from. That one may be gone by
+ * then: a close is not seen while nothing is read.
+ */
+const stalledMs = 5 * 60_000
 
 /** One side of a piped pair: what it could not take yet waits for its drain. */
 class Side {
@@ -250,7 +255,26 @@ class Side {
   private ended = false
   /** What is written to this side comes from here. */
   source?: Socket<unknown>
-  constructor(private readonly socket: Socket<unknown>) {}
+  private stalled?: ReturnType<typeof setTimeout>
+  constructor(
+    private readonly socket: Socket<unknown>,
+    private readonly stallMs: number = stalledMs,
+  ) {}
+
+  /** The other side is not read from: both are cut off unless something is taken in time. */
+  private wait() {
+    clearTimeout(this.stalled)
+    this.source?.pause()
+    this.stalled = setTimeout(() => {
+      this.socket.terminate()
+      this.source?.terminate()
+    }, this.stallMs).unref()
+  }
+
+  private flow() {
+    clearTimeout(this.stalled)
+    this.source?.resume()
+  }
 
   write(data: Uint8Array) {
     if (this.ended || this.ending) return
@@ -262,7 +286,7 @@ class Side {
     }
     this.queue.push(new Uint8Array(rest))
     this.queued += rest.length
-    if (this.queued > queueLimit) this.source?.pause()
+    if (this.queued > queueLimit) this.wait()
   }
 
   drain() {
@@ -272,12 +296,13 @@ class Side {
       this.queued -= wrote
       if (wrote < next.length) {
         this.queue[0] = next.subarray(wrote)
+        if (wrote > 0 && this.queued > queueLimit) this.wait()
         return
       }
       this.queue.shift()
     }
     if (this.ending) this.finish()
-    else this.source?.resume()
+    else this.flow()
   }
 
   /** Ends it, once what waits for it is written. */
@@ -295,6 +320,7 @@ class Side {
   private finish() {
     if (this.ended) return
     this.ended = true
+    clearTimeout(this.stalled)
     // Read again, should it be waiting on the other side, or its end is never seen.
     this.socket.resume()
     this.socket.end()
@@ -305,7 +331,7 @@ class Side {
     this.ended = true
     this.queue = []
     this.queued = 0
-    this.source?.resume()
+    this.flow()
   }
 }
 
@@ -565,7 +591,9 @@ export function startTap({
   port,
   tap,
   split,
+  stallMs,
 }: {
+  stallMs?: number
   dir: string
   port: number
   tap: Tap
@@ -674,7 +702,7 @@ export function startTap({
     socket: {
       open(socket) {
         socket.data = { head: new Uint8Array(0), early: [], waiting: 0, state: "head" }
-        socket.data.self = new Side(socket as Socket<unknown>)
+        socket.data.self = new Side(socket as Socket<unknown>, stallMs)
       },
       async data(socket, chunk) {
         const client = socket.data
@@ -722,7 +750,7 @@ export function startTap({
           const far = await open(socket, route.host, route.port, decrypt)
           // Gone while it was opening: nothing would ever end the far side.
           if ((client.state as Client["state"]) === "closed") return void far.terminate()
-          client.peer = new Side(far as Socket<unknown>)
+          client.peer = new Side(far as Socket<unknown>, stallMs)
           client.peer.source = socket as Socket<unknown>
           client.self!.source = far as Socket<unknown>
           socket.resume()

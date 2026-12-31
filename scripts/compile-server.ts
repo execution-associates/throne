@@ -58,7 +58,7 @@ const tapMayWait: Waits = {
   since: "0595915c6f9ea4eafc4be8e13d0f07beb8a7a295",
   blobs: {
     "packages/server/src/mask-book.ts": "389729e49a4e4457344063886cc9c01c048aaf28",
-    "packages/server/src/tap-proxy.ts": "7efcb1ca09f139b3cab779f50ce6b18444b660e9",
+    "packages/server/src/tap-proxy.ts": "1857b1f1f94bcff78db36bb236392d4594be329f",
     "packages/server/src/tap.ts": "d397d149844128f3e10068c15aeba862c7fd6284",
   },
 }

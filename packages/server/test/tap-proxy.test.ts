@@ -513,6 +513,63 @@ test.if(hasOpenssl)(
   },
 )
 
+test.if(hasOpenssl)(
+  "a client gone while it was not being read from does not leave its far side open",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "throne-tap-"))
+    let held: Socket<unknown> | undefined
+    let closed = false
+    const far = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: {
+        open: (socket) => {
+          held = socket
+          socket.pause()
+        },
+        data() {},
+        close: () => void (closed = true),
+      },
+    })
+    const free = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } })
+    const port = free.port
+    free.stop(true)
+    const tap = startTap({ dir, port, tap: new Tap(), stallMs: 500 })
+    const chunk = new Uint8Array(1 << 20)
+    let sent = 0
+    const push = (socket: Socket<unknown>) => {
+      while (sent < 128 * chunk.length) {
+        const wrote = socket.write(chunk)
+        if (wrote <= 0) return
+        sent += wrote
+      }
+    }
+    try {
+      const client = await Bun.connect({
+        hostname: "127.0.0.1",
+        port,
+        socket: {
+          data: push,
+          open: (socket) => void socket.write(`CONNECT 127.0.0.1:${far.port} HTTP/1.1\r\n\r\n`),
+          drain: push,
+        },
+      })
+      await Bun.sleep(200)
+      // Closed politely, which is not seen while nothing is read.
+      client.end()
+      await Bun.sleep(1000)
+      held!.resume()
+      for (let i = 0; i < 300 && !closed; i++) await Bun.sleep(10)
+      expect(closed).toBe(true)
+      expect(sent).toBeLessThan(64 * chunk.length)
+    } finally {
+      tap.stop()
+      far.stop(true)
+      await rm(dir, { recursive: true, force: true })
+    }
+  },
+)
+
 test("a small body that unpacks to more than the limit is refused", () => {
   const bomb = Bun.gzipSync(new Uint8Array(1 << 20))
   const body = bomb.buffer as ArrayBuffer
