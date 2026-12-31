@@ -53,7 +53,15 @@ export function releaseEpochs(cwd: string) {
   if (git("rev-parse", "--is-shallow-repository") !== "false") {
     throw new Error("Cannot build a release from a shallow clone.")
   }
-  const log = ["log", "--first-parent", "--diff-merges=first-parent", "-1", "--format=%H"]
+  // --diff-merges alone prints a merge's patch after its hash.
+  const log = [
+    "log",
+    "--first-parent",
+    "--diff-merges=first-parent",
+    "--no-patch",
+    "-1",
+    "--format=%H",
+  ]
   const host = git(...log, "--", ...hostInputs)
   const migration = git(...log, "--", ...schemaInputs)
   if (!/^[a-f0-9]{40}$/.test(host) || !/^[a-f0-9]{40}$/.test(migration)) {
