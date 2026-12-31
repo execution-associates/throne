@@ -79,7 +79,8 @@ const there = new Set(
 /** And of a shell, where the deployment has one for its person's browser. */
 const shells = new Set(["start_terminal", "close_terminal", "send_terminal_keys"])
 /** Its part of throne that others serve here (parts.ts): it is not this file's to refuse. */
-const others = /gateway|_push|^notify$|_access$|_people|bot_person|secret|^(get|update)_settings$/
+const others =
+  /gateway|_quiet_hours$|_push|^notify$|_access$|_people|bot_person|secret|^(get|update)_settings$/
 
 /** Below this many days a deleted agent's conversation is kept, as its old link still resumes it. */
 const keptDays = 30
