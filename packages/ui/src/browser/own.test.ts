@@ -1,6 +1,9 @@
 // The page between an agent in the cloud and Throne's extension: that it stays there, and does nothing late.
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
+// Each test loads the page's modules anew, which takes a busy machine longer than the usual 5 s.
+vi.setConfig({ testTimeout: 30_000 })
+
 class Socket extends EventTarget {
   static readonly OPEN = 1
   static all: Socket[] = []

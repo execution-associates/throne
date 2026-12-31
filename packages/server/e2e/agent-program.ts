@@ -41,7 +41,8 @@ async function hear(input: string) {
   for await (const bytes of recorder.stdout) {
     chunks.push(bytes)
     heard += bytes.length
-    if (heard >= 32_000) {
+    // Two seconds: the first may be silence, while the page is still opening its microphone.
+    if (heard >= 64_000) {
       recorder.kill("SIGTERM")
       break
     }

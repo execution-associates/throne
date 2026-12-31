@@ -820,8 +820,11 @@ test("sign-ins are kept sealed over a browser's end, are the machine's alone, an
 test("one agent has it at a time, no agent gets into the site or within, and no program looks", async () => {
   const one = await does("hold the browser", [
     open("shop.example.org"),
-    () => uses("run_code", { code: "await new Promise((done) => setTimeout(done, 1000))" }),
-    () => uses("browser_read", {}),
+    // It looks again and again: its hold runs out 1.5 s after the last look, however slow the rest is.
+    ...Array.from({ length: 8 }, () => [
+      () => uses("run_code", { code: "await new Promise((done) => setTimeout(done, 300))" }),
+      () => uses("browser_read", {}),
+    ]).flat(),
     () => "Held.",
   ])
   await until(async () => (await answers(one)).length === 1)
