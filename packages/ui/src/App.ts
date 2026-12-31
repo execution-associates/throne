@@ -4429,7 +4429,7 @@ export const App = Html.component({
         }).run(
           // A slash command is the session's own to run, even mid-turn: queued, the
           // mod would hand its words to the model instead.
-          isSessionCommand(model, terminal, text)
+          message.typed === true || isSessionCommand(model, terminal, text)
             ? SendToTerminal.make({
                 terminal: terminal.address,
                 text,

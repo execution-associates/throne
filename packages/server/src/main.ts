@@ -245,6 +245,8 @@ interface Viewer {
   readonly cols: number
   readonly rows: number
   readonly observe: boolean
+  /** Back after a dropped line: herdr-core gives it its size only once it is used. */
+  readonly resumed: boolean
   hc?: HcClient | undefined
   channel?: number | undefined
   /** What arrived from the viewer before the attach answered. */
@@ -2499,6 +2501,7 @@ async function attachViewer(
       cols: viewer.cols,
       rows: viewer.rows,
       observe: viewer.observe,
+      resumed: viewer.resumed,
       display: { cell: [toldCell.width, toldCell.height] },
       history: 2000,
     })
@@ -2541,6 +2544,7 @@ const viewerOf = (url: URL): Viewer | undefined => {
         cols: Number(url.searchParams.get("cols") ?? 80),
         rows: Number(url.searchParams.get("rows") ?? 24),
         observe: url.searchParams.get("observe") === "1",
+        resumed: url.searchParams.get("resumed") === "1",
         early: [],
       }
     : undefined

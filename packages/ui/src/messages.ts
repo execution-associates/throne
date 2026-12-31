@@ -422,7 +422,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedChatImage: {},
   OpenedFeedback: {},
   ClosedFeedback: {},
-  SentChat: { id: Schema.String },
+  /** `typed`: from under its terminal, so it goes into the prompt there, not the chat's queue. */
+  SentChat: { id: Schema.String, typed: Schema.optionalKey(Schema.Boolean) },
   /** A queued message's Edit (back into the box) or Remove, before the agent takes it. */
   ClickedUnqueue: { id: Schema.String, queued: Schema.String, edit: Schema.Boolean },
   /** A queued message taken back for editing: its text goes into the chat's box. */

@@ -2907,14 +2907,16 @@ text field that is sent whole, so dictation and autocorrect work. Beside a Chat
 the field holds the Chat's draft. A modifier is held for one key, locked by a
 second tap and let go by a third; the arrows, Backspace and paging repeat while
 held. The keyboard button types straight into the program instead. While the
-program waits for an answer the field does not send, and the keys still work.
+program waits for an answer the field does not send, and the keys still work: an
+agent's text goes through `send_terminal`, which refuses it then, with the files
+attached in its Chat; a shell's goes on its stream.
 A key is dispatched as a keyboard event on xterm's own field (`touchKeys.ts`),
 so xterm writes it for the mode the program is in, and it never takes the focus.
 
 A terminal has one size, and the screen in use sets it: opening a terminal on a
 screen, or a press, scroll, key or focus there, gives it that screen's size
-(`claim` in `TerminalPane.ts`). A stream that is only rejoined asks for no size,
-so a phone left open does not take it back, and a phone that leaves puts back
+(`claim` in `TerminalPane.ts`). A stream that is only rejoined is attached as
+`resumed`, which herdr-core gives its size only once it is used, so a phone left open does not take it back, and a phone that leaves puts back
 the size it found.
 
 Files is the folder of the agent or of its focused terminal tab (a bot's own

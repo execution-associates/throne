@@ -40,6 +40,7 @@ import {
   SaveUiState,
   SavePane,
   SaveAgentView,
+  SendToTerminal,
   ExchangeDraft,
   LoadSdkStream,
   LoadRemote,
@@ -1588,6 +1589,53 @@ describe("the app", () => {
       assert.strictEqual(s.model.drafts[key], edited)
       assert.strictEqual(s.model.draftTransfers[id], "conflict")
       s.expectNone()
+    }),
+  )
+
+  it.effect("a send from under the terminal that a dialog refuses comes back with its files", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      const id = "t1"
+      const file = {
+        key: "f1",
+        name: "a.png",
+        image: true,
+        state: "sending" as const,
+        sent: 0,
+        size: 1,
+        path: null,
+        error: null,
+      }
+      s.send(
+        AppMessage.ChangedFleet({
+          fleet: fleetOf({
+            ...blocked(id, 100),
+            program: "claude",
+            status: { state: "idle", kind: null, msg: null },
+          }),
+        }),
+      )
+      s.send(AppMessage.UpdatedDraft({ key: "chat:t1", value: "what is wrong here?" }))
+      s.send(AppMessage.ChangedChatFile({ id, file }))
+      s.send(
+        AppMessage.ChangedChatFile({
+          id,
+          file: { ...file, state: "landed", sent: 1, path: "/tmp/a.png" },
+        }),
+      )
+      // Into the prompt there, checked by throne, never the chat's queue.
+      s.send(AppMessage.SentChat({ id, typed: true }))
+      assert.strictEqual(s.model.drafts["chat:t1"], "")
+      s.resolve(
+        SendToTerminal,
+        AppMessage.NotSentChat({
+          id,
+          text: "what is wrong here?",
+          reason: "it is waiting on a dialog; answer that first",
+        }),
+      )
+      assert.strictEqual(s.model.drafts["chat:t1"], "what is wrong here?")
+      assert.strictEqual(s.model.chatFiles[id]?.length, 1)
     }),
   )
 

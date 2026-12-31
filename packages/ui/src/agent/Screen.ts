@@ -51,9 +51,15 @@ const Dock = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
       draft,
       text: toSent(draft, mentionsOf(model, key)),
       blocked: terminal.status?.state === "blocked",
+      files: chats
+        ? (model.chatFiles[idOf(terminal)] ?? []).filter((one) => one.state !== "failed").length
+        : 0,
+      // A shell has no status of its own, and no dialog.
+      by: chats ? "caller" : terminal.status === null ? "stream" : "throne",
     },
     onEmit: {
       Edited: ({ value }) => AppMessage.UpdatedDraft({ key, value }),
+      Sent: () => AppMessage.SentChat({ id: idOf(terminal), typed: true }),
       Took: () => AppMessage.TookDraft({ key }),
     },
   })

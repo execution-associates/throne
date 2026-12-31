@@ -382,13 +382,18 @@ export const AttachTerminal = Mount.makeStream(
             const touch = touchKeyboard()
             /** The size it had as it was opened here, for a phone to put back. */
             let found: { readonly cols: number; readonly rows: number } | undefined
+            /** The widths this screen gave it. */
+            const given = new Set<number>()
             /** Its stream was open here before: another one is a rejoin, not somebody opening it. */
             let opened = false
             /**
              * This screen is being used: the terminal takes its size. Said whether or not it has it
              * already, as what this page knows of that may be old; herdr-core then does nothing.
              */
-            const claim = () => control({ type: "resize", cols: term.cols, rows: term.rows })
+            const claim = () => {
+              given.add(term.cols)
+              control({ type: "resize", cols: term.cols, rows: term.rows })
+            }
             for (const kind of ["wheel", "touchstart", "keydown"])
               node.addEventListener(kind, claim, { capture: true, passive: true })
 
@@ -443,17 +448,18 @@ export const AttachTerminal = Mount.makeStream(
                 socket = undefined
                 previous?.close()
               }
-              // Rejoined with nobody at it, it keeps the size it has: another screen may be in use.
+              // Rejoined with nobody at it, it takes its size only once it is used (herdr-core's
+              // `resumed`): another screen may be in use.
               const quiet =
                 !again &&
                 opened &&
-                args.cols > 0 &&
                 (touch || !document.hasFocus() || !node.contains(document.activeElement))
               const query = new URLSearchParams({
                 t: args.address,
-                cols: String(quiet ? args.cols : term.cols),
-                rows: String(quiet ? args.rows : term.rows),
+                cols: String(term.cols),
+                rows: String(term.rows),
               })
+              if (quiet) query.set("resumed", "1")
               if (watching) query.set("observe", "1")
               const next = termSocket(query)
               next.binaryType = "arraybuffer"
@@ -602,15 +608,12 @@ export const AttachTerminal = Mount.makeStream(
             const reach: TerminalReach = {
               press: (key, modifiers) =>
                 asDock(() => term.textarea && pressOn(term.textarea, key, modifiers)),
-              submit: (text) => {
+              submit: async (text) => {
                 const to = socket
-                const took = asDock(() => term.paste(text))
+                if (!asDock(() => term.paste(text))) return false
+                await new Promise((resolve) => setTimeout(resolve, submitMs))
                 // Not into another stream: what is at the prompt there may be something else.
-                if (took)
-                  setTimeout(() => {
-                    if (to === socket) reach.press("Enter", noModifiers)
-                  }, submitMs)
-                return took
+                return to === socket && reach.press("Enter", noModifiers)
               },
               typing: (on) => {
                 const field = term.textarea
@@ -659,10 +662,14 @@ export const AttachTerminal = Mount.makeStream(
                 current.round === args.round
               const moved = current?.address !== args.address || current?.watching !== args.watching
               current = args
+              // Another screen's size, not one this phone gave it: the one to put back.
+              if (!moved && !watching && args.cols > 0 && !given.has(args.cols))
+                found = { cols: args.cols, rows: args.rows }
               if (same) return
               watching = args.watching
               if (moved) {
                 opened = false
+                given.clear()
                 found =
                   !watching && args.cols > 0 ? { cols: args.cols, rows: args.rows } : undefined
                 withdraw?.()
@@ -719,6 +726,7 @@ export const AttachTerminal = Mount.makeStream(
             /** It was another width meanwhile, whatever it is now. */
             let turned = false
             const resized = term.onResize(({ cols, rows }) => {
+              given.add(cols)
               if (watching || !isLocal(current?.address))
                 return control({ type: "resize", cols, rows })
               turned ||= cols !== width
