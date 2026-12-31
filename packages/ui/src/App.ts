@@ -2013,10 +2013,13 @@ export const App = Html.component({
       // Read at each new @, so a model or a machine just added is there; what was read shows meanwhile.
       return was ? set : set.run(LoadMentionModels.make({ source })).run(LoadMachines.make())
     }
+    /** Sent, with its last words still to come: they are at the prompt, and go from there. */
+    const speaking = (id: string) =>
+      model.chatVoice?.id === id && model.chatVoice.busy && model.chatVoice.sending
     const keepView = (id: string, view: "chat" | "terminal") => {
       if (chatOnly() || model.draftTransfers[id] === "pending") return $.set(model)
       // A phone's terminal has a field of its own under it, with the chat's own draft in it.
-      if (model.narrow || model.chatSending[id]) return saveView(model, id, view)
+      if (model.narrow || model.chatSending[id] || speaking(id)) return saveView(model, id, view)
       const terminal = agentById(world, id)
       const original = toSent(draftOf(model, `chat:${id}`), mentionsOf(model, `chat:${id}`))
       if (
@@ -2056,7 +2059,8 @@ export const App = Html.component({
         terminal.status?.state === "blocked" ||
         voiceOf(terminal) === null ||
         base.draftTransfers[id] === "pending" ||
-        base.chatSending[id]
+        base.chatSending[id] ||
+        speaking(id)
       )
         return undefined
       return {
@@ -4381,7 +4385,10 @@ export const App = Html.component({
       case "LostChatVoice":
         return $.set(
           notice(
-            model,
+            {
+              ...model,
+              chatVoice: model.chatVoice?.id === message.id ? null : model.chatVoice,
+            },
             "Not sent. What you said is still at Claude Code's prompt: look in its Terminal.",
           ),
         )

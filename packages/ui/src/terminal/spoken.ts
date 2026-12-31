@@ -13,7 +13,8 @@ export const promptOnceWritten = async (terminal: string) => {
     const again = await editorDraft(terminal)
     const same = again.ok && again.value.text === read.value.text
     read = again
-    if (same) break
+    // Nothing yet, it may still be on its way.
+    if (same && read.ok && read.value.text.trim() !== "") break
   }
   return read
 }

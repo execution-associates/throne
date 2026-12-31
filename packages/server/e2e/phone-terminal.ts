@@ -315,6 +315,22 @@ export async function run(s: System) {
     )
     await phone.goBack()
     await chatSays("")
+    // So it does when its terminal is looked at meanwhile.
+    await phone.type("textarea[data-chat-draft]", "once more")
+    await phone.tap(".chat-talk")
+    await chatSays("once more Survey the wreath")
+    await phone.tap(".compose-send")
+    await tapText(".pane-switch-item button", "Terminal")
+    await phone.waitForSelector(field, { visible: true })
+    await tapText(".pane-switch-item button", "Chat")
+    await s.until(
+      async () =>
+        JSON.stringify(await s.api(`terminals/${address}/transcript`)).includes(
+          "once more Survey the reef",
+        ),
+      "what was said, sent though its terminal was opened meanwhile",
+    )
+    await chatSays("")
     assert.equal(await bars(), 3)
     const { agentView } = await s.api<{ agentView: Record<string, string> }>("ui-state")
     const views = Object.entries(agentView)

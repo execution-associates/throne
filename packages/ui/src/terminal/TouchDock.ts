@@ -111,7 +111,9 @@ export const DockPresses = Mount.makeStream(
              */
             const enter = async () => {
               if (sending) return
-              if (!talking && !writing()) return report({ key: "enter" })
+              // In a dialog it is the answer.
+              if (node.dataset["blocked"] === "true" || (!talking && !writing()))
+                return report({ key: "enter" })
               sending = true
               report({ sending: true })
               await promptOnceWritten(address).catch(() => undefined)
