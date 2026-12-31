@@ -36,6 +36,7 @@ const installed = () =>
   Object.fromEntries(
     [
       "/usr/local/bin/throne",
+      "/usr/local/bin/herdr-core",
       "/usr/local/bin/mod/.claude-plugin/plugin.json",
       "/usr/local/bin/throne-as-agents",
       "/usr/local/sbin/throne-update-request",
@@ -100,17 +101,44 @@ Bun.serve({
       )
     const [, version, name] = path.match(/^\/v([\d.]+)\/([\w.-]+)$/) ?? []
     if (!version) return new Response("", { status: 404 })
-    const archive = `throne-${version}-linux-x64.tar.gz`
-    const file = Bun.file(`/root/releases/${archive}`)
-    if (!(await file.exists())) return new Response("", { status: 404 })
-    const manifest = `${sha(await file.bytes())}  ${archive}\n`
+    const archives = ["throne-", "throne-core-"].map((kind) => `${kind}${version}-linux-x64.tar.gz`)
+    if (!(await Bun.file(`/root/releases/${archives[0]}`).exists()))
+      return new Response("", { status: 404 })
+    let manifest = ""
+    for (const archive of archives)
+      manifest += `${sha(await Bun.file(`/root/releases/${archive}`).bytes())}  ${archive}\n`
     if (name === "checksums.txt") return new Response(manifest)
     if (name === "checksums.txt.sigstore.json")
       return new Response(`stand-in ${version === forged ? sha("another") : sha(manifest)}`)
-    return name === archive ? new Response(file) : new Response("", { status: 404 })
+    return archives.includes(name!)
+      ? new Response(Bun.file(`/root/releases/${name}`))
+      : new Response("", { status: 404 })
   },
 })
-const [good, broken] = ["13.99.0", "13.99.1"]
+const [good, later, broken] = ["13.99.0", "13.99.5", "13.99.9"]
+/** A terminal of `agents`, and the program in it, which an update must not end. */
+const catPids = () => Bun.spawnSync(["pgrep", "-u", "agents", "-x", "cat"]).stdout.toString().trim()
+const asThrone = (...args: string[]) =>
+  run(
+    "runuser",
+    "-u",
+    "throne",
+    "--",
+    "env",
+    `XDG_RUNTIME_DIR=/run/user/${run("id", "-u", "throne")}`,
+    "herdr-core",
+    ...args,
+  )
+const home = async () => {
+  try {
+    const { machines } = await (await fetch(`${base}/api/machines`)).json()
+    return machines.some(
+      (m: { name: string; state: string }) => m.name === "home" && m.state === "connected",
+    )
+  } catch {
+    return false
+  }
+}
 const manual = async (version: string) => {
   listed = [version]
   assert.equal((await state({ action: "check" }))!.latest, version)
@@ -169,6 +197,10 @@ assert.deepEqual(installed(), start)
 forged = ""
 console.log("a release whose signature is wrong changed nothing")
 
+await wait("the agents machine", home)
+asThrone("run", "--bg", "--no-parent", "--on", "home", "--cwd", "/home/agents", "--", "/bin/cat")
+await wait("its terminal", () => catPids() !== "")
+const terminal = catPids()
 sql("CREATE TABLE kept_by_the_update (word text); INSERT INTO kept_by_the_update VALUES ('here')")
 listed = ["14.0.0", good]
 await state({ action: "check" })
@@ -180,7 +212,10 @@ assert(!now.failed, now.result ?? "")
 assert.equal(now.latest, "14.0.0", "a major waits for the owner")
 assert.equal(sql("SELECT word FROM kept_by_the_update"), "here")
 assert.notDeepEqual(installed(), start)
+assert.equal(catPids(), terminal, "the agents' terminal ended")
+assert(!now.result?.includes("not connected"), now.result ?? "")
 console.log("the schedule updated", first.current, "to", good, "and left the major")
+console.log("the core was replaced and the agents' terminal went on")
 
 const before = installed()
 await manual(broken)
@@ -191,10 +226,28 @@ assert.deepEqual(installed(), before)
 assert.equal(marker(), "f", "the database is the one from before")
 assert.equal(sql("SELECT word FROM kept_by_the_update"), "here")
 assert(!existsSync(journal))
-await wait("its agents machine", async () => {
-  const { machines } = await (await fetch(`${base}/api/machines`)).json()
-  return machines.some(
-    (m: { name: string; state: string }) => m.name === "home" && m.state === "connected",
-  )
-})
-console.log("a release that did not answer was put back whole, database too")
+await wait("its agents machine", home)
+assert.equal(sql("SELECT count(*) FROM pg_database WHERE datname LIKE 'throne\\_%'"), "0")
+assert.equal(catPids(), terminal, "the agents' terminal ended")
+console.log("a release that did not answer was put back whole, database, core and sockets too")
+
+// `agents` break their own core: theirs to do, and it holds no release back.
+const theirs = "/home/agents/.local/bin"
+run("runuser", "-u", "agents", "--", "mkdir", "-p", theirs)
+run(
+  "runuser",
+  "-u",
+  "agents",
+  "--",
+  "sh",
+  "-c",
+  `printf '#!/bin/sh\\nexit 1\\n' > ${theirs}/herdr-core; chmod 755 ${theirs}/herdr-core`,
+)
+await manual(later)
+now = await finished()
+assert(!now.failed, now.result ?? "")
+assert.equal(now.current, later)
+assert(now.result?.includes("agents machine is not connected"), now.result ?? "")
+run("rm", `${theirs}/herdr-core`)
+await wait("the agents machine again", home)
+console.log("a broken core of the agents' own left the release in place, with a warning")

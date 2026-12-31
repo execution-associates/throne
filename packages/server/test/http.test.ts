@@ -238,3 +238,27 @@ test("a split install refuses service environment references before saving or la
     })
   })
 }, 20000)
+
+// The updater already on a two-account machine asks these of each new release.
+test("a split install answers the installed updater without sign-in", async () => {
+  await withoutCore(true, async ({ home }) => {
+    const get = async (path: string) => {
+      const response = await fetch(`http://localhost${path}`, {
+        unix: join(home, "local.sock"),
+      } as RequestInit)
+      expect(response.status, path).toBe(200)
+      return response
+    }
+    expect(await (await get("/api/throne-updates")).json()).toHaveProperty("current")
+    expect(await (await get("/api/throne-updates?switch=1")).json()).toEqual({ ready: false })
+    // Without herdr-core it has no list to give, but it is there and asks for no sign-in.
+    const machines = await fetch("http://localhost/api/machines", {
+      unix: join(home, "local.sock"),
+    } as RequestInit)
+    expect([200, 502]).toContain(machines.status)
+    const health = await fetch("http://localhost/healthz", {
+      unix: join(home, "local.sock"),
+    } as RequestInit)
+    expect([200, 503]).toContain(health.status)
+  })
+})

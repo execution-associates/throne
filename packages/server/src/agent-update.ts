@@ -17,6 +17,8 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statfsSync,
+  statSync,
   writeFileSync,
 } from "node:fs"
 import { dirname, join } from "node:path"
@@ -39,6 +41,7 @@ const journalFile = join(updateFolder, "journal.json")
 const work = join(updateFolder, "work")
 const backup = join(work, "backup")
 const services = ["throne.service", "throne-llm.service"]
+const core = `${bin}/herdr-core`
 const env = { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" }
 
 const tried = (argv: string[], options: { stdin?: number; stdout?: number } = {}) => {
@@ -78,7 +81,7 @@ function put(path: string, content: string | Uint8Array, mode: number) {
 }
 
 /** The paths a release may own. A layout that names another is refused. */
-const owned =
+export const owned =
   /^(\/etc\/systemd\/system\/throne[a-z-]*\.(service|socket)|\/etc\/throne\.nft|\/etc\/sudoers\.d\/throne-[a-z-]+|\/usr\/local\/bin\/throne-as-agents|\/usr\/local\/sbin\/throne-[a-z-]+)$/
 
 export interface Layout {
@@ -141,7 +144,9 @@ interface Journal {
   database: boolean
   files: { path: string; mode: number; existed: boolean }[]
 }
+// The journal is what a boot trusts: what it names is on the disk before it is.
 const writeJournal = (journal: Journal) => {
+  run(["sync"])
   put(journalFile, JSON.stringify(journal), 0o600)
   run(["sync"])
 }
@@ -156,6 +161,7 @@ function keep(from: string, to: string, paths: string[]): Journal {
     return { path, existed, mode: owned.test(path) ? modeOf(path, existed) : 0o644 }
   })
   cpSync(`${bin}/mod`, join(backup, "mod"), { recursive: true, verbatimSymlinks: true })
+  copyFileSync(core, join(backup, "herdr-core"))
   rmSync(join(work, "updater"), { force: true })
   copyFileSync(`${bin}/throne`, join(work, "updater"))
   chmodSync(join(work, "updater"), 0o700)
@@ -166,6 +172,9 @@ const modeOf = (path: string, existed: boolean) =>
 
 /** `agents` can't take a port while its socket is made again: nothing of theirs runs meanwhile. */
 function pause(uid: string): () => void {
+  // Their slice holds what they started themselves, under whatever user id.
+  const slice = `user-${uid}.slice`
+  tried(["systemctl", "freeze", slice])
   const stopped = new Set<number>()
   for (;;) {
     let found = 0
@@ -185,6 +194,7 @@ function pause(uid: string): () => void {
     if (!found) break
   }
   return () => {
+    tried(["systemctl", "thaw", slice])
     for (const pid of stopped) {
       try {
         process.kill(pid, "SIGCONT")
@@ -213,8 +223,11 @@ function apply(before: Map<string, string>, after: LayoutFile[]) {
   if (sockets.length) {
     const resume = pause(account("agents"))
     try {
+      // systemd won't start a socket whose service runs, and a connection that
+      // waits would start it again: each pair stops together.
+      systemctl("stop", ...sockets.flatMap((one) => [one, one.replace(".socket", ".service")]))
       systemctl("enable", ...sockets)
-      systemctl("restart", ...sockets)
+      systemctl("start", ...sockets)
     } finally {
       resume()
     }
@@ -243,7 +256,27 @@ const answers = async (port: number, path: string): Promise<Response | undefined
   }
 }
 
-/** throne of that version, its gateway, its link to `agents` and every socket. */
+const homeConnected = async (): Promise<boolean> => {
+  try {
+    const fleet = (await (await answers(agentPorts.local, "/api/machines"))?.json()) as
+      | { machines: { name: string; state: string }[] }
+      | undefined
+    return !!fleet?.machines.some((one) => one.name === "home" && one.state === "connected")
+  } catch {
+    return false
+  }
+}
+
+/** What to add when the `agents` machine was there before and is not now. It is
+ * theirs to break, so it never decides whether a release stays. */
+async function homeWarning(was: boolean) {
+  if (!was) return ""
+  for (const until = Date.now() + 60_000; Date.now() < until; await Bun.sleep(1000))
+    if (await homeConnected()) return ""
+  return " The agents machine is not connected: check it."
+}
+
+/** throne of that version, its gateway, its own core and every socket. */
 async function healthy(version: string) {
   const until = Date.now() + 90_000
   let good = 0
@@ -252,18 +285,15 @@ async function healthy(version: string) {
       const state = (await (await answers(agentPorts.local, "/api/throne-updates"))?.json()) as
         | { current: string }
         | undefined
-      const fleet = (await (await answers(agentPorts.local, "/api/machines"))?.json()) as
-        | { machines: { name: string; state: string }[] }
-        | undefined
       const gateway = await (await answers(agentPorts.models, "/healthz"))?.text()
       const fine =
         state?.current === version &&
         !!(await answers(agentPorts.local, "/healthz")) &&
-        !!fleet?.machines.some((one) => one.name === "home" && one.state === "connected") &&
+        !!(await answers(agentPorts.local, "/api/machines")) &&
         !!gateway?.startsWith("throne-llm ") &&
-        tried(["systemctl", "is-active", "--quiet", ...services]).ok &&
+        tried(["systemctl", "is-active", "--quiet", "throne-core.service", ...services]).ok &&
         agentSockets.every((one) => tried(["systemctl", "is-active", "--quiet", one]).ok)
-      // Twice in a row: one answer from a program about to fall over is not health.
+      // Three in a row: one answer from a program about to fall over is not health.
       good = fine ? good + 1 : 0
       if (good === 3) return true
     } catch {
@@ -274,26 +304,68 @@ async function healthy(version: string) {
   return false
 }
 
+/** Both cores onto the program now installed. Their terminals are kept by
+ * processes of their own, which go on. */
+function restartCores() {
+  systemctl("restart", "throne-core.service")
+  // `agents` may have broken theirs: not a reason to stop.
+  tried(["runuser", "-u", "agents", "--", `${bin}/throne-as-agents`, `${core} server restart`])
+}
+
 const dump = () => join(work, "database")
+const postgres = (...args: string[]) => ["runuser", "-u", "postgres", "--", ...args]
+const sql = (query: string) =>
+  run(postgres("psql", "-XAtq", "-1", "-v", "ON_ERROR_STOP=1", "-c", query))
+/** throne's own address in Postgres, or the second database's beside it. */
+function address(database?: string) {
+  const url = new URL(process.env.THRONE_DATABASE_URL ?? "")
+  if (database) url.pathname = `/${database}`
+  return url.toString()
+}
+const asThrone = (...args: string[]) => ["runuser", "-u", "throne", "--", ...args]
+
+/** Whether the disks hold the copy and, should it go back, a second database. */
+function room() {
+  const size = Number(sql("SELECT pg_database_size('throne')")) + 256 * 1024 ** 2
+  const folders = [updateFolder, sql("SHOW data_directory")]
+  const need = new Map<number, number>()
+  for (const folder of folders) {
+    const device = statSync(folder).dev
+    need.set(device, (need.get(device) ?? 0) + size)
+  }
+  return folders.every((folder) => {
+    const disk = statfsSync(folder)
+    return disk.bavail * disk.bsize > need.get(statSync(folder).dev)!
+  })
+}
+// As throne, never the superuser: what is in the database is throne's to write,
+// and a restore runs what it says.
 function dumpDatabase() {
   const fd = openSync(dump(), "w", 0o600)
   try {
-    run(["runuser", "-u", "postgres", "--", "pg_dump", "-Fc", "throne"], { stdout: fd })
+    run(asThrone("pg_dump", "-Fc", "-d", address()), { stdout: fd })
     fsyncSync(fd)
   } finally {
     closeSync(fd)
   }
 }
+/** Into a second database, which takes the live one's name only when it is whole. */
 function restoreDatabase() {
-  const postgres = (...args: string[]) => ["runuser", "-u", "postgres", "--", ...args]
-  run(postgres("dropdb", "--if-exists", "--force", "throne"))
-  run(postgres("createdb", "-O", "throne", "throne"))
+  run(postgres("dropdb", "--if-exists", "--force", "throne_restore"))
+  run(postgres("createdb", "-O", "throne", "throne_restore"))
   const fd = openSync(dump(), "r")
   try {
-    run(postgres("pg_restore", "--exit-on-error", "-d", "throne"), { stdin: fd })
+    run(asThrone("pg_restore", "--exit-on-error", "--no-owner", "-d", address("throne_restore")), {
+      stdin: fd,
+    })
   } finally {
     closeSync(fd)
   }
+  run(postgres("dropdb", "--if-exists", "--force", "throne_old"))
+  sql(
+    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'throne'; ALTER DATABASE throne RENAME TO throne_old; ALTER DATABASE throne_restore RENAME TO throne",
+  )
+  run(postgres("dropdb", "--force", "throne_old"))
 }
 
 function replaceMod(from: string) {
@@ -316,36 +388,54 @@ function forget() {
   rmSync(work, { recursive: true, force: true })
 }
 
-/** Back to what the journal kept. Safe to run again from the start at any point. */
-async function restore(journal: Journal, why: string, bad: boolean) {
+/** Back to what the journal kept. Safe to run again from the start at any
+ * point. A step that fails does not keep the later ones, or throne, from running. */
+async function restore(journal: Journal, why: string, bad: boolean, home = false) {
+  const failed: string[] = []
+  const step = (what: string, work: () => void) => {
+    try {
+      work()
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : error)
+      failed.push(what)
+    }
+  }
   tried(["systemctl", "stop", ...services])
-  const before = new Map<string, string>()
-  const after: LayoutFile[] = []
-  journal.files.forEach((file, i) => {
-    if (existsSync(file.path)) before.set(file.path, readFileSync(file.path, "utf8"))
-    if (file.existed)
-      after.push({
-        path: file.path,
-        mode: file.mode,
-        content: readFileSync(join(backup, String(i)), "utf8"),
-      })
+  step("its files", () => {
+    const before = new Map<string, string>()
+    const after: LayoutFile[] = []
+    journal.files.forEach((file, i) => {
+      if (existsSync(file.path)) before.set(file.path, readFileSync(file.path, "utf8"))
+      if (file.existed)
+        after.push({
+          path: file.path,
+          mode: file.mode,
+          content: readFileSync(join(backup, String(i)), "utf8"),
+        })
+    })
+    replaceProgram(join(work, "updater"))
+    replaceMod(join(backup, "mod"))
+    put(core, readFileSync(join(backup, "herdr-core")), 0o755)
+    apply(before, after)
+    restartCores()
   })
-  replaceProgram(join(work, "updater"))
-  replaceMod(join(backup, "mod"))
-  apply(before, after)
-  if (journal.database) restoreDatabase()
+  if (journal.database) step("the database", restoreDatabase)
   run(["sync"])
-  systemctl("restart", ...services)
+  step("its services", () => systemctl("restart", ...services))
   const back = await healthy(journal.from)
+  const left = failed.length ? ` Not put back: ${failed.join(", ")}.` : ""
   report(journal.to, {
     ok: false,
     bad,
-    message: back
-      ? `${why} Restored ${journal.from}.`
-      : `${why} ${journal.from} is back but does not answer. Check the service log.`,
+    message:
+      (back
+        ? `${why} Restored ${journal.from}.`
+        : `${why} ${journal.from} is back but does not answer. Check the service log.`) +
+      left +
+      (await homeWarning(home)),
   })
   // What was kept stays while the old release is not seen to work.
-  if (back) forget()
+  if (back && !failed.length) forget()
   else rmSync(journalFile, { force: true })
 }
 
@@ -363,6 +453,8 @@ async function install(version: string) {
     const uid = account("throne")
     const agents = account("agents")
     layout = checkedLayout(run([join(release, "throne"), "agent-layout", uid, agents]), version)
+    mkdirSync(join(work, "core"))
+    await downloadUpdate(version, join(work, "core"), false, false, false, true)
     for (const [i, file] of layout.files.entries()) {
       if (!file.path.startsWith("/etc/sudoers.d/") && file.path !== "/etc/throne.nft") continue
       const check = join(work, `check-${i}`)
@@ -393,6 +485,17 @@ async function install(version: string) {
       message: "Waiting for agents and jobs to finish.",
     })
   }
+  // A release that may change the database's tables keeps a copy of it, so
+  // that the old one can be put back with it.
+  const schema = layout.build.split(".")[1] !== releaseBuild().split(".")[1]
+  if (schema && !room()) {
+    rmSync(work, { recursive: true, force: true })
+    return report(version, {
+      ok: false,
+      message: "Not enough free disk space to keep a copy of the database. Nothing was changed.",
+    })
+  }
+  const home = await homeConnected()
   const current = new Map<string, string>()
   const old = agentLayout(account("throne"), account("agents"))
   const paths = [...new Set([...old, ...layout.files].map((file) => file.path))]
@@ -401,24 +504,30 @@ async function install(version: string) {
   writeJournal(journal)
   try {
     systemctl("stop", ...services)
-    // A release that may change the database's tables keeps a copy of it, so
-    // that the old one can be put back with it.
-    if (layout.build.split(".")[1] !== releaseBuild().split(".")[1]) {
+    if (schema) {
       dumpDatabase()
       journal.database = true
       writeJournal(journal)
     }
+    const next = readFileSync(join(work, "core", "herdr-core"))
+    const cores = !next.equals(readFileSync(core))
     replaceProgram(join(release, "throne"))
     replaceMod(join(release, "mod"))
+    if (cores) put(core, next, 0o755)
     apply(current, layout.files)
+    if (cores) restartCores()
     run(["sync"])
     systemctl("start", ...services)
-    if (!(await healthy(version))) return restore(journal, `Throne ${version} did not start.`, true)
+    if (!(await healthy(version)))
+      return restore(journal, `Throne ${version} did not start.`, true, home)
   } catch (error) {
     console.error(error instanceof Error ? error.message : error)
-    return restore(journal, `Throne ${version} could not be installed.`, true)
+    return restore(journal, `Throne ${version} could not be installed.`, true, home)
   }
-  report(version, { ok: true, message: `Updated to Throne ${version}.` })
+  report(version, {
+    ok: true,
+    message: `Updated to Throne ${version}.${await homeWarning(home)}`,
+  })
   forget()
 }
 

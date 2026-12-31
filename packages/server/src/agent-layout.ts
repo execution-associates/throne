@@ -3,6 +3,7 @@
 // `throne agent-layout`, so the two never drift apart.
 import llmUnit from "../../../deploy/host/throne-llm.service.in" with { type: "text" }
 import serverUnit from "../../../deploy/host/throne.service.in" with { type: "text" }
+import { socketNote } from "./update-stand-in.ts"
 
 export const bin = "/usr/local/bin"
 const units = "/etc/systemd/system"
@@ -67,7 +68,7 @@ throne ALL=(root) NOPASSWD: /usr/local/sbin/throne-update-request
 ListenStream=127.0.0.1:${port}
 ListenStream=[::1]:${port}
 FreeBind=yes
-[Install]
+${socketNote()}[Install]
 WantedBy=sockets.target
 `,
     )
@@ -97,7 +98,8 @@ table inet throne {
  chain output {
   type filter hook output priority filter; policy accept;
   meta skuid != 0 ip daddr 169.254.169.254 reject
-  meta skuid ${agents} oifname "lo" tcp dport { ${agentPorts.local}, ${agentPorts.access}, 8380, 5432 } reject
+  meta skuid != { 0, ${uid} } oifname "lo" tcp dport { ${agentPorts.local}, 8380 } reject
+  meta skuid ${agents} oifname "lo" tcp dport { ${agentPorts.access}, 5432 } reject
 ${limit(agentPorts.bots)}${limit(agentPorts.models)} }
 }
 `,

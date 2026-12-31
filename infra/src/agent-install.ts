@@ -85,6 +85,9 @@ export async function installAgents() {
       await must(["loginctl", "enable-linger", user])
       await must(["systemctl", "start", `user@${await output(["id", "-u", user])}.service`])
     }
+    // No subordinate ids: nothing of theirs runs as a user the firewall does not know.
+    for (const file of ["/etc/subuid", "/etc/subgid"])
+      if (existsSync(file)) await must(["sed", "-i", "/^agents:/d", file])
     uid = await output(["id", "-u", "throne"])
     const agents = await output(["id", "-u", "agents"])
     // throne signs in over Postgres's Unix socket, where the server knows the

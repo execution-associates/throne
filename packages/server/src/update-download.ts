@@ -42,7 +42,15 @@ async function save(body: ReadableStream<Uint8Array>, path: string, limit: numbe
   }
 }
 
-async function unpack(archive: string, root: string, stage: string, bundle: boolean) {
+const coreFiles = ["herdr-core", "LICENSE", "THIRD-PARTY-NOTICES"]
+
+async function unpack(
+  archive: string,
+  root: string,
+  stage: string,
+  bundle: boolean,
+  core: boolean,
+) {
   const entries = Bun.file(archive)
     .stream()
     .pipeThrough(new DecompressionStream("gzip"))
@@ -68,6 +76,12 @@ async function unpack(archive: string, root: string, stage: string, bundle: bool
     seen.add(name)
     const path = parts.join("/")
     if (directory && (!path || parts[0] === "mod") && !header.size) continue
+    if (core) {
+      if (header.type !== "file" || !coreFiles.includes(path) || !header.size)
+        throw new Error("Unexpected file or link in update archive.")
+      await save(body, join(stage, path), header.size)
+      continue
+    }
     if (
       commands.includes(path) &&
       header.type === "symlink" &&
@@ -92,6 +106,7 @@ async function unpack(archive: string, root: string, stage: string, bundle: bool
     await mkdir(dirname(output), { recursive: true })
     await save(body, output, header.size)
   }
+  if (core) return chmod(join(stage, "herdr-core"), 0o755)
   await chmod(join(stage, "throne"), 0o755)
   if (bundle) {
     if (
@@ -107,13 +122,15 @@ async function unpack(archive: string, root: string, stage: string, bundle: bool
 export class MissingProof extends Error {}
 export class DownloadUnavailable extends Error {}
 
-/** Stage a new executable, or a complete release in an existing empty directory. */
+/** Stage a new executable, or a complete release in an existing empty directory.
+ * `core` is the herdr-core the same signed release carries, staged the same way. */
 export async function downloadUpdate(
   version: string,
   destination: string,
   automatic: boolean,
   bundle = false,
   unverified = false,
+  core = false,
 ): Promise<void> {
   if (!/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(version)) {
     throw new Error("Invalid update version.")
@@ -123,7 +140,7 @@ export async function downloadUpdate(
     throw new Error(`Unsupported update platform ${platform}.`)
   }
   if (
-    bundle &&
+    (bundle || core) &&
     (!(await lstat(destination)).isDirectory() || (await readdir(destination)).length)
   ) {
     throw new Error("The update directory must be empty.")
@@ -132,7 +149,7 @@ export async function downloadUpdate(
     standIn() ||
     (Bun.env.NODE_ENV === "test" ? (process.env.THRONE_TEST_RELEASES ?? releases) : releases)
   const tag = `v${version}`
-  const root = `throne-${version}-${platform}`
+  const root = `throne-${core ? "core-" : ""}${version}-${platform}`
   const archive = `${root}.tar.gz`
   const temp = await mkdtemp(join(dirname(resolve(destination)), ".throne-download-"))
   async function download(name: string, limit: number) {
@@ -181,8 +198,8 @@ export async function downloadUpdate(
       throw new Error("Update checksum mismatch.")
     const stage = join(temp, "stage")
     await mkdir(stage)
-    await unpack(join(temp, archive), root, stage, bundle)
-    if (bundle) await rename(stage, destination)
+    await unpack(join(temp, archive), root, stage, bundle, core)
+    if (bundle || core) await rename(stage, destination)
     else await link(join(stage, "throne"), destination)
   } finally {
     await rm(temp, { recursive: true, force: true })

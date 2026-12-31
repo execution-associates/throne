@@ -69,6 +69,8 @@ jobs:
             rm -rf "$stage/mod/.claude-plugin/types"
             tar -C build -czf "out/throne-${version}-${name}.tar.gz" "throne-${version}-${name}"
           done
+          # herdr-core for machines with two accounts, which update it with throne.
+          bun scripts/core-asset.ts "$version" out
           (cd out && sha256sum *.tar.gz > checksums.txt)
           printf 'digest=%s\n' "$(sha256sum out/checksums.txt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
@@ -135,7 +137,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir out
-          cp install.sh archives/throne-host-* archives/throne-"${GITHUB_REF_NAME#v}"-{linux-x64,linux-arm64,darwin-arm64}.tar.gz out/
+          cp install.sh archives/throne-host-* archives/throne-"${GITHUB_REF_NAME#v}"-{linux-x64,linux-arm64,darwin-arm64}.tar.gz archives/throne-core-"${GITHUB_REF_NAME#v}"-{linux-x64,linux-arm64}.tar.gz out/
           (cd out && sha256sum *.tar.gz > checksums.txt)
           if [[ -n "$PROOF" && "$(sha256sum out/checksums.txt | cut -d' ' -f1)" == "$DIGEST" ]] &&
             base64 -d <<<"$PROOF" > "$RUNNER_TEMP/proof.json"; then

@@ -220,6 +220,25 @@ for (;;) {
 }
 assert.equal(taken, "", "something connected to the TCP port")
 console.log("Postgres came back on its socket alone; agents' listener on 5432 heard nothing")
+// A program running under a user id that is not `agents`, as a rootless
+// container's would, reaches no port of the owner's either.
+for (const file of ["/etc/subuid", "/etc/subgid"])
+  assert(!existsSync(file) || !/^agents:/m.test(readFileSync(file, "utf8")), file)
+const asOther = (port: number) =>
+  Bun.spawnSync([
+    "setpriv",
+    "--reuid=100000",
+    "--regid=100000",
+    "--clear-groups",
+    "curl",
+    "-s",
+    "--max-time",
+    "3",
+    `http://127.0.0.1:${port}/healthz`,
+  ]).exitCode
+assert.equal(asOther(8290), 7, "a subordinate id reached the owner's port")
+assert.notEqual(asOther(8390), 7)
+console.log("a user id that is neither root's nor throne's was refused the owner's port")
 // The agents account may ask root for nothing.
 for (const argv of [
   ["sudo", "-n", "/usr/local/sbin/throne-update-request", "99.0.0"],

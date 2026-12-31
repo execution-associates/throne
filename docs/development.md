@@ -2545,10 +2545,31 @@ and the updater both use. Settings › Server › Throne updates works as on oth
 Throne may ask root for one thing, `throne-update-request <version>`, a version newer than the
 installed one. `throne-update.service` (`agent-update.ts`) fetches that published release,
 requires its signature, asks Throne whether it may switch, and replaces the program, mod,
-units, proxies, firewall rules and launcher. A release with another schema also gets a copy
-of the database first. If Throne, its gateway, the `agents` machine or a socket does not
-answer, all of it is put back, also after a reboot in the middle. herdr-core and Bun are not
-updated. A two-user install made before this has no updater: install the machine anew.
+herdr-core (`throne-core-<version>-<platform>.tar.gz`, `scripts/core-asset.ts`), units, proxies,
+firewall rules and launcher. A release with another schema also gets a copy of the database
+first, which goes back through a second database, as `throne`. If Throne, its gateway, its core
+or a socket does not answer, all of it is put back, also after a reboot in the middle. The
+`agents` machine never decides: when it was connected before and is not after, the result says
+so. Restarting the cores keeps terminals, whose programs are held by processes of their own.
+Bun is not updated. A two-user install made before this has no updater: install it anew.
+
+The updater on a machine is the old release's, so **every later release must keep**:
+
+- ports 8290, 8390, 8381 and 8096, and the four `throne-<role>-proxy.socket` names;
+- on port 8290 without sign-in, `GET /api/throne-updates` (`current`, and `?switch=1` answering
+  `ready`), `GET /api/machines` and `/healthz`;
+- `/healthz` on port 8381 starting `throne-llm `;
+- `throne agent-layout <uid> <uid>` printing `version`, `build` and `files`, each path one
+  that `owned` allows, each mode 0644, 0755 or 0440;
+- the two archive names, with `checksums.txt` and its signature;
+- `/usr/local/lib/throne-update` and `/var/lib/throne-update`, `/etc/throne.env`, and a
+  database named `throne` owned by `throne`.
+
+`agent-machine.test.ts` and `http.test.ts` fail when one changes.
+
+The firewall refuses port 8290 to everyone but root and `throne`, an `ssh -L` login of another
+user included. Access's port, 8096, is refused to `agents` alone, since a tunnel may run as a
+user of its own.
 
 To test it, `scripts/two-user-vm.ts` and `scripts/two-user-update-vm.ts` run in a disposable
 VM. The second needs builds compiled with `THRONE_TEST_STAND_IN` (`update-stand-in.ts`), which

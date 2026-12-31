@@ -1,6 +1,16 @@
+import { readFileSync } from "node:fs"
+import { llmHealth } from "../src/llm-service.ts"
+import { coreArchive } from "../../../scripts/core-asset.ts"
 import { accessListenerWant } from "../src/access-listener.ts"
-import { agentLayout, agentPorts, missingSockets } from "../src/agent-layout.ts"
-import { checkedLayout } from "../src/agent-update.ts"
+import {
+  agentLayout,
+  agentPorts,
+  agentSockets,
+  missingSockets,
+  updateFolder,
+  updateState,
+} from "../src/agent-layout.ts"
+import { checkedLayout, owned } from "../src/agent-update.ts"
 import { join } from "node:path"
 import { expect, test } from "bun:test"
 import { agentLauncher, localWrite, supervisedWork, workParams } from "../src/agent-machine.ts"
@@ -77,7 +87,9 @@ test("a split install's sockets are all four systemd ones, the Access port's amo
     expect(socket).toContain(`ListenStream=127.0.0.1:${port}\n`)
     expect(socket).toContain(`ListenStream=[::1]:${port}\n`)
   }
-  expect(files.get("/etc/throne.nft")).toContain("tcp dport { 8290, 8096, 8380, 5432 } reject")
+  expect(files.get("/etc/throne.nft")).toContain(
+    'meta skuid != { 0, 1001 } oifname "lo" tcp dport { 8290, 8380 } reject',
+  )
   // What the updater accepts from a release is what the release writes.
   const layout = { version: "1.2.3", build: "a.b.c", files: agentLayout("1001", "1002") }
   expect(checkedLayout(JSON.stringify(layout), "1.2.3")).toEqual(layout)
@@ -102,4 +114,35 @@ test("with two accounts Access listens on the port systemd holds, whatever is as
   expect(moved.note).toContain("8096")
   expect(accessListenerWant(split, true, true).at).toBeUndefined()
   expect(accessListenerWant({ THRONE_ACCESS_PORT: "9000" }, true, true).at?.port).toBe(9000)
+})
+
+// The updater already on a machine installs the next release. A change to any
+// of these strands those machines: docs/development.md lists them.
+test("a later release keeps what the installed updater relies on", () => {
+  expect(agentPorts).toEqual({ local: 8290, bots: 8390, models: 8381, access: 8096 })
+  expect(agentSockets).toEqual([
+    "throne-local-proxy.socket",
+    "throne-bots-proxy.socket",
+    "throne-models-proxy.socket",
+    "throne-access-proxy.socket",
+  ])
+  expect([updateFolder, updateState]).toEqual([
+    "/usr/local/lib/throne-update",
+    "/var/lib/throne-update",
+  ])
+  expect(llmHealth("x")).toStartWith("throne-llm ")
+  for (const file of agentLayout("1001", "1002")) {
+    expect(file.path).toMatch(owned)
+    expect([0o644, 0o755, 0o440]).toContain(file.mode)
+  }
+  const root = join(import.meta.dir, "../../..")
+  const printed = Bun.spawnSync(
+    [process.execPath, join(root, "packages/server/src/cli.ts"), "agent-layout", "1", "2"],
+    { env: { PATH: process.env.PATH, HOME: process.env.HOME } },
+  )
+  expect(Object.keys(JSON.parse(printed.stdout.toString()))).toEqual(["version", "build", "files"])
+  expect(coreArchive("1.2.3", "linux-x64")).toBe("throne-core-1.2.3-linux-x64")
+  const workflow = readFileSync(join(root, ".github/workflows/release.yml"), "utf8")
+  expect(workflow).toContain('bun scripts/core-asset.ts "$version" out')
+  expect(workflow).toContain('archives/throne-core-"${GITHUB_REF_NAME#v}"-{linux-x64,linux-arm64}')
 })

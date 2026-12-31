@@ -5,3 +5,8 @@
 declare const THRONE_TEST_STAND_IN: string
 export const standIn = (): string =>
   typeof THRONE_TEST_STAND_IN === "string" ? THRONE_TEST_STAND_IN : ""
+
+// A line a test build adds to each socket unit, so that an update changes them.
+declare const THRONE_TEST_SOCKET: string
+export const socketNote = (): string =>
+  typeof THRONE_TEST_SOCKET === "string" ? `${THRONE_TEST_SOCKET}\n` : ""
