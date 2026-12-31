@@ -17,13 +17,23 @@ const View = Schema.Struct({
   latest: Schema.NullOr(Schema.String),
   notes: Schema.String,
   url: Schema.String,
-  mode: Schema.Literals(["cloud", "source", "service", "legacy", "program", "readonly"]),
+  mode: Schema.Literals([
+    "cloud",
+    "source",
+    "service",
+    "legacy",
+    "program",
+    "readonly",
+    "unsupported",
+  ]),
+  checks: Schema.Boolean,
   enabled: Schema.Boolean,
   days: Schema.Array(Schema.Number),
   time: Schema.String,
   zone: Schema.String,
   dismissed: Schema.NullOr(Schema.String),
   checkingError: Schema.NullOr(Schema.String),
+  unverified: Schema.NullOr(Schema.String),
   verificationError: Schema.NullOr(Schema.String),
   checkedAt: Schema.NullOr(Schema.Number),
   busy: Schema.Boolean,
@@ -44,7 +54,8 @@ export const ThroneUpdatesMessage = UiSchema.TaggedEnum({
   Dismiss: {},
   Ask: {},
   Cancel: {},
-  Update: {},
+  Update: { version: Schema.String, unverified: Schema.Boolean },
+  ToggleChecks: {},
   Toggle: {},
   EditedTime: { value: Schema.String },
   EditedZone: { value: Schema.String },
@@ -124,11 +135,18 @@ export const ThroneUpdatesPanel = Html.component({
   },
   update: {
     Loaded: ($, { view }) => {
-      const { pending, confirming } = $.model
+      const { pending, confirming, view: previous } = $.model
+      const missingProof =
+        (pending === "update" || previous?.busy) &&
+        previous?.latest === view.latest &&
+        view.unverified === view.latest
       return $.evolve({
         view,
         pending: null,
-        confirming: !view.busy && confirming === view.latest ? confirming : null,
+        confirming:
+          view.checks && !view.busy && (missingProof || confirming === view.latest)
+            ? view.latest
+            : null,
         error: null,
         reconnecting: false,
         ...(!$.model.view || pending === "save"
@@ -151,16 +169,28 @@ export const ThroneUpdatesPanel = Html.component({
       ),
     Ask: ($) => $.evolve({ confirming: $.model.view?.latest ?? null }),
     Cancel: ($) => $.evolve({ confirming: null }),
-    Update: ($) => {
-      const version = $.model.confirming
-      return version && version === $.model.view?.latest
-        ? $.evolve({ pending: "update", error: null, confirming: null }).run(
-            post({ action: "update", version }),
-          )
-        : $.model
+    Update: ($, { version, unverified }) => {
+      const { view, pending, confirming } = $.model
+      if (
+        pending ||
+        !view?.checks ||
+        version !== confirming ||
+        version !== view.latest ||
+        unverified !== (version === view.unverified)
+      )
+        return $.model
+      return $.evolve({ pending: "update", error: null, confirming: null }).run(
+        post({ action: "update", version, ...(unverified && { unverified }) }),
+      )
     },
+    ToggleChecks: ($) =>
+      $.evolve({ pending: "save", error: null, confirming: null }).run(
+        post({ action: "save", checks: !$.model.view?.checks }),
+      ),
     Toggle: ($) =>
-      $.evolve({ pending: "save" }).run(post({ action: "save", enabled: !$.model.view?.enabled })),
+      $.evolve({ pending: "save", error: null }).run(
+        post({ action: "save", enabled: !$.model.view?.enabled }),
+      ),
     EditedTime: ($, { value }) => $.evolve({ time: value }),
     EditedZone: ($, { value }) => $.evolve({ zone: value }),
     ToggleDay: ($, { day }) => {
@@ -218,12 +248,19 @@ export const ThroneUpdatesPanel = Html.component({
             error ? ErrorLine(h, error) : Empty(h, "Reading update status…", true),
             error !== null && Button(h, { label: "Try again" }).on("click", M.Ticked()),
           )
-    const { current, latest, mode, enabled } = view
+    const { current, latest, mode, enabled, checks } = view
     const owner = view.owner && (!linked() || !!linkControls()?.throneUpdates)
-    const newer = latest !== null && latest !== current
+    const newer = checks && latest !== null && latest !== current
+    const unverified = newer && view.unverified === latest
     const major = newer && latest.split(".")[0] !== current.split(".")[0]
     const canUpdate = owner && (mode === "service" || mode === "program")
     const canSchedule = canUpdate || (owner && mode === "legacy" && enabled)
+    const automaticHint =
+      checks && view.verificationError && !enabled
+        ? "Try turning on automatic updates again after fixing the problem."
+        : major
+          ? `Throne ${latest} is a major release. Update it by hand.`
+          : "Major releases always wait for you."
     const busy = view.busy || reconnecting || pending === "update"
     const disabled = pending !== null || busy
     if (h.props.note) {
@@ -237,11 +274,10 @@ export const ThroneUpdatesPanel = Html.component({
         canUpdate &&
           !enabled &&
           !view.dismissed &&
-          !view.verificationError &&
           Switch(h, {
             on: false,
             label: "Automatic updates",
-            hint: "Major releases always wait for you.",
+            hint: automaticHint,
             message: M.Toggle(),
             disabled,
           }),
@@ -249,6 +285,7 @@ export const ThroneUpdatesPanel = Html.component({
           .disabled(disabled)
           .on("click", M.Dismiss()),
         error !== null && ErrorLine(h, error),
+        !error && canUpdate && view.verificationError && ErrorLine(h, view.verificationError),
       )
     }
     const progress = reconnecting
@@ -269,13 +306,24 @@ export const ThroneUpdatesPanel = Html.component({
         view.result !== null &&
         (view.failed ? ErrorLine(h, view.result) : Empty(h, view.result, true)),
       error !== null && ErrorLine(h, error),
-      view.checkingError !== null && ErrorLine(h, view.checkingError),
+      owner &&
+        Switch(h, {
+          on: checks,
+          label: "Check for new versions",
+          hint: checks
+            ? "Throne checks GitHub once a day. Turning this off also turns off automatic updates."
+            : "Throne won’t contact GitHub for updates. Turn checks on to install updates.",
+          message: M.ToggleChecks(),
+          disabled,
+        }),
+      checks && view.checkingError !== null && ErrorLine(h, view.checkingError),
       h.div.class("flex flex-wrap items-center gap-2 text-13 text-ink").children(
         `Running Throne ${current}.`,
         newer
           ? `${latest} is available.`
-          : view.checkedAt !== null && !view.checkingError && "Up to date.",
-        view.checkedAt !== null &&
+          : checks && view.checkedAt !== null && !view.checkingError && "Up to date.",
+        checks &&
+          view.checkedAt !== null &&
           h.span
             .class("text-12 text-muted")
             .children(`Checked ${new Date(view.checkedAt).toLocaleString()}`),
@@ -284,7 +332,7 @@ export const ThroneUpdatesPanel = Html.component({
             label: pending === "check" ? "Checking…" : "Check now",
             pending: pending === "check",
           })
-            .disabled(disabled || !!model.confirming)
+            .disabled(!checks || disabled || !!model.confirming)
             .on("click", M.Check()),
       ),
       newer &&
@@ -302,6 +350,7 @@ export const ThroneUpdatesPanel = Html.component({
           .children("Release notes"),
       mode === "source" && Empty(h, "This copy runs from source. Update it from your checkout."),
       mode === "legacy" &&
+        checks &&
         owner &&
         h.div
           .class("flex flex-col gap-2 text-13 text-muted")
@@ -309,6 +358,11 @@ export const ThroneUpdatesPanel = Html.component({
             "Paste this line into a terminal on this machine so the installer can set up the services this release needs.",
             h.code.class("select-all wrap-anywhere").children(installer),
           ),
+      mode === "unsupported" &&
+        Empty(
+          h,
+          "The installer can’t manage this service account name or home path. Update Throne by hand.",
+        ),
       mode === "readonly" &&
         Empty(h, "Throne can check for updates here. Install them where you got Throne."),
       mode === "program" && Empty(h, "Updates take effect the next time you start Throne."),
@@ -317,30 +371,34 @@ export const ThroneUpdatesPanel = Html.component({
         !busy &&
         (model.confirming
           ? Confirm(h, {
-              question:
-                mode === "program"
-                  ? `Install Throne ${latest} for the next start?`
-                  : `Update to Throne ${latest}? Throne will be away for about a minute. Your agents will keep running.`,
-              yes: "Update now",
-              confirm: M.Update(),
+              question: unverified
+                ? `Throne couldn’t verify who built ${latest}. Installing it could run malicious code on this machine. Only continue if you trust this release.`
+                : mode === "program"
+                  ? `Verify and install Throne ${latest} for the next start?`
+                  : `Verify and install Throne ${latest}? Throne will be away for about a minute. Your agents will keep running.`,
+              yes: unverified ? `Install unverified ${latest}` : "Update now",
+              confirm: M.Update({ version: latest, unverified }),
               no: "Cancel",
               cancel: M.Cancel(),
             })
           : Button(h, { kind: "primary", label: "Update now", hook: "self-start" })
               .disabled(disabled)
               .on("click", M.Ask())),
-      canSchedule && view.verificationError && ErrorLine(h, view.verificationError),
+      checks &&
+        canSchedule &&
+        !error &&
+        view.verificationError &&
+        ErrorLine(h, view.verificationError),
       canSchedule &&
         Switch(h, {
-          on: enabled,
+          on: checks && enabled,
           label: "Automatic updates",
-          hint: major
-            ? `Throne ${latest} is a major release. Update it by hand.`
-            : "Major releases always wait for you.",
+          hint: automaticHint,
           message: M.Toggle(),
-          disabled: disabled || !!model.confirming || (!enabled && !!view.verificationError),
+          disabled: !checks || disabled || !!model.confirming,
         }),
       canSchedule &&
+        checks &&
         enabled &&
         h.form
           .class("flex flex-col gap-3 border-t border-line pt-3")
