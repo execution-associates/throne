@@ -2,6 +2,7 @@
 // runs there: the installer writes it and the updater replaces it, both from
 // `throne agent-layout`, so the two never drift apart.
 import llmUnit from "../../../deploy/host/throne-llm.service.in" with { type: "text" }
+import tapUnit from "../../../deploy/host/throne-tap.service.in" with { type: "text" }
 import serverUnit from "../../../deploy/host/throne.service.in" with { type: "text" }
 import { socketNote } from "./update-stand-in.ts"
 
@@ -10,8 +11,17 @@ const units = "/etc/systemd/system"
 const socketProxy = "/usr/lib/systemd/systemd-socket-proxyd"
 
 /** systemd holds each of these, so `agents` can never listen there, not even while throne restarts. */
-export const agentPorts = { local: 8290, bots: 8390, models: 8381, access: 8096 } as const
+export const agentPorts = {
+  local: 8290,
+  bots: 8390,
+  models: 8381,
+  access: 8096,
+  tap: 8380,
+} as const
 export const agentSockets = Object.keys(agentPorts).map((role) => `throne-${role}-proxy.socket`)
+
+/** The authorities `agents` are told to trust: the tap writes them, anyone may read them. */
+export const tapTrust = "/var/lib/throne-tap"
 
 export const updateFolder = "/usr/local/lib/throne-update"
 export const updateState = "/var/lib/throne-update"
@@ -102,9 +112,10 @@ table inet throne {
  chain output {
   type filter hook output priority filter; policy accept;
   meta skuid != 0 ip daddr 169.254.169.254 reject
-  meta skuid != { 0, ${uid} } oifname "lo" tcp dport { ${agentPorts.local}, 8380 } reject
+  meta skuid != { 0, ${uid} } oifname "lo" tcp dport ${agentPorts.local} reject
+  meta skuid != { 0, ${uid}, ${agents} } oifname "lo" tcp dport ${agentPorts.tap} reject
   meta skuid ${agents} oifname "lo" tcp dport { ${agentPorts.access}, 5432 } reject
-${limit(agentPorts.bots)}${limit(agentPorts.models)} }
+${limit(agentPorts.bots)}${limit(agentPorts.models)}${limit(agentPorts.tap)} }
 }
 `,
   )
@@ -141,21 +152,34 @@ WantedBy=multi-user.target
   for (const [name, template] of [
     ["throne", serverUnit],
     ["throne-llm", llmUnit],
+    ["throne-tap", tapUnit],
   ] as const) {
     const text = template
       .replaceAll("@HOME@/.local/share/throne/throne", `${bin}/throne`)
       .replaceAll("@USER@", "throne")
       .replaceAll("@HOME@", "/home/throne")
       .replaceAll("@UID@", uid)
+    // The server wants the tap, so that whatever starts it starts that too.
+    const own = {
+      throne: "Wants=throne-tap.service\n",
+      "throne-llm": "",
+      "throne-tap": "",
+    }[name]
+    // The tap passes agents' connections on: the kernel keeps it off this
+    // machine's own addresses, where the owner API is, but for name lookups.
+    const tap =
+      name === "throne-tap"
+        ? `\nEnvironmentFile=/etc/throne.env\nEnvironment=THRONE_TAP_TRUST_DIR=${tapTrust}\nStateDirectory=throne-tap\nStateDirectoryMode=0755\nUMask=0022\nNoNewPrivileges=yes\nIPAddressDeny=localhost link-local\nIPAddressAllow=127.0.0.53 127.0.0.54`
+        : ""
     service(
       name,
       text
         .replace(
           "[Unit]",
-          `[Unit]\nRequires=throne-boundary.service throne-core.service\nAfter=throne-boundary.service throne-core.service postgresql.service\nConditionPathExists=|!${updateFolder}/journal.json\nConditionPathExists=|${updateGo}`,
+          `[Unit]\nRequires=throne-boundary.service throne-core.service\nAfter=throne-boundary.service throne-core.service postgresql.service\n${own}ConditionPathExists=|!${updateFolder}/journal.json\nConditionPathExists=|${updateGo}`,
         )
         // Room for every connection its proxies pass on.
-        .replace("[Service]", `[Service]\nLimitNOFILE=${files}`),
+        .replace("[Service]", `[Service]\nLimitNOFILE=${files}${tap}`),
     )
   }
   // Runs on request, and after a boot that found an update half done.

@@ -1277,7 +1277,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
    * labelled so, as is every other session that nothing masks (`unmaskedLabel`):
    * its page says so. One on throne's model gateway is masked there. Its base URL stays Anthropic's
    * (Remote Control needs that). Not one on a profile's endpoint, nor one on
-   * another machine, which does not reach this one's loopback.
+   * another machine, which does not reach this one's loopback (the agents'
+   * account of a machine with two is this one's).
    */
   const tapInto = async (
     machine: string | null,
@@ -1288,12 +1289,15 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
   ) => {
     for (const label of ["throne.tap", maskedLabel, unmaskedLabel]) delete labels[label]
     const unmasked = (why: UnmaskedWhy) => void (labels[unmaskedLabel] = why)
+    // The agents of a machine with two accounts reach this one's loopback: their
+    // Claude Code goes through the tap or the gateway as one here does.
     if (
       machine !== null &&
       !(
         isAgentMachine(machine) &&
-        env.ANTHROPIC_BASE_URL &&
-        gatewayUrls(machine).includes(env.ANTHROPIC_BASE_URL)
+        (harness === "claude" ||
+          (env.ANTHROPIC_BASE_URL !== undefined &&
+            gatewayUrls(machine).includes(env.ANTHROPIC_BASE_URL)))
       )
     )
       return unmasked("machine")

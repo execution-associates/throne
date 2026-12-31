@@ -78,7 +78,7 @@ test("only the owner can write to local terminals on a split machine", () => {
   }
 })
 
-test("a split install's sockets are all four systemd ones, the Access port's among them", () => {
+test("a split install's sockets are all systemd ones, the Access port's among them", () => {
   expect(missingSockets(() => true)).toEqual([])
   expect(missingSockets((unit) => unit !== "throne-access-proxy.socket")).toEqual([
     "throne-access-proxy.socket",
@@ -89,9 +89,17 @@ test("a split install's sockets are all four systemd ones, the Access port's amo
     expect(socket).toContain(`ListenStream=127.0.0.1:${port}\n`)
     expect(socket).toContain(`ListenStream=[::1]:${port}\n`)
   }
-  expect(files.get("/etc/throne.nft")).toContain(
-    'meta skuid != { 0, 1001 } oifname "lo" tcp dport { 8290, 8380 } reject',
-  )
+  const nft = files.get("/etc/throne.nft")!
+  expect(nft).toContain('meta skuid != { 0, 1001 } oifname "lo" tcp dport 8290 reject')
+  expect(nft).toContain('meta skuid != { 0, 1001, 1002 } oifname "lo" tcp dport 8380 reject')
+  // The tap passes agents' connections on: the kernel keeps it off this machine.
+  const tap = files.get("/etc/systemd/system/throne-tap.service")!
+  expect(tap).toContain("User=throne\n")
+  expect(tap).toContain("IPAddressDeny=localhost link-local\n")
+  expect(tap).toContain("Environment=THRONE_TAP_TRUST_DIR=/var/lib/throne-tap\n")
+  expect(tap).toContain("StateDirectory=throne-tap\n")
+  expect(tap).toContain("ExecStart=/usr/local/bin/throne tap\n")
+  expect(files.get("/etc/systemd/system/throne.service")).toContain("Wants=throne-tap.service\n")
   // What the updater accepts from a release is what the release writes.
   const layout = { version: "1.2.3", build: "a.b.c", files: agentLayout("1001", "1002") }
   expect(checkedLayout(JSON.stringify(layout), "1.2.3")).toEqual(layout)
@@ -121,12 +129,13 @@ test("with two accounts Access listens on the port systemd holds, whatever is as
 // The updater already on a machine installs the next release. A change to any
 // of these strands those machines: docs/development.md lists them.
 test("a later release keeps what the installed updater relies on", () => {
-  expect(agentPorts).toEqual({ local: 8290, bots: 8390, models: 8381, access: 8096 })
+  expect(agentPorts).toEqual({ local: 8290, bots: 8390, models: 8381, access: 8096, tap: 8380 })
   expect(agentSockets).toEqual([
     "throne-local-proxy.socket",
     "throne-bots-proxy.socket",
     "throne-models-proxy.socket",
     "throne-access-proxy.socket",
+    "throne-tap-proxy.socket",
   ])
   expect([updateFolder, updateState]).toEqual([
     "/usr/local/lib/throne-update",
@@ -175,7 +184,7 @@ test("a herdr-core that can't be had leaves the release without both, after thre
 
 test("a half-done update holds throne and its gateway, a finished one holds nothing", () => {
   const files = new Map(agentLayout("1001", "1002").map((file) => [file.path, file.content]))
-  for (const unit of ["throne", "throne-llm"]) {
+  for (const unit of ["throne", "throne-llm", "throne-tap"]) {
     const text = files.get(`/etc/systemd/system/${unit}.service`)!
     // Either is enough: no journal, or the updater's own word since this boot.
     expect(text).toContain(`ConditionPathExists=|!${updateFolder}/journal.json\n`)

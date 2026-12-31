@@ -969,7 +969,8 @@ export class Bots {
     if (viaTap) labels["throne.tap"] = "1"
     // Nothing hides the secrets from its model: its page says so, and why (unmaskedLabel).
     const unmasked = (): UnmaskedWhy | "masked" | null => {
-      if (machine) return "machine"
+      // Claude Code in the agents' account of a machine with two is masked as one here is.
+      if (machine && !(isAgentMachine(machine) && harness === "claude")) return "machine"
       if (harness === "omp") return isThroneOmpModel(spec.model ?? "") ? "masked" : "omp"
       const base = profileEnv.ANTHROPIC_BASE_URL
       if (base !== undefined)

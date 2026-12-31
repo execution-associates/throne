@@ -1,11 +1,13 @@
 import { expect, spyOn, test } from "bun:test"
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
+import type { Socket } from "bun"
 import { MaskBook } from "../src/mask-book.ts"
 import { Tap } from "../src/tap.ts"
 import { ensureCertificates, routeOf, startTap } from "../src/tap-proxy.ts"
+import { remoteAddresses } from "../src/tap-split.ts"
 
 test("a CONNECT names where its tunnel goes", () => {
   expect(routeOf("CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: x\r\n\r\n")).toEqual({
@@ -286,6 +288,122 @@ test.if(hasOpenssl)(
       tap.stop()
       upstream.stop(true)
       await rm(dir, { recursive: true })
+    }
+  },
+)
+
+test("with two accounts, nothing that answers with this machine's own address is connected to", async () => {
+  const to = (...addresses: string[]) => remoteAddresses("a.name", async () => addresses)
+  const own = Object.values(networkInterfaces())
+    .flat()
+    .map((one) => one!.address)
+  for (const address of ["127.0.0.1", "127.8.9.1", "0.0.0.0", "::", "::1", "0:0:0:0:0:0:0:1"]) {
+    expect(await to(address)).toBeUndefined()
+  }
+  for (const address of ["::ffff:127.0.0.1", "169.254.169.254", "fe80::1%lo", ...own]) {
+    expect(await to(address)).toBeUndefined()
+  }
+  // One of several is enough, and a name that answers with nothing is nowhere to go.
+  expect(await to("203.0.113.7", "127.0.0.1")).toBeUndefined()
+  expect(await to()).toBeUndefined()
+  expect(await to("203.0.113.7", "2001:db8::7")).toEqual(["203.0.113.7", "2001:db8::7"])
+  // As the system writes them, short forms and names of its own included.
+  for (const host of ["localhost", "127.1", "2130706433", "::1"]) {
+    expect(await remoteAddresses(host)).toBeUndefined()
+  }
+})
+
+test.if(hasOpenssl)(
+  "with two accounts the tap takes systemd's connections on a socket, and is no way to this machine",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "throne-tap-"))
+    const trust = await mkdtemp(join(tmpdir(), "throne-trust-"))
+    const socket = join(dir, "proxy.sock")
+    let reached = 0
+    const owner = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response(`${++reached}`),
+    })
+    const anthropic = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (request) => new Response(await request.text()),
+    })
+    const book = new MaskBook()
+    book.set([{ name: "KEY", value: "a-secret-value" }], {})
+    const tap = startTap({
+      dir,
+      port: 8380,
+      tap: new Tap(`http://127.0.0.1:${anthropic.port}`, undefined, book),
+      split: { socket, trust },
+    })
+    // What systemd-socket-proxyd does: a port whose bytes go to the socket.
+    const port = Bun.listen<{ far?: Socket<unknown>; early: Uint8Array[] }>({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: {
+        async open(near) {
+          near.data = { early: [] }
+          near.data.far = await Bun.connect({
+            unix: socket,
+            socket: { data: (_far, chunk) => void near.write(chunk), close: () => near.end() },
+          })
+          for (const early of near.data.early) near.data.far.write(early)
+        },
+        data(near, chunk) {
+          if (near.data.far) near.data.far.write(chunk)
+          else near.data.early.push(new Uint8Array(chunk))
+        },
+        close: (near) => void near.data.far?.end(),
+      },
+    })
+    const proxy = `http://127.0.0.1:${port.port}`
+    /** The status line of one request written to the proxy as it is. */
+    const raw = (head: string) =>
+      new Promise<string>((resolve, reject) => {
+        let got = ""
+        void Bun.connect({
+          hostname: "127.0.0.1",
+          port: port.port,
+          socket: {
+            open: (one) => void one.write(head),
+            data: (one, chunk) => {
+              got += chunk.toString()
+              one.end()
+            },
+            close: () => resolve(got),
+          },
+        }).catch(reject)
+      })
+    try {
+      // The authorities are where another account can read them, the keys are not.
+      expect(readFileSync(join(trust, "trust.pem"), "utf8")).toContain("BEGIN CERTIFICATE")
+      expect(statSync(socket).mode & 0o777).toBe(0o600)
+      expect(await raw("GET /healthz HTTP/1.1\r\n\r\n")).toContain("\r\n\r\nthrone-tap ")
+      for (const host of ["127.0.0.1", "localhost", "[::1]", "0.0.0.0", "127.1"]) {
+        const at = `${host}:${owner.port}`
+        expect(await raw(`CONNECT ${at} HTTP/1.1\r\n\r\n`)).toStartWith("HTTP/1.1 403")
+        expect(await raw(`GET http://${at}/api/secrets HTTP/1.1\r\n\r\n`)).toStartWith(
+          "HTTP/1.1 403",
+        )
+      }
+      expect(reached).toBe(0)
+      // Anthropic is still decrypted and masked, behind a socket of the tap's own.
+      const answer = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        body: "it is a-secret-value",
+        proxy,
+        tls: { ca: readFileSync(join(trust, "trust.pem"), "utf8") },
+      } as RequestInit)
+      expect(await answer.text()).toBe("it is ⟨secret KEY⟩")
+    } finally {
+      tap.stop()
+      port.stop(true)
+      await owner.stop(true)
+      await anthropic.stop(true)
+      await rm(dir, { recursive: true, force: true })
+      await rm(trust, { recursive: true, force: true })
     }
   },
 )

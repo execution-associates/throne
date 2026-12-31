@@ -42,7 +42,7 @@ const request = join(updateFolder, "request")
 const journalFile = join(updateFolder, "journal.json")
 const work = join(updateFolder, "work")
 const backup = join(work, "backup")
-const services = ["throne.service", "throne-llm.service"]
+const services = ["throne.service", "throne-llm.service", "throne-tap.service"]
 const core = `${bin}/herdr-core`
 const env = { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" }
 
@@ -328,7 +328,7 @@ async function homeWarning(was: boolean) {
   return " The agents machine is not connected: check it."
 }
 
-/** throne of that version, its gateway, its own core and every socket. */
+/** throne of that version, its gateway, its tap, its own core and every socket. */
 async function healthy(version: string) {
   const until = Date.now() + 90_000
   let good = 0
@@ -338,11 +338,13 @@ async function healthy(version: string) {
         | { current: string }
         | undefined
       const gateway = await (await answers(agentPorts.models, "/healthz"))?.text()
+      const tap = await (await answers(agentPorts.tap, "/healthz"))?.text()
       const fine =
         state?.current === version &&
         !!(await answers(agentPorts.local, "/healthz")) &&
         !!(await answers(agentPorts.local, "/api/machines")) &&
         !!gateway?.startsWith("throne-llm ") &&
+        !!tap?.startsWith("throne-tap ") &&
         tried(["systemctl", "is-active", "--quiet", "throne-core.service", ...services]).ok &&
         agentSockets.every((one) => tried(["systemctl", "is-active", "--quiet", one]).ok)
       // Three in a row: one answer from a program about to fall over is not health.
