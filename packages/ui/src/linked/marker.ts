@@ -14,11 +14,25 @@ export const carried = (): boolean => inClaude() || linked()
 /** Whether the machine in front is a cloud machine, which the site runs. */
 export const inCloud = (): boolean => linkControls()?.cloud === true
 
+export interface Said {
+  readonly text: string
+  /** The kind of page it was written on, such as "settings": never what was on it. */
+  readonly page: string
+  readonly version: string
+}
+export type Feedback = (said: Said) => Promise<string | null>
+
 /** What the linked page itself can do, for the rows in Settings that offer it. */
 export interface LinkControls {
   readonly name: "app" | "browser"
   /** The one in front is a cloud machine, which the site opens and not a key of this browser's. */
   readonly cloud?: true
+  /**
+   * Sends feedback to the site that served this page, with the site's own
+   * session and not by way of a machine. Answers why it did not get there, or null. Only a page
+   * that a site served has one: not the desktop app's, and not throne's own.
+   */
+  readonly feedback?: Feedback
   /** Lets another browser or phone in, from here. */
   readonly invite?: () => void
   readonly lock: () => void

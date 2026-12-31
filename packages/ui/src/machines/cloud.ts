@@ -261,6 +261,7 @@ export const openCloud = (
     setLinkControls({
       name: "browser",
       cloud: true,
+      ...(host.feedback ? { feedback: (said) => host.feedback!(said, id) } : {}),
       lock: on.lock,
       times: () => times,
       setTimes: async (next) => {

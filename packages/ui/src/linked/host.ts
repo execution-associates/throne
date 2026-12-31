@@ -1,6 +1,7 @@
 // What the page needs from wherever it runs: the desktop app, which keeps the keys in its own
 // part (app.ts), or an ordinary browser, where the page holds them as far as a page can (web.ts).
 import type { AssistantLevel, PasskeyProof, SessionProve, Times } from "@throne/link/talk"
+import type { Said } from "./marker.ts"
 import type { OpenSession } from "./wire.ts"
 
 /** In sessionStorage: the request of an assistant's that went to the passkey and is not answered yet. */
@@ -112,6 +113,8 @@ export interface Host {
   readonly seen: () => Promise<ReadonlyArray<Seen>>
   /** Goes to a page of the site's: `path` is one there, and never another site's. */
   readonly visit: (path: string) => unknown
+  /** Directly to the site, identifying a cloud machine when one is in front. */
+  readonly feedback?: (said: Said, cloudId?: string) => Promise<string | null>
   readonly forget: (id: string) => Promise<unknown>
   readonly holdUpdates?: (hold: boolean) => Promise<unknown>
   readonly pair: (typed: string) => Promise<{ name: string; words: ReadonlyArray<string> }>

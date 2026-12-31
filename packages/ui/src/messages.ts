@@ -420,6 +420,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledChatItem: { key: Schema.String },
   OpenedChatImage: { src: Schema.String },
   ClosedChatImage: {},
+  OpenedFeedback: {},
+  ClosedFeedback: {},
   SentChat: { id: Schema.String },
   /** A queued message's Edit (back into the box) or Remove, before the agent takes it. */
   ClickedUnqueue: { id: Schema.String, queued: Schema.String, edit: Schema.Boolean },

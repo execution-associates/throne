@@ -2,7 +2,7 @@
 // Cloudflare's runtime, the real page. The site here lets its one person in; who may is the site's.
 import assert from "node:assert/strict"
 import { as, base, begin, over } from "../../cloud/test/running.ts"
-import { isOpen, openInBrowser, press, shows } from "./link-browser.ts"
+import { isOpen, openInBrowser, press, sayToSite, shows } from "./link-browser.ts"
 import { installCli, installThrone, type System } from "./system.ts"
 
 const whose = "account-ada-1"
@@ -29,6 +29,8 @@ export async function run(s: System) {
   const more = async (request: Request, url: URL) => {
     const { pathname, search } = url
     // Each names the machine that it means, and gets to no other.
+    if (pathname === "/api/feedback" && request.headers.get("throne-machine") !== "c_ada0000001")
+      return no("another_machine", 409)
     if (/^\/(m\/cloud\/|api\/cloud\/(touch|lock|times)$)/.test(pathname)) {
       const names = request.headers.get("throne-machine") ?? url.searchParams.get("throne-machine")
       if (names !== "c_ada0000001") return no("another_machine", 409)
@@ -87,7 +89,7 @@ export async function run(s: System) {
     }
     return undefined
   }
-  const { relay, page, site, mistakes, go } = await openInBrowser(s, more, () => frames)
+  const { relay, page, site, mistakes, go, feedback } = await openInBrowser(s, more, () => frames)
   await begin({ SITE: site, PAGES: "apart" })
   frames = base.replace("127.0.0.1", "localhost")
   const ada = as(whose)
@@ -116,6 +118,9 @@ export async function run(s: System) {
       { timeout: 30_000 },
     )
     await shows(page, "Paint the buoy red?")
+
+    // On a cloud machine too, what is said to the site goes to the site.
+    await sayToSite(page, feedback)
 
     // What is asked there is answered there.
     await page.waitForFunction(

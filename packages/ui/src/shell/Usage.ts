@@ -1,4 +1,5 @@
-import { inCloud } from "../linked/marker.ts"
+import { inCloud, linkControls } from "../linked/marker.ts"
+import { Button } from "../ui/Button.ts"
 import { Tide } from "../spindrift/Tide.ts"
 import type { Html } from "effect/ui/html"
 import type { HostStats, HostTopList, UsageLimit, UsageProvider } from "../domain/world.ts"
@@ -481,5 +482,15 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
             .class("usage-machine max-w-pins truncate-1 normal-case tracking-normal text-strong")
             .children(model.world.front?.name ?? ""),
         model.world.host !== null && Host(h, model.world.host, model.now, model.tip),
+        // Feedback goes directly to the site (Feedback.ts).
+        linkControls()?.feedback !== undefined &&
+          Button(h, {
+            kind: "icon",
+            icon: "feedback",
+            hook: "usage-feedback",
+            ariaLabel: "Send feedback",
+          })
+            .attr("title", "Send feedback")
+            .on("click", AppMessage.OpenedFeedback()),
       ),
     )
