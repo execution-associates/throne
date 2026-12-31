@@ -191,12 +191,45 @@ export async function run(s: System) {
     await phone.tap(".dock-talk")
     await Bun.sleep(700)
     assert.equal(await talking(), "true")
-    await drawnNote(phone, "It isn't listening")
+    await drawnNote(phone, "isn't listening")
     assert.equal(await talking(), "false")
     assert.notEqual(
       await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.inputMode),
       "text",
     )
+
+    // Heard by an agent that listens, what was said is at its prompt.
+    const say = async (button: string, status: string) => {
+      await phone.tap(button)
+      await phone.waitForFunction(
+        (at) => document.querySelector(at)?.textContent?.includes("Recording"),
+        {},
+        status,
+      )
+      await Bun.sleep(600)
+      await phone.tap(button)
+    }
+    await desk.mouse.click(...(await middle(desk)))
+    await desk.keyboard.type("VOICE ON")
+    await desk.keyboard.press("Enter")
+    await drawn(phone, "Listening from now on")
+    await touchScreen()
+    await isNarrow("the phone's width to talk in")
+    await say(".dock-talk", ".xterm-note")
+    // What is sent from the field after it goes with it, in one message.
+    await phone.focus(field)
+    // The 1 the dialog did not take.
+    await phone.keyboard.press("Backspace")
+    await phone.type(field, "and the quay")
+    await phone.tap(".dock-send")
+    await s.until(
+      async () =>
+        JSON.stringify(await s.api(`terminals/${address}/transcript`)).includes(
+          "Survey the reef and the quay",
+        ),
+      "what was said and what was typed, in one message",
+    )
+    await say(".dock-talk", ".xterm-note")
 
     // The phone's stream dropped and rejoined: the desk keeps its size.
     await desk.mouse.click(...(await middle(desk)))
@@ -216,10 +249,18 @@ export async function run(s: System) {
     await phone.type(field, "later")
     await tapText(".pane-switch-item button", "Chat")
     await isWide("the size the phone found")
-    assert.match(
-      await phone.$eval("textarea[data-chat-draft]", (one) => (one as HTMLTextAreaElement).value),
-      /later$/,
-    )
+    // What was typed and what was said are both in the Chat, and its own microphone adds to them.
+    const chatSays = (words: string) =>
+      phone.waitForFunction(
+        (text) =>
+          document.querySelector<HTMLTextAreaElement>("textarea[data-chat-draft]")?.value === text,
+        {},
+        words,
+      )
+    await chatSays("later Survey the reef")
+    await say(".chat-talk", ".chat-talking")
+    await chatSays("later Survey the reef Survey the reef")
+    assert.equal(await phone.$(".chat-talking"), null)
     assert.equal(await bars(), 3)
     const { agentView } = await s.api<{ agentView: Record<string, string> }>("ui-state")
     const views = Object.entries(agentView)

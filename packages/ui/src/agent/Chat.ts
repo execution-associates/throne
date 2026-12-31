@@ -42,7 +42,15 @@ import {
   throneMentions,
   withoutLinks,
 } from "../domain/mentions.ts"
-import { inCloud, type AppModel, type ChatFile, chatOnly, draftOf, mentionsOf } from "../model.ts"
+import {
+  inCloud,
+  type AppModel,
+  type ChatFile,
+  chatOnly,
+  draftOf,
+  mentionsOf,
+  voiceOf,
+} from "../model.ts"
 import { loadHarnesses, loadOmpModels } from "../client.ts"
 import { AgentCard, AskCard } from "../now/Cards.ts"
 import { OwnChromeChatLine } from "../now/OwnChromeLine.ts"
@@ -61,6 +69,7 @@ import { type AppRoute, agentRoute, href } from "../routes.ts"
 import { Icon, type IconName } from "../icons.ts"
 import { Plus } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
+import { ChatVoice } from "./ChatVoice.ts"
 import { cx } from "../ui/cx.ts"
 import { MentionList, mentionListId, ScrollsWithField, Words } from "../ui/Mentions.ts"
 import { livePrompt, onScreen, type ShownBlock, type SdkLive } from "../domain/sdk.ts"
@@ -1892,6 +1901,8 @@ export const ChatView = (
   const drawn = draftSegments(draft, mentionsOf(model, key))
   const chips = drawn.some((one) => typeof one !== "string")
   const mentions = mentionRows(model, terminal, key)
+  const voice = voiceOf(model, terminal)
+  const talking = model.chatVoice?.id === id ? model.chatVoice : null
   const picked = Math.min(model.mention?.index ?? 0, mentions.length - 1)
   /** What a key does while the @ list is up, or at a chip's end. */
   const mentionKey = (press: Html.KeyPayload): AppMessage | undefined => {
@@ -2185,6 +2196,13 @@ export const ChatView = (
               onHighlight: (index) => AppMessage.HighlightedMention({ index }),
               onPick: (mention) => AppMessage.PickedMention({ id, mention }),
             }),
+          talking !== null &&
+            talking.status !== "" &&
+            h.p
+              .key("talking")
+              .class("chat-talking mb-2 text-13 text-strong")
+              .attr("role", "status")
+              .children(talking.status),
           OwnChromeChatLine(h, model, terminal),
           files.length > 0 && ChatFiles(h, id, terminal.address, files),
           // What is queued for the agent and not yet taken: each can be pulled
@@ -2317,6 +2335,33 @@ export const ChatView = (
                     { preventDefault: true },
                   ),
               ),
+              voice !== null &&
+                h.button
+                  .key("talk")
+                  .class(
+                    buttonClass("icon", talking?.on === true),
+                    "chat-talk flex-none touch-none select-none",
+                  )
+                  .attr("type", "button")
+                  .attr("data-talk", "")
+                  .attr("data-mode", voice)
+                  .attr("data-blocked", blocked ? "true" : "false")
+                  .attr("data-cols", `${terminal.cols}`)
+                  .attr("data-rows", `${terminal.rows}`)
+                  .attr("aria-pressed", talking?.on === true ? "true" : "false")
+                  .attr("aria-label", "Talk: hold, or tap to start and stop")
+                  .attr("title", "Talk: hold, or click to start and stop")
+                  .disabled(blocked)
+                  .onMount(
+                    ChatVoice({ address: terminal.address }).pipe(
+                      Mount.map((report) =>
+                        "heard" in report
+                          ? AppMessage.HeardChatVoice({ id, text: report.heard })
+                          : AppMessage.ChangedChatVoice({ id, ...report }),
+                      ),
+                    ),
+                  )
+                  .children(Icon(h, "microphone")),
               // Shown once there is something to send (app.css).
               Button(h, {
                 kind: "primary",

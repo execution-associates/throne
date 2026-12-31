@@ -329,7 +329,10 @@ export class MachineSetup {
       this.deps.forgetOmpModels()
       if (kind === "install") await this.tellOmp()
     }
-    if (tool === "claude") await this.pastFirstRun()
+    if (tool === "claude") {
+      await this.pastFirstRun()
+      if (kind === "install") await this.listens()
+    }
     await this.settleDefault()
   }
 
@@ -337,12 +340,32 @@ export class MachineSetup {
    * Claude Code's first start asks for a colour theme before it does anything, and an agent
    * would wait there for nobody. Its own mark that this was answered is set, and only that.
    */
-  private async pastFirstRun() {
-    const file = '"${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"'
+  private pastFirstRun() {
+    return this.edit('"${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"', (held) =>
+      held.hasCompletedOnboarding === true ? undefined : { ...held, hasCompletedOnboarding: true },
+    )
+  }
+
+  /** One that throne installs listens too (`/voice`), unless its settings say otherwise already. */
+  private listens() {
+    return this.edit('"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"', (held) =>
+      held.voice !== undefined || held.voiceEnabled !== undefined
+        ? undefined
+        : { ...held, voice: { enabled: true, mode: "hold" } },
+    )
+  }
+
+  /** Changes a file of Claude Code's own; `next` answers undefined for one to be left as it is. */
+  private async edit(
+    path: string,
+    next: (held: Record<string, unknown>) => Record<string, unknown> | undefined,
+  ) {
+    // A link (dotfiles) stays one: what it leads to is written.
+    const at = `f=${path}; [ -L "$f" ] && f=$(readlink -f "$f")`
     // One that runs already writes it too: only what says the same as when it was read is replaced.
-    const sum = `{ cat ${file} 2>/dev/null || true; } | cksum`
+    const sum = `{ cat "$f" 2>/dev/null || true; } | cksum`
     for (let tries = 0; tries < 10; tries++) {
-      const { out } = await this.sh(`${sum} && { cat ${file} 2>/dev/null || true; }`)
+      const { out } = await this.sh(`${at}; ${sum} && { cat "$f" 2>/dev/null || true; }`)
       const [was = "", ...lines] = out.split("\n")
       const text = lines.join("\n")
       let held: Record<string, unknown> = {}
@@ -351,10 +374,11 @@ export class MachineSetup {
       } catch {
         return
       }
-      if (held.hasCompletedOnboarding === true) return
+      const changed = next(held)
+      if (changed === undefined) return
       const { out: said } = await this.sh(
-        `umask 077 && t=${file}.throne.$$ && cat > "$t" && if [ "$(${sum})" = '${was}' ]; then mv -f "$t" ${file} && echo done; else rm -f "$t"; fi`,
-        `${JSON.stringify({ ...held, hasCompletedOnboarding: true }, null, 2)}\n`,
+        `${at}; umask 077 && mkdir -p "$(dirname "$f")" && t=$f.throne.$$ && cat > "$t" && if [ "$(${sum})" = '${was}' ]; then mv -f "$t" "$f" && echo done; else rm -f "$t"; fi`,
+        `${JSON.stringify(changed, null, 2)}\n`,
       )
       if (said.includes("done")) return
     }

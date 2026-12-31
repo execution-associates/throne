@@ -174,7 +174,7 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
   )
   test(
     "a phone works a terminal by its keys and its text field, and a terminal takes the size of the screen in use",
-    () => journey("phone-terminal", phoneTerminal),
+    () => journey("phone-terminal", phoneTerminal, { microphone: true }),
     180_000,
   )
   test("two editors share a document and reload it", () => journey("docs", docs), 90_000)

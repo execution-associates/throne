@@ -21,6 +21,9 @@ export const ClaudeEfforts = Schema.Struct({
 })
 export type ClaudeEfforts = typeof ClaudeEfforts.Type
 
+/** How Claude Code's voice input is worked here (`voice` in its settings), or that it is off. */
+export const ClaudeVoice = Schema.Literals(["hold", "tap", "off"])
+
 /** Claude Code's model aliases, offered to switch to (any id may be typed in the terminal). */
 export const modelAliases: ReadonlyArray<string> = ["fable", "opus", "sonnet", "haiku"]
 /** Claude Code's thinking efforts (`/effort`). */

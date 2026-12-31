@@ -5,7 +5,14 @@ import { toSent } from "../domain/mentions.ts"
 import { xtermTheme } from "../domain/themes.ts"
 import { botOf, idOf } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
-import { activeTheme, type AppModel, draftOf, hasClaudeSession, mentionsOf } from "../model.ts"
+import {
+  activeTheme,
+  type AppModel,
+  draftOf,
+  hasClaudeSession,
+  mentionsOf,
+  voiceOf,
+} from "../model.ts"
 import { TerminalPane } from "../terminal/TerminalPane.ts"
 import { TouchDock } from "../terminal/TouchDock.ts"
 
@@ -51,8 +58,7 @@ const Dock = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
       blocked: terminal.status?.state === "blocked",
       files: files.some((one) => one.state === "sending") ? "uploading" : files.length,
       ownSend,
-      // The recorder it is given reaches this machine's throne alone.
-      voice: terminal.program === "claude" && !terminal.address.includes("/"),
+      voice: voiceOf(model, terminal),
     },
     onEmit: {
       Edited: ({ value }) => AppMessage.UpdatedDraft({ key, value }),

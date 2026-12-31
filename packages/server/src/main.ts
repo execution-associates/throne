@@ -397,6 +397,10 @@ const runProgram = async (
   const made = await invoke<{ address?: string }>("terminal.run", {
     ...rest,
     env,
+    // Its Chat and a phone's keys offer the microphone where there is one to hear.
+    ...(env.THRONE_MIC_URL
+      ? { labels: { ...(rest.labels as Record<string, string> | undefined), "throne.voice": "1" } }
+      : {}),
     argv: fromLoginShell(rest.argv as ReadonlyArray<string>, {
       stay: stay === true,
       env,

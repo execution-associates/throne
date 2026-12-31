@@ -4,6 +4,8 @@
 // program in the terminal asked for keys just then (application cursor keys, the
 // kitty keyboard), and it goes out on the stream that is already open.
 
+import type { TalkMode } from "./talk.ts"
+
 /** A modifier on the dock: off, held for the next key, or held until it is turned off. */
 export type Held = "off" | "once" | "locked"
 
@@ -145,8 +147,8 @@ export interface TerminalReach {
   readonly press: (key: string, held: Modifiers) => boolean
   /** Pastes the text, then presses Enter; false when it could not go. */
   readonly submit: (text: string) => boolean
-  /** Holds Space down, as Claude Code's voice input asks, or lets it go; `may` is asked before each. */
-  readonly talk: (on: boolean, may?: () => boolean) => void
+  /** Claude Code's voice input, by Space (talk.ts), or an end of it. */
+  readonly talk: (on: boolean, mode: TalkMode, may: () => boolean) => void
   /** The on-screen keyboard types into it, or goes. Only inside a tap does a phone show it. */
   readonly typing: (on: boolean) => void
   /** Held for what the keyboard types into it next. */

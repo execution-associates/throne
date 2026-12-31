@@ -306,6 +306,10 @@ export const AppModel = Schema.Struct({
   remote: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   /** An Agent SDK agent's turn as it streams, by its address (domain/sdk.ts). */
   sdkLive: Schema.Record(Schema.String, SdkLive),
+  /** A Chat's microphone, on, or with something to say of itself. */
+  chatVoice: Schema.NullOr(
+    Schema.Struct({ id: Schema.String, on: Schema.Boolean, status: Schema.String }),
+  ),
   /**
    * omp's roles and thinking levels on each machine, by machine ("" for this
    * one): read from its config when an omp agent's Chat first shows. Its full
@@ -525,6 +529,28 @@ export const viewOf = (
           model.world.transcripts[terminal.address]?.state !== "absent")
           ? "chat"
           : "terminal"))
+
+/**
+ * How Claude Code's voice input is worked in a terminal: null where it runs without
+ * throne's recorder, or its `/voice` is off. Until its settings are read it is taken to be held.
+ */
+export const voiceOf = (
+  model: AppModel,
+  terminal: {
+    readonly address: string
+    readonly live: boolean
+    readonly program: string | null
+    readonly labels: Readonly<Record<string, string>>
+  },
+): "hold" | "tap" | null => {
+  const voice = model.sdkLive[terminal.address]?.voice ?? "hold"
+  return terminal.live &&
+    terminal.program === "claude" &&
+    terminal.labels["throne.voice"] === "1" &&
+    voice !== "off"
+    ? voice
+    : null
+}
 
 /** Whether there is no choice of Chat or Terminal here, and so none to keep: the panel in Claude, or a throne with no terminals. */
 export const chatOnly = (): boolean => inClaude() || !agentsInTerminals()

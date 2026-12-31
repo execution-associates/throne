@@ -23,13 +23,14 @@ import {
 import { request } from "./api.ts"
 import * as client from "./client.ts"
 import { remember } from "./storage.ts"
+import { joined, written } from "./terminal/talk.ts"
 import { liveStream } from "./shell/live.ts"
 import { Saver } from "./domain/saver.ts"
 import { drawGrain } from "./domain/character.ts"
 import { openOptionLink } from "./domain/chat.ts"
 import { loadMentionModels } from "./domain/mentionModels.ts"
 import { PaneKept } from "./domain/pane.ts"
-import { ClaudeEfforts, TapMeta } from "./domain/session.ts"
+import { ClaudeEfforts, ClaudeVoice, TapMeta } from "./domain/session.ts"
 import { fileTheme, ThemeDef } from "./domain/themes.ts"
 import { AppMessage } from "./messages.ts"
 import { Appearance } from "./model.ts"
@@ -448,6 +449,16 @@ const queueChat = async (
   return done.ok ? accepted(from, by) : refused(from, restore, `Not queued: ${done.reason}`, by)
 }
 
+/** Takes what was said to Claude Code from its prompt, where it would hold up what is sent after it. */
+const takePrompt = async (terminal: string): Promise<string> => {
+  await written()
+  const read = await client.editorDraft(terminal)
+  if (!read.ok || read.value.status !== "ok") return ""
+  const { text } = read.value
+  const cleared = await client.editorDraft(terminal, { expected: text, text: "", cursor: 0 })
+  return cleared.ok && cleared.value.status === "ok" ? text : ""
+}
+
 export const SendToTerminal = Command.make(
   "app/SendToTerminal",
   {
@@ -455,10 +466,12 @@ export const SendToTerminal = Command.make(
       terminal: Schema.String,
       text: Schema.String,
       after: Schema.optionalKey(Schema.String),
+      /** What is at its prompt goes first, in the same message. */
+      withPrompt: Schema.optionalKey(Schema.Boolean),
       ...ChatOrigin,
     },
   },
-  ({ terminal, text, chat, owner, restore, after, lets }) =>
+  ({ terminal, text: words, chat, owner, restore: typed, after, withPrompt, lets }) =>
     Effect.promise(async () => {
       const from = { chat, owner, lets }
       // The words are for this agent of this machine, whichever is in front by the time they go.
@@ -468,8 +481,11 @@ export const SendToTerminal = Command.make(
       if (after !== undefined) {
         const latest = await client.loadTranscript(terminal, after, by)
         if (!latest.ok || latest.value.cursor !== after)
-          return queueChat(terminal, text, from, restore, by)
+          return queueChat(terminal, words, from, typed, by)
       }
+      const said = withPrompt === true ? await takePrompt(terminal) : ""
+      const text = joined(said, words)
+      const restore = joined(said, typed)
       const done = await client.sendToTerminal(terminal, text, chat !== null, by, lets)
       if (done.ok) {
         // Typed, but the Enter did not start a turn: the words sit in its prompt
@@ -1434,6 +1450,8 @@ export const ExchangeDraft = Command.make(
   ({ id, terminal, original, action, cursor }) =>
     Effect.promise(async () => {
       const field = () => inFront<HTMLTextAreaElement>(`[data-chat-draft="${CSS.escape(id)}"]`)
+      // Words just said to Claude Code are still being written there.
+      if (action === "read") await written()
       const result = await client.editorDraft(
         terminal,
         action === "read"
@@ -1556,10 +1574,13 @@ export const LoadSdkStream = Command.make(
         prompt?: string | null
         meta?: unknown
         efforts?: unknown
+        voice?: unknown
       }
       const meta = Schema.decodeUnknownOption(TapMeta)(body.meta)
       const efforts = Schema.decodeUnknownOption(ClaudeEfforts)(body.efforts)
+      const voice = Schema.decodeUnknownOption(ClaudeVoice)(body.voice)
       return AppMessage.LoadedSdkStream({
+        voice: voice._tag === "Some" ? voice.value : null,
         session: typeof body.session === "string" ? body.session : null,
         prompt: typeof body.prompt === "string" ? body.prompt : null,
         meta: meta._tag === "Some" ? meta.value : null,

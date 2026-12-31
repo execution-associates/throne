@@ -2039,6 +2039,17 @@ microphone of another who just typed: the page has to ask that person first then
 It does not work for agents on other machines, or for agents with an account of
 their own (`THRONE_AGENT_MACHINE`): neither reaches the local listener.
 
+A Chat and a phone's dock have a microphone button for it, held while speaking or tapped to
+start and stop (`ui/src/terminal/talk.ts`). It types Space into the terminal as a held key
+does, or once where `voice.mode` is `tap`, so Claude Code records and transcribes. The dock
+does it on the terminal on screen, and the words stay at Claude Code's prompt until the
+person goes to the Chat, which takes them in after what its field holds, or sends from the
+dock's field, which puts them first in the same message. The Chat's button
+(`agent/ChatVoice.ts`) opens a stream of its own at the size the terminal has, then moves
+the words into its field through the draft exchange (`drafts.ts`).
+The button shows for a terminal labelled `throne.voice`, which it gets when it starts with the
+shim, while `voice` is on in Claude Code's user settings (`claudeVoice`, sent with the live reply).
+
 ## Working on it
 
 Installs, checks, tests and builds run in this directory's isb sandbox
@@ -2602,7 +2613,9 @@ be closed at any point.
   (code.claude.com/docs/en/setup), `https://chatgpt.com/codex/install.sh`
   (learn.chatgpt.com/docs/codex/cli) and `https://omp.sh/install` (its README).
   Each is downloaded whole before it runs. It is done when a login shell, which
-  is how agents start, finds the program.
+  is how agents start, finds the program. Claude Code installed here gets
+  `"voice": {"enabled": true, "mode": "hold"}` in its user settings, unless they
+  have `voice` or `voiceEnabled` already.
 - **Sign-ins** are the program's own command in a terminal on the page:
   `claude auth login`, `codex login --device-auth`, `omp login
   openai-codex-device`. Throne takes the address and the one-time code to show

@@ -23,6 +23,7 @@ import { installKittyPlacementTracking } from "./kittyPlacements.ts"
 import { pixelsAfter, toToldPixels } from "./mousePixels.ts"
 import { pageMicrophone } from "./microphone.ts"
 import { openLink } from "./links.ts"
+import { talker, unheard } from "./talk.ts"
 import {
   afterKey,
   dockAt,
@@ -102,12 +103,6 @@ export type StreamReport =
   | { readonly state: "live" }
   | { readonly state: "reconnecting"; readonly why?: string }
   | { readonly state: "ended"; readonly reason: string }
-
-/** How often a key held on a keyboard repeats. */
-const spaceEveryMs = 40
-/** Space held this long, and nothing asked for the microphone: the agent has no voice input. */
-const unheardMs = 2500
-const unheard = "It isn't listening. An agent started before voice was turned on needs a restart."
 
 /** Close reasons that say the stream dropped while the terminal lives on. */
 const dropped = new Set(["disconnected", "restarted", "herdr-core is not connected"])
@@ -409,20 +404,28 @@ export const AttachTerminal = Mount.makeStream(
                 socket && "bufferedAmount" in socket ? Number(socket.bufferedAmount) : 0,
               show: (status) => {
                 report({ state: "microphone", status })
-                // Refused, or not to be had: Space would only be typed.
-                if (status && status !== "Recording" && status !== "Starting microphone") hush()
+                talk.said(status)
               },
             })
-            // Space held down by the dock's microphone, as a keyboard's own repeats do it.
-            let talking: ReturnType<typeof setInterval> | undefined
-            /** Claude Code asked for the microphone since. */
-            let listening = false
-            const hush = () => {
-              if (talking === undefined) return
-              clearInterval(talking)
-              talking = undefined
-              dockAt(current?.address)?.talking(false)
-            }
+            // Space held down by the dock's microphone.
+            const talk = talker({
+              space: () => {
+                if (watching || socket?.readyState !== WebSocket.OPEN) return false
+                pressing = true
+                try {
+                  term.input(" ", true)
+                } finally {
+                  pressing = false
+                }
+                return true
+              },
+              held: () => mic.held(),
+              changed: (on) => dockAt(current?.address)?.talking(on),
+              unheard: () => {
+                mic.reset()
+                report({ state: "microphone", status: unheard })
+              },
+            })
             const gesture = (event: Event) => {
               if (!watching && socket?.readyState === WebSocket.OPEN && !isLocal(current?.address))
                 mic.input(event)
@@ -530,9 +533,7 @@ export const AttachTerminal = Mount.makeStream(
                   const notice = JSON.parse(event.data) as TerminalNotice
                   if (notice.type === "closed") reason = notice.reason
                   if (notice.type === "mic" && !watching && !isLocal(args.address)) {
-                    if (notice.on) listening = true
-                    // It ended by itself, as after a silence.
-                    else if (listening) hush()
+                    talk.notice(notice.on)
                     mic.notice(notice)
                   }
                   return
@@ -543,7 +544,7 @@ export const AttachTerminal = Mount.makeStream(
               next.onclose = () => {
                 if (next !== socket) return
                 socket = undefined
-                hush()
+                talk.hush()
                 mic.reset()
                 takesKeys(false)
                 clearTimeout(settle)
@@ -654,31 +655,10 @@ export const AttachTerminal = Mount.makeStream(
                 // At once, so that no line is left at the prompt for the next to be joined to.
                 return reach.press("Enter", noModifiers)
               },
-              talk: (on, may) => {
-                hush()
-                if (!on || isLocal(current?.address)) return
-                const space = () => term.input(" ", true)
-                if (may?.() === false || !asDock(space)) return
-                mic.press()
-                listening = false
-                const since = performance.now()
-                talking = setInterval(() => {
-                  if (document.hidden || may?.() === false) return hush()
-                  if (!listening && performance.now() - since > unheardMs) {
-                    hush()
-                    mic.reset()
-                    report({ state: "microphone", status: unheard })
-                    return
-                  }
-                  mic.held()
-                  pressing = true
-                  try {
-                    space()
-                  } finally {
-                    pressing = false
-                  }
-                }, spaceEveryMs)
-                dockAt(current?.address)?.talking(true)
+              talk: (on, mode, may) => {
+                if (!on) return talk.stop()
+                if (isLocal(current?.address) || !asDock(() => mic.press())) return
+                talk.start(mode, may)
               },
               typing: (on) => {
                 const field = term.textarea
@@ -731,7 +711,7 @@ export const AttachTerminal = Mount.makeStream(
               if (!moved && !watching && args.cols > 0 && !given.has(args.cols))
                 found = { cols: args.cols, rows: args.rows }
               if (same) return
-              hush()
+              talk.hush()
               mic.reset()
               watching = args.watching
               if (moved) {
@@ -833,7 +813,7 @@ export const AttachTerminal = Mount.makeStream(
               dispose: () => {
                 withdraw?.()
                 for (const kind of gestures) node.removeEventListener(kind, gesture, true)
-                hush()
+                talk.hush()
                 mic.reset()
                 observer.disconnect()
                 clearTimeout(sliding)

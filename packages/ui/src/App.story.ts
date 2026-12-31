@@ -1663,6 +1663,41 @@ describe("the app", () => {
     }),
   )
 
+  it.effect("a phone's Chat takes in what was said at the terminal's prompt", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      const id = "t1"
+      const key = "phone:t1"
+      const reply = { id, terminal: id, original: "", cursor: 0, status: "ok" as const }
+      const pick = (view: "chat" | "terminal") => {
+        s.send(AppMessage.PickedPaneView({ page: id, view }))
+        s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id: key, ok: true }))
+      }
+      s.send(AppMessage.ChangedNarrow({ narrow: true }))
+      const claude = terminal(id, { program: "claude", labels: { "throne.voice": "1" } })
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(claude) }))
+      pick("terminal")
+      s.send(AppMessage.UpdatedDraft({ key: "chat:t1", value: "typed" }))
+      pick("chat")
+      s.resolve(
+        ExchangeDraft,
+        AppMessage.ExchangedDraft({ ...reply, action: "read", text: "said" }),
+      )
+      assert.strictEqual(s.model.drafts["chat:t1"], "typed said")
+      s.resolve(ExchangeDraft, AppMessage.ExchangedDraft({ ...reply, action: "clear", text: "" }))
+      // A prompt that cannot be read holds nothing up.
+      pick("terminal")
+      pick("chat")
+      s.resolve(
+        ExchangeDraft,
+        AppMessage.ExchangedDraft({ ...reply, action: "read", text: "", status: "unavailable" }),
+      )
+      assert.isUndefined(s.model.draftTransfers[id])
+      assert.isTrue(s.model.notice?.text.startsWith("Chat couldn't read"))
+      assert.strictEqual(s.model.drafts["chat:t1"], "typed said")
+    }),
+  )
+
   it.effect("a review opening while Chat reads the prompt is not an editor failure", () =>
     Effect.gen(function* () {
       const s = yield* story()
