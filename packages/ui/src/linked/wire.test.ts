@@ -103,6 +103,39 @@ test("People stays available for removal until the last guest is gone", async ()
   expect(link.people).toBe(false)
 })
 
+test("what the owner asks while the page asks something waits its turn, and not for another session", async () => {
+  const { link, sessions, asked } = machine()
+  link.unlock()
+  await until(() => link.state.at === "open")
+  link.sharing = true
+  const prove = async () => {
+    throw new Error("passkey cancelled")
+  }
+  const actions = () => asked.filter((one) => one.t === "owner").map((one) => one.action)
+  // The settings load themselves again, and the owner presses Remove meanwhile.
+  const view = link.owner("access_view", {}, prove)
+  const removal = link.owner("remove_person", { id: "guest" }, prove)
+  await until(() => actions().length > 0)
+  expect(actions()).toEqual(["access_view"])
+  sessions[0]!.mux.control({ t: "owner-result", value: { settings: [] } })
+  expect(await view).toEqual({ settings: [] })
+  await until(() => actions().length === 2)
+  sessions[0]!.mux.control({ t: "owner-result", value: { sharing: true, people: [] } })
+  expect(await removal).toEqual({ sharing: true, people: [] })
+
+  // A change that was waiting as the link went is told as lost.
+  const cut = link.owner("access_view", {}, prove)
+  const late = link.owner("remove_person", { id: "guest" }, prove)
+  void cut.catch(() => undefined)
+  void late.catch(() => undefined)
+  await until(() => actions().length === 3)
+  sessions[0]!.cut()
+  await expect(cut).rejects.toBeInstanceOf(Lost)
+  await expect(late).rejects.toBeInstanceOf(Lost)
+  await until(() => link.state.at === "open")
+  expect(actions()).toEqual(["access_view", "remove_person", "access_view"])
+})
+
 test("without sharing or guests only the update request can reach the owner channel", async () => {
   const { link, sessions, asked } = machine()
   link.unlock()
