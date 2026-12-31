@@ -78,6 +78,7 @@ import { BotEnvironment, BotKeys, hostPlace, remotePlace } from "./fnox.ts"
 import { eventHookPath, jobHookPath, listenerEntry } from "./listener-entry.ts"
 import { actionRoutes, httpHandler, route, type Admitted, type Handler, type Role } from "./http.ts"
 import { KittyKeep } from "./kittykeep.ts"
+import { claudeVoice } from "./claude-efforts.ts"
 import { installMic } from "./mic-shim.ts"
 import { Microphones, type MicViewer } from "./mic.ts"
 import { fromLoginShell, programEnv } from "./launch.ts"
@@ -310,7 +311,11 @@ function themeStream(request: Request): Response {
 /** The fleet as a person's page and devices hear it: without what Throne keeps secret (shown.ts). */
 const shownFleet = <F extends Pick<Fleet, "terminals">>(value: F): F => ({
   ...value,
-  terminals: hiddenTerminals(value.terminals, networkSecrets.known()),
+  terminals: hiddenTerminals(value.terminals, networkSecrets.known()).map((one) => {
+    if (one.labels["throne.voice"] === undefined) return one
+    // Where it can listen, how its voice input is worked now, or that it is off.
+    return { ...one, labels: { ...one.labels, "throne.voice": claudeVoice() } }
+  }),
 })
 
 function fleetStream(request: Request): Response {

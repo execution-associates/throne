@@ -86,9 +86,14 @@ async function listen() {
   let sound = false
   for await (const bytes of recorder.stdout) sound ||= bytes.some((one) => one !== 0)
   clearInterval(quiet)
-  // Written down a moment after it was said.
-  await Bun.sleep(500)
-  if (sound) voice.prompt = `${voice.prompt} Survey the reef`.trim()
+  // What it shows first is not yet what it makes of it.
+  const before = voice.prompt
+  const heard = (words: string) => {
+    if (sound) voice.prompt = `${before} ${words}`.trim()
+  }
+  heard("Survey the wreath")
+  await Bun.sleep(900)
+  heard("Survey the reef")
   voice.spaces = 0
 }
 

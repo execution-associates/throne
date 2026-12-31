@@ -18,7 +18,7 @@ import { Ask } from "./domain/chat.ts"
 import { FrontMachine, OtherMachine, PageKept } from "./domain/others.ts"
 import { Mention } from "./domain/mentions.ts"
 import { PaneKept } from "./domain/pane.ts"
-import { ClaudeEfforts, ClaudeVoice, OmpCatalog, TapMeta } from "./domain/session.ts"
+import { ClaudeEfforts, OmpCatalog, TapMeta } from "./domain/session.ts"
 import { ThemeDef } from "./domain/themes.ts"
 import { UsageProvider, HostStats } from "./domain/world.ts"
 import { Appearance, ChatFile, SessionCommand } from "./model.ts"
@@ -308,7 +308,6 @@ export const AppMessage = UiSchema.TaggedEnum({
     prompt: Schema.optionalKey(Schema.NullOr(Schema.String)),
     meta: Schema.optionalKey(Schema.NullOr(TapMeta)),
     efforts: Schema.optionalKey(Schema.NullOr(ClaudeEfforts)),
-    voice: Schema.optionalKey(Schema.NullOr(ClaudeVoice)),
   },
   /** A Chat's microphone turned on or off, or has something to say. */
   ChangedChatVoice: { id: Schema.String, on: Schema.Boolean, status: Schema.String },

@@ -365,7 +365,11 @@ export class MachineSetup {
     // One that runs already writes it too: only what says the same as when it was read is replaced.
     const sum = `{ cat "$f" 2>/dev/null || true; } | cksum`
     for (let tries = 0; tries < 10; tries++) {
-      const { out } = await this.sh(`${at}; ${sum} && { cat "$f" 2>/dev/null || true; }`)
+      // One that is there and cannot be read is not an empty one.
+      const { code, out } = await this.sh(
+        `${at}; { [ ! -e "$f" ] || [ -r "$f" ]; } && ${sum} && { cat "$f" 2>/dev/null || true; }`,
+      )
+      if (code !== 0) return
       const [was = "", ...lines] = out.split("\n")
       const text = lines.join("\n")
       let held: Record<string, unknown> = {}
@@ -377,7 +381,7 @@ export class MachineSetup {
       const changed = next(held)
       if (changed === undefined) return
       const { out: said } = await this.sh(
-        `${at}; umask 077 && mkdir -p "$(dirname "$f")" && t=$f.throne.$$ && cat > "$t" && if [ "$(${sum})" = '${was}' ]; then mv -f "$t" "$f" && echo done; else rm -f "$t"; fi`,
+        `${at}; umask 077 && mkdir -p "$(dirname "$f")" && t=$f.throne.$$ && { [ ! -e "$f" ] || cp -p "$f" "$t"; } && cat > "$t" && if [ "$(${sum})" = '${was}' ]; then mv -f "$t" "$f" && echo done; else rm -f "$t"; fi`,
         `${JSON.stringify(changed, null, 2)}\n`,
       )
       if (said.includes("done")) return

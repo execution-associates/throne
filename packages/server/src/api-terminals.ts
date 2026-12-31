@@ -27,7 +27,7 @@ import { toTerminal } from "./fleet.ts"
 import { agentEntry, machineArg } from "./agents-find.ts"
 import type { ChatQueue } from "./chat-queue.ts"
 import type { Drafts } from "./drafts.ts"
-import { claudeEfforts, claudeVoice } from "./claude-efforts.ts"
+import { claudeEfforts } from "./claude-efforts.ts"
 import { ModPaneError, ModPanes } from "./mod-panes.ts"
 import { nameable, trivialCommand } from "./naming.ts"
 import { words } from "./permission-asks.ts"
@@ -638,7 +638,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
             session: session?.id ?? null,
             error: null,
             // What Claude Code here starts each model on, for when nothing newer says.
-            ...(address.includes("/") ? {} : { efforts: claudeEfforts(), voice: claudeVoice() }),
+            ...(address.includes("/") ? {} : { efforts: claudeEfforts() }),
           }
         }
         if (!found || !sdkId) throw new ActionError("no streaming agent there", 404)

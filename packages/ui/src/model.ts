@@ -532,22 +532,15 @@ export const viewOf = (
 
 /**
  * How Claude Code's voice input is worked in a terminal: null where it runs without
- * throne's recorder, or its `/voice` is off. Until its settings are read it is taken to be held.
+ * throne's recorder, or its `/voice` is off. The server says which on the label (`shownFleet`).
  */
-export const voiceOf = (
-  model: AppModel,
-  terminal: {
-    readonly address: string
-    readonly live: boolean
-    readonly program: string | null
-    readonly labels: Readonly<Record<string, string>>
-  },
-): "hold" | "tap" | null => {
-  const voice = model.sdkLive[terminal.address]?.voice ?? "hold"
-  return terminal.live &&
-    terminal.program === "claude" &&
-    terminal.labels["throne.voice"] === "1" &&
-    voice !== "off"
+export const voiceOf = (terminal: {
+  readonly live: boolean
+  readonly program: string | null
+  readonly labels: Readonly<Record<string, string>>
+}): "hold" | "tap" | null => {
+  const voice = terminal.labels["throne.voice"]
+  return terminal.live && terminal.program === "claude" && (voice === "hold" || voice === "tap")
     ? voice
     : null
 }

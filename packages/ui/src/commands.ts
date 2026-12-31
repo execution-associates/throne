@@ -24,13 +24,14 @@ import { request } from "./api.ts"
 import * as client from "./client.ts"
 import { remember } from "./storage.ts"
 import { joined, written } from "./terminal/talk.ts"
+import { terminalAt } from "./terminal/touchKeys.ts"
 import { liveStream } from "./shell/live.ts"
 import { Saver } from "./domain/saver.ts"
 import { drawGrain } from "./domain/character.ts"
 import { openOptionLink } from "./domain/chat.ts"
 import { loadMentionModels } from "./domain/mentionModels.ts"
 import { PaneKept } from "./domain/pane.ts"
-import { ClaudeEfforts, ClaudeVoice, TapMeta } from "./domain/session.ts"
+import { ClaudeEfforts, TapMeta } from "./domain/session.ts"
 import { fileTheme, ThemeDef } from "./domain/themes.ts"
 import { AppMessage } from "./messages.ts"
 import { Appearance } from "./model.ts"
@@ -449,10 +450,25 @@ const queueChat = async (
   return done.ok ? accepted(from, by) : refused(from, restore, `Not queued: ${done.reason}`, by)
 }
 
+/** What is at Claude Code's prompt, once what was last said is written there whole. */
+const readPrompt = async (terminal: string) => {
+  // Said to it until now: it is not still listening as its words are taken.
+  terminalAt(terminal)?.talk(false, "hold", () => false)
+  const spoken = await written()
+  let read = await client.editorDraft(terminal)
+  for (let tries = 0; spoken && tries < 5 && read.ok; tries++) {
+    await new Promise((done) => setTimeout(done, 400))
+    const again = await client.editorDraft(terminal)
+    const same = again.ok && again.value.text === read.value.text
+    read = again
+    if (same) break
+  }
+  return read
+}
+
 /** Takes what was said to Claude Code from its prompt, where it would hold up what is sent after it. */
 const takePrompt = async (terminal: string): Promise<string> => {
-  await written()
-  const read = await client.editorDraft(terminal)
+  const read = await readPrompt(terminal)
   if (!read.ok || read.value.status !== "ok") return ""
   const { text } = read.value
   const cleared = await client.editorDraft(terminal, { expected: text, text: "", cursor: 0 })
@@ -1450,16 +1466,19 @@ export const ExchangeDraft = Command.make(
   ({ id, terminal, original, action, cursor }) =>
     Effect.promise(async () => {
       const field = () => inFront<HTMLTextAreaElement>(`[data-chat-draft="${CSS.escape(id)}"]`)
-      // Words just said to Claude Code are still being written there.
-      if (action === "read") await written()
-      const result = await client.editorDraft(
-        terminal,
+      const result =
         action === "read"
-          ? undefined
-          : action === "clear"
-            ? { expected: original, text: "", cursor: 0 }
-            : { expected: "", text: original, cursor: field()?.selectionStart ?? original.length },
-      )
+          ? await readPrompt(terminal)
+          : await client.editorDraft(
+              terminal,
+              action === "clear"
+                ? { expected: original, text: "", cursor: 0 }
+                : {
+                    expected: "",
+                    text: original,
+                    cursor: field()?.selectionStart ?? original.length,
+                  },
+            )
       if (action === "clear" && cursor !== undefined) {
         requestAnimationFrame(() => {
           const input = field()
@@ -1574,13 +1593,10 @@ export const LoadSdkStream = Command.make(
         prompt?: string | null
         meta?: unknown
         efforts?: unknown
-        voice?: unknown
       }
       const meta = Schema.decodeUnknownOption(TapMeta)(body.meta)
       const efforts = Schema.decodeUnknownOption(ClaudeEfforts)(body.efforts)
-      const voice = Schema.decodeUnknownOption(ClaudeVoice)(body.voice)
       return AppMessage.LoadedSdkStream({
-        voice: voice._tag === "Some" ? voice.value : null,
         session: typeof body.session === "string" ? body.session : null,
         prompt: typeof body.prompt === "string" ? body.prompt : null,
         meta: meta._tag === "Some" ? meta.value : null,

@@ -2048,7 +2048,9 @@ dock's field, which puts them first in the same message. The Chat's button
 (`agent/ChatVoice.ts`) opens a stream of its own at the size the terminal has, then moves
 the words into its field through the draft exchange (`drafts.ts`).
 The button shows for a terminal labelled `throne.voice`, which it gets when it starts with the
-shim, while `voice` is on in Claude Code's user settings (`claudeVoice`, sent with the live reply).
+shim, while `voice` is on in Claude Code's user settings: the fleet a page hears has the mode on that
+label (`shownFleet`). Nothing says when Claude Code has finished writing down what it heard, so
+the words are taken 1.5 seconds after the recording ends, once two reads agree.
 
 ## Working on it
 

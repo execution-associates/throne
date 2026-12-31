@@ -12,16 +12,20 @@ const unheardMs = 2500
 export const unheard =
   "Claude Code isn't listening. Check /voice there, or restart an agent from before it was turned on."
 /** What was said is still being written at the prompt this long after. */
-const writingMs = 1500
+export const writingMs = 1500
 
 /** Two pieces of one message, in the order they were written or said. */
 export const joined = (first: string, then: string): string =>
   first.trim() === "" ? then : then.trim() === "" ? first : `${first.trimEnd()} ${then.trimStart()}`
 
 let ended = -Infinity
-/** Once what was last said is at its prompt. */
-export const written = (): Promise<void> =>
-  new Promise((done) => setTimeout(done, Math.max(0, ended + writingMs - performance.now())))
+/** Once what was last said is likely at its prompt: true when that was only just now. */
+export const written = async (): Promise<boolean> => {
+  const left = ended + writingMs - performance.now()
+  if (left <= 0) return false
+  await new Promise((done) => setTimeout(done, left))
+  return true
+}
 
 /** The button's hold on Space, over whichever stream `space` writes to. */
 export const talker = (options: {
@@ -31,18 +35,22 @@ export const talker = (options: {
   readonly held: () => void
   readonly changed: (on: boolean) => void
   readonly unheard: () => void
+  /** Ends the recording itself: started by one Space, it would go on without the button. */
+  readonly cut: () => void
 }) => {
   let timer: ReturnType<typeof setInterval> | undefined
   let mode: TalkMode = "hold"
   /** Claude Code asked for the microphone since. */
   let listening = false
-  const hush = () => {
+  const end = (over: boolean) => {
     if (timer === undefined) return
     clearInterval(timer)
     timer = undefined
     if (listening) ended = performance.now()
+    if (!over && mode === "tap") options.cut()
     options.changed(false)
   }
+  const hush = () => end(false)
   return {
     /** `may` is asked before each Space: one that comes to a dialog would answer it. */
     start(how: TalkMode, may: () => boolean) {
@@ -63,18 +71,17 @@ export const talker = (options: {
       options.changed(true)
     },
     stop() {
-      if (timer !== undefined && mode === "tap") options.space()
-      hush()
+      end(timer !== undefined && mode === "tap" && options.space())
     },
     hush,
     /** A `mic` notice: it records, or has stopped, as by itself after a silence. */
     notice(on: boolean) {
       if (on) listening = true
-      else if (listening) hush()
+      else if (listening) end(true)
     },
     /** What the microphone says of itself: refused, Space would only be typed. */
     said(status: string) {
-      if (status && status !== "Recording" && status !== "Starting microphone") hush()
+      if (status && status !== "Recording" && status !== "Starting microphone") end(true)
     },
   }
 }

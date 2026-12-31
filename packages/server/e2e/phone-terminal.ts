@@ -1,6 +1,8 @@
 // A phone works an agent's terminal and a shell's by its keys and its text field, and
 // the screen somebody uses, the phone or a desk, is the one the terminal is sized to.
 import assert from "node:assert/strict"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import type { ElementHandle, Page } from "puppeteer-core"
 import { installCli, installThrone, type System } from "./system.ts"
 
@@ -14,6 +16,9 @@ interface Row {
 }
 
 export async function run(s: System) {
+  // Claude Code's voice input is on.
+  await mkdir(join(s.home, ".claude"), { recursive: true })
+  await writeFile(join(s.home, ".claude/settings.json"), '{"voice":{"enabled":true}}')
   await installCli(s.home, "agent")
   await installThrone(s.home)
   const { address } = await s.tool<{ address: string }>("create_agent", {
@@ -215,8 +220,10 @@ export async function run(s: System) {
     await drawn(phone, "Listening from now on")
     await touchScreen()
     await isNarrow("the phone's width to talk in")
-    await say(".dock-talk", ".xterm-note")
-    // What is sent from the field after it goes with it, in one message.
+    await phone.tap(".dock-talk")
+    await drawnNote(phone, "Recording")
+    await Bun.sleep(600)
+    // It still listens. What is sent from the field after it goes with it, in one message.
     await phone.focus(field)
     // The 1 the dialog did not take.
     await phone.keyboard.press("Backspace")

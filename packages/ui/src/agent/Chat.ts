@@ -1901,7 +1901,7 @@ export const ChatView = (
   const drawn = draftSegments(draft, mentionsOf(model, key))
   const chips = drawn.some((one) => typeof one !== "string")
   const mentions = mentionRows(model, terminal, key)
-  const voice = voiceOf(model, terminal)
+  const voice = voiceOf(terminal)
   const talking = model.chatVoice?.id === id ? model.chatVoice : null
   const picked = Math.min(model.mention?.index ?? 0, mentions.length - 1)
   /** What a key does while the @ list is up, or at a chip's end. */

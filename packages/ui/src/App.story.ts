@@ -1674,7 +1674,7 @@ describe("the app", () => {
         s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id: key, ok: true }))
       }
       s.send(AppMessage.ChangedNarrow({ narrow: true }))
-      const claude = terminal(id, { program: "claude", labels: { "throne.voice": "1" } })
+      const claude = terminal(id, { program: "claude", labels: { "throne.voice": "hold" } })
       s.send(AppMessage.ChangedFleet({ fleet: fleetOf(claude) }))
       pick("terminal")
       s.send(AppMessage.UpdatedDraft({ key: "chat:t1", value: "typed" }))
@@ -1685,6 +1685,23 @@ describe("the app", () => {
       )
       assert.strictEqual(s.model.drafts["chat:t1"], "typed said")
       s.resolve(ExchangeDraft, AppMessage.ExchangedDraft({ ...reply, action: "clear", text: "" }))
+      // The prompt changed as it was taken: going back to the Chat reads it again.
+      pick("terminal")
+      pick("chat")
+      s.resolve(
+        ExchangeDraft,
+        AppMessage.ExchangedDraft({ ...reply, action: "read", text: "more" }),
+      )
+      s.resolve(
+        ExchangeDraft,
+        AppMessage.ExchangedDraft({ ...reply, action: "clear", text: "more!", status: "conflict" }),
+      )
+      assert.strictEqual(s.model.draftTransfers[id], "conflict")
+      pick("terminal")
+      pick("chat")
+      s.resolve(ExchangeDraft, AppMessage.ExchangedDraft({ ...reply, action: "read", text: "" }))
+      assert.isUndefined(s.model.draftTransfers[id])
+      s.send(AppMessage.UpdatedDraft({ key: "chat:t1", value: "typed said" }))
       // A prompt that cannot be read holds nothing up.
       pick("terminal")
       pick("chat")

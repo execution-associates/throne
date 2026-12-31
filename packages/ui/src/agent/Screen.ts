@@ -58,7 +58,7 @@ const Dock = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
       blocked: terminal.status?.state === "blocked",
       files: files.some((one) => one.state === "sending") ? "uploading" : files.length,
       ownSend,
-      voice: voiceOf(model, terminal),
+      voice: voiceOf(terminal),
     },
     onEmit: {
       Edited: ({ value }) => AppMessage.UpdatedDraft({ key, value }),

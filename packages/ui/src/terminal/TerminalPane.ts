@@ -420,6 +420,7 @@ export const AttachTerminal = Mount.makeStream(
                 return true
               },
               held: () => mic.held(),
+              cut: () => mic.reset(),
               changed: (on) => dockAt(current?.address)?.talking(on),
               unheard: () => {
                 mic.reset()

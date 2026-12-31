@@ -2052,8 +2052,8 @@ export const App = Html.component({
         !id ||
         !terminal.live ||
         terminal.status?.state === "blocked" ||
-        voiceOf(base, terminal) === null ||
-        base.draftTransfers[id] !== undefined ||
+        voiceOf(terminal) === null ||
+        base.draftTransfers[id] === "pending" ||
         base.chatSending[id]
       )
         return undefined
@@ -3749,7 +3749,6 @@ export const App = Html.component({
           prompt,
           meta: message.meta ?? (moved ? null : (held.meta ?? null)),
           efforts: message.efforts ?? held.efforts ?? null,
-          voice: message.voice ?? held.voice ?? null,
         }
         return $.set({ ...model, sdkLive: { ...model.sdkLive, [message.address]: next } })
       }
@@ -4514,7 +4513,7 @@ export const App = Html.component({
                 ...ofLets(lets),
                 restore: typed,
                 // A slash command goes alone, or it is none.
-                ...(voiceOf(model, terminal) !== null && !isSessionCommand(model, terminal, text)
+                ...(voiceOf(terminal) !== null && !isSessionCommand(model, terminal, text)
                   ? { withPrompt: true }
                   : {}),
               })

@@ -10,7 +10,7 @@
 // holds that very block of that very message (`onScreen`), so nothing
 // vanishes between the stream's end and the transcript's read.
 import { Schema } from "effect"
-import { ClaudeEfforts, ClaudeVoice, TapMeta } from "./session.ts"
+import { ClaudeEfforts, TapMeta } from "./session.ts"
 
 export const LiveBlock = Schema.Struct({
   kind: Schema.Literals(["text", "thinking", "tool"]),
@@ -44,7 +44,6 @@ export const SdkLive = Schema.Struct({
   meta: Schema.optionalKey(Schema.NullOr(TapMeta)),
   /** What Claude Code's settings start each model on. */
   efforts: Schema.optionalKey(Schema.NullOr(ClaudeEfforts)),
-  voice: Schema.optionalKey(Schema.NullOr(ClaudeVoice)),
 })
 export type SdkLive = typeof SdkLive.Type
 

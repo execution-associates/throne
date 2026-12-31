@@ -7,7 +7,7 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { editorDraft } from "../client.ts"
 import { termSocket } from "../linux/shell.ts"
 import { pageMicrophone } from "../terminal/microphone.ts"
-import { talker, talkPresses, unheard } from "../terminal/talk.ts"
+import { talker, talkPresses, unheard, writingMs } from "../terminal/talk.ts"
 
 export type VoiceReport =
   | { readonly on: boolean; readonly status: string }
@@ -49,6 +49,8 @@ export const ChatVoice = Mount.makeStream(
             const send = (message: object) => {
               if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
             }
+            /** What was at the prompt before this press. */
+            let before = Promise.resolve("")
             /** Why there is nothing to take. */
             let missed: string | undefined
             const mic = pageMicrophone.attach({
@@ -69,6 +71,7 @@ export const ChatVoice = Mount.makeStream(
                 return true
               },
               held: () => mic.held(),
+              cut: () => mic.reset(),
               unheard: () => {
                 missed = unheard
               },
@@ -93,38 +96,46 @@ export const ChatVoice = Mount.makeStream(
             const take = async (mine: number) => {
               const current = () => mine === turn && !gone
               say(missed ?? "Writing it down", !missed)
-              const until = performance.now() + (missed ? readEveryMs * 2 : longestMs)
+              const had = await before
+              // What Claude Code shows as it listens is not yet what it makes of it.
+              const whole = performance.now() + (missed ? 0 : writingMs)
+              const until = whole + (missed ? readEveryMs * 3 : longestMs)
               let last: string | undefined
+              let seen = false
               while (current() && performance.now() < until) {
                 await new Promise((done) => setTimeout(done, readEveryMs))
                 const read = await editorDraft(address)
                 if (!current()) return
                 const text = read.ok && read.value.status === "ok" ? read.value.text : undefined
-                // Twice the same: the last words may still change as they are heard out.
-                if (text && text === last) {
-                  const cleared = await editorDraft(address, {
-                    expected: text,
-                    text: "",
-                    cursor: 0,
-                  })
-                  if (cleared.ok && cleared.value.status === "ok") {
-                    if (text.trim() !== "") {
-                      report({ heard: text.trim() })
-                      if (current()) {
-                        close()
-                        say("")
-                      }
-                      return
-                    }
-                    if (missed) break
-                  }
-                }
+                const settled = text !== undefined && text === last && performance.now() > whole
                 last = text
+                if (text === undefined || text === had) continue
+                const said = text.trim() !== had.trim()
+                if (said && text.trim() !== "") seen = true
+                if (!settled || (said && text.trim() === "")) continue
+                // Spaces alone, typed where nothing listened, are taken back.
+                const left = said ? "" : had
+                const change = { expected: text, text: left, cursor: left.length }
+                const taken = await editorDraft(address, change)
+                if (!taken.ok || taken.value.status !== "ok") continue
+                if (!said) break
+                if (gone) {
+                  // The Chat went meanwhile: they stay where they were said.
+                  await editorDraft(address, { expected: "", text, cursor: text.length })
+                  return
+                }
+                report({ heard: text.trim() })
+                if (current()) {
+                  close()
+                  say("")
+                }
+                return
               }
               if (!current()) return
               close()
               // Set to send by itself, Claude Code has sent it, and its prompt is empty.
-              if (!missed) say(node.dataset["mode"] === "tap" ? "" : "Nothing was heard.", false)
+              const sent = seen || node.dataset["mode"] === "tap"
+              if (!missed) say(sent ? "" : "Nothing was heard.", false)
             }
 
             const start = () => {
@@ -135,6 +146,9 @@ export const ChatVoice = Mount.makeStream(
               // In the press itself: a phone gives the microphone to nothing else.
               mic.press()
               say("Starting microphone")
+              before = editorDraft(address).then((read) =>
+                read.ok && read.value.status === "ok" ? read.value.text : "",
+              )
               const next = termSocket(
                 new URLSearchParams({
                   t: address,
@@ -169,6 +183,8 @@ export const ChatVoice = Mount.makeStream(
                 if (was) say("The connection dropped. Try again.", false)
               }
             }
+            // Left as it recorded, it is off now.
+            say("")
             const release = talkPresses(node, {
               on: () => on,
               turn: (now) => (now ? start() : stop()),
