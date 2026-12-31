@@ -5,6 +5,7 @@
 // `--define THRONE_TEST_STAND_IN='"http://127.0.0.1:9999"'`.
 //
 //   bun scripts/two-user-update-vm.ts --disposable            updates and a failed one
+//   bun scripts/two-user-update-vm.ts --disposable --full-disk
 //   bun scripts/two-user-update-vm.ts --disposable --half     leaves one half done; reboot then
 //   bun scripts/two-user-update-vm.ts --disposable --after-reboot
 import assert from "node:assert/strict"
@@ -176,6 +177,63 @@ if (process.argv.includes("--after-reboot")) {
   process.exit(0)
 }
 
+// A disk that `agents` keeps full while a release fails: the program goes back,
+// the database waits, and Throne stays stopped until it can.
+if (process.argv.includes("--full-disk")) {
+  const version = (await state())!.current
+  const whole = installed()
+  sql("DROP TABLE IF EXISTS broken_release_marker")
+  await manual(broken)
+  await wait("the broken release to be in place", () => marker() === "t", 120)
+  // It takes every block as it is freed, for as long as it runs.
+  const filler = Bun.spawn(
+    [
+      "setpriv",
+      "--reuid=agents",
+      "--regid=agents",
+      "--init-groups",
+      "bun",
+      "-e",
+      `import { openSync, writeSync } from "node:fs"
+const file = openSync("/home/agents/fill", "a")
+for (;;) {
+  for (const block of [Buffer.alloc(1 << 20), Buffer.alloc(1024)]) {
+    try { for (;;) writeSync(file, block) } catch {}
+  }
+  await Bun.sleep(20)
+}`,
+    ],
+    { cwd: "/", stdout: "ignore", stderr: "ignore" },
+  )
+  const since = run("date", "+%s")
+  await wait(
+    "the database to be refused",
+    () =>
+      run("journalctl", "-u", "throne-update", `--since=@${since}`, "--no-pager").includes(
+        "The database could not be put back",
+      ),
+    400,
+  )
+  assert(existsSync(journal), "the journal stays")
+  assert.equal(
+    sha(readFileSync("/usr/local/bin/throne")),
+    whole["/usr/local/bin/throne"]!.split(" ")[2],
+  )
+  assert.equal(Bun.spawnSync(["systemctl", "is-active", "--quiet", "throne"]).success, false)
+  console.log("with the disk full the program went back, the journal stayed, Throne stayed stopped")
+  filler.kill("SIGKILL")
+  await filler.exited
+  run("rm", "-f", "/home/agents/fill")
+  Bun.spawnSync(["systemctl", "restart", "postgresql@18-main"])
+  await wait("the next try", () => !existsSync(journal), 300)
+  const now = await finished()
+  assert(now.failed && now.result?.includes(`Restored ${version}`), now.result ?? "")
+  assert.deepEqual(installed(), whole)
+  assert.equal(marker(), "f", "the database is the one from before")
+  console.log("with room again the next try put the database back, on its own")
+  process.exit(0)
+}
+
 if (process.argv.includes("--half")) {
   const before = { version: (await state())!.current, installed: installed() }
   writeFileSync(kept, JSON.stringify(before))
@@ -310,43 +368,5 @@ run("rm", `${theirs}/herdr-core`)
 await wait("the agents machine again", home)
 console.log("a broken core of the agents' own left the release in place, with a warning")
 
-// A disk that `agents` filled while a release fails: the program goes back, the
-// database waits, and Throne stays stopped until it can.
-const whole = installed()
-sql("DROP TABLE IF EXISTS broken_release_marker")
-await manual(broken)
-await wait("the broken release to be in place", () => marker() === "t", 120)
-run(
-  "runuser",
-  "-u",
-  "agents",
-  "--",
-  "sh",
-  "-c",
-  "dd if=/dev/zero of=/home/agents/fill bs=1M 2>/dev/null; dd if=/dev/zero of=/home/agents/fill2 bs=1k 2>/dev/null; true",
-)
-const result = () => JSON.parse(readFileSync("/var/lib/throne-update/result.json", "utf8"))
-await wait(
-  "the failed way back",
-  () => String(result().message).includes("database could not be put back"),
-  300,
-)
-assert(existsSync(journal), "the journal stays")
-assert.equal(
-  sha(readFileSync("/usr/local/bin/throne")),
-  whole["/usr/local/bin/throne"]!.split(" ")[2],
-)
-assert.equal(Bun.spawnSync(["systemctl", "is-active", "--quiet", "throne"]).success, false)
-console.log(
-  "with the disk full the program went back, the journal stayed and Throne stayed stopped",
-)
-run("sh", "-c", "rm -f /home/agents/fill /home/agents/fill2")
-Bun.spawnSync(["systemctl", "start", "postgresql@18-main"])
-await wait("the next try", () => !existsSync(journal), 300)
-now = await finished()
-assert(now.failed && now.result?.includes(`Restored ${later}`), now.result ?? "")
-assert.deepEqual(installed(), whole)
-assert.equal(marker(), "f", "the database is the one from before")
-console.log("with room again the next try put the database back, on its own")
 // The stand-in would keep this running.
 process.exit(0)

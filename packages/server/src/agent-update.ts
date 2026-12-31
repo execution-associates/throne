@@ -131,12 +131,17 @@ interface Outcome {
   later?: boolean
 }
 function report(version: string, outcome: Outcome) {
-  put(
-    join(updateState, "result.json"),
-    JSON.stringify({ version, at: Date.now(), ...outcome }),
-    0o644,
-  )
   console.log(`throne update to ${version}: ${outcome.message}`)
+  try {
+    put(
+      join(updateState, "result.json"),
+      JSON.stringify({ version, at: Date.now(), ...outcome }),
+      0o644,
+    )
+  } catch (error) {
+    // A full disk. The journal still says what is left to do.
+    console.error(error instanceof Error ? error.message : error)
+  }
 }
 
 interface Journal {
@@ -435,7 +440,11 @@ async function restore(journal: Journal, why: string, bad: boolean, home = false
   const note = () => step("the journal", () => writeJournal(journal))
   note()
   tried(["systemctl", "stop", ...services])
-  step("its files", () => {
+  // Each by itself: a full disk must not keep the program from going back.
+  step("the program", () => putBack(join(work, "updater"), `${bin}/throne`))
+  step("herdr-core", () => putBack(join(backup, "herdr-core"), core))
+  step("the mod", () => replaceMod(join(backup, "mod"), true))
+  step("its units", () => {
     const before = new Map<string, string>()
     const after: LayoutFile[] = []
     journal.files.forEach((file, i) => {
@@ -447,21 +456,20 @@ async function restore(journal: Journal, why: string, bad: boolean, home = false
           content: readFileSync(join(backup, String(i)), "utf8"),
         })
     })
-    putBack(join(work, "updater"), `${bin}/throne`)
-    putBack(join(backup, "herdr-core"), core)
-    replaceMod(join(backup, "mod"), true)
     apply(before, after)
     restartThroneCore()
   })
-  // Once the database is back it is noted, so that a later try never puts the
-  // copy over what was written since. While it is not, throne stays stopped:
-  // it must not write to what the copy will replace.
-  if (journal.database && step("the database", restoreDatabase)) {
-    journal.database = false
-    note()
-  }
-  run(["sync"])
-  if (journal.database) {
+  // The copy is renamed once the database is back, which needs no room, so that
+  // a later try never puts it over what was written since. While it is not
+  // back, throne stays stopped: it must not write to what the copy will replace.
+  const waiting = () => journal.database && existsSync(dump())
+  if (waiting())
+    step("the database", () => {
+      restoreDatabase()
+      renameSync(dump(), `${dump()}.back`)
+    })
+  tried(["sync"])
+  if (waiting()) {
     report(journal.to, {
       ok: false,
       bad: journal.bad,
