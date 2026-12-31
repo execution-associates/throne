@@ -29,10 +29,17 @@ export const ClaudePageMessage = UiSchema.TaggedEnum({
   Read: { messages: Schema.Array(Said), before: Schema.String },
   Failed: { reason: Schema.String },
   ClickedOlder: {},
-  Typed: { text: Schema.String },
-  ClickedSend: {},
-  Sent: { text: Schema.String },
-  SendFailed: { reason: Schema.String, text: Schema.String, id: Schema.String },
+  Typed: { thread: Schema.String, text: Schema.String },
+  ClickedSend: { thread: Schema.String },
+  /** Another thread was opened beside the same chat, or closed. */
+  Opened: {},
+  Sent: { thread: Schema.String, text: Schema.String },
+  SendFailed: {
+    thread: Schema.String,
+    reason: Schema.String,
+    text: Schema.String,
+    id: Schema.String,
+  },
   ReadOlder: { messages: Schema.Array(Said), before: Schema.String },
 })
 const M = ClaudePageMessage
@@ -78,7 +85,9 @@ export const PostClaudeMessage = Command.make(
       drafts.set(at, { text, id: key })
       const got = await postMessage(chat, thread, text, key)
       if (got.ok && drafts.get(at)?.id === key && drafts.get(at)?.text === text) drafts.delete(at)
-      return got.ok ? M.Sent({ text }) : M.SendFailed({ reason: got.reason, text, id: key })
+      return got.ok
+        ? M.Sent({ thread, text })
+        : M.SendFailed({ thread, reason: got.reason, text, id: key })
     }),
 )
 
@@ -123,6 +132,22 @@ export const ReadClaudeThread = Command.make(
     }),
 )
 
+/** One message box: what is in it, and how its last send went. */
+const Box = Schema.Struct({
+  draft: Schema.String,
+  sending: Schema.Boolean,
+  unsent: Schema.String,
+  /** What last failed to send, and its id, for sending it again. */
+  failed: Schema.NullOr(Schema.Struct({ text: Schema.String, id: Schema.String })),
+})
+
+const boxFor = (chat: string, thread: string): typeof Box.Type => ({
+  draft: drafts.get(`${chat}/${thread}`)?.text ?? "",
+  sending: false,
+  unsent: "",
+  failed: null,
+})
+
 /** Duet's links to its own tasks lead nowhere outside its app: their words stay. */
 const readable = (text: string) => text.replace(/\[([^\]]+)\]\(aibo:[^)]*\)/g, "$1")
 
@@ -146,13 +171,10 @@ export const ClaudePage = Html.component({
     before: Schema.String,
     older: Schema.Boolean,
     busy: Schema.Boolean,
-    draft: Schema.String,
-    sending: Schema.Boolean,
+    main: Box,
+    reply: Box,
     listError: Schema.String,
     error: Schema.String,
-    unsent: Schema.String,
-    /** What last failed to send, and its id, for sending it again. */
-    failed: Schema.NullOr(Schema.Struct({ text: Schema.String, id: Schema.String })),
     threadBusy: Schema.Boolean,
     threadError: Schema.String,
     /** The open thread, shown beside the chat. */
@@ -176,12 +198,10 @@ export const ClaudePage = Html.component({
       before: "",
       older: false,
       busy: chat !== "",
-      draft: drafts.get(`${chat}/${thread}`)?.text ?? "",
-      sending: false,
+      main: boxFor(chat, ""),
+      reply: boxFor(chat, thread),
       listError: "",
       error: "",
-      unsent: "",
-      failed: null,
       threadBusy: thread !== "",
       threadError: "",
       replies: null,
@@ -197,7 +217,19 @@ export const ClaudePage = Html.component({
       .run(ReadClaudeBeside.make({ chat }))
     return thread === "" ? read : read.run(ReadClaudeThread.make({ chat, thread }))
   },
+  // Only what is beside the chat changes with the thread: the chat itself stays as it is.
+  onPropsChange: (props, previous) => (props.thread === previous.thread ? undefined : M.Opened()),
   update: {
+    Opened: ($) => {
+      const { chat, thread } = $.props
+      const next = $.evolve({
+        reply: boxFor(chat, thread),
+        replies: null,
+        threadBusy: thread !== "",
+        threadError: "",
+      })
+      return thread === "" ? next : next.run(ReadClaudeThread.make({ chat, thread }))
+    },
     // Each read waits for its own last one, so a slow one is not cut off by the next tick.
     Ticked: ($) => {
       const { chat, thread } = $.props
@@ -272,40 +304,52 @@ export const ClaudePage = Html.component({
               before: $.model.before,
             }),
           ),
-    Typed: ($, { text }) => {
-      const at = `${$.props.chat}/${$.props.thread}`
+    Typed: ($, { thread, text }) => {
+      const at = `${$.props.chat}/${thread}`
       const was = drafts.get(at)
       drafts.set(at, { text, id: was?.text === text ? was.id : "" })
-      return $.evolve({ draft: text })
+      return thread === ""
+        ? $.evolve({ main: { ...$.model.main, draft: text } })
+        : $.evolve({ reply: { ...$.model.reply, draft: text } })
     },
-    ClickedSend: ($) => {
-      const { draft, failed, sending } = $.model
-      return sending || draft.trim() === ""
-        ? $.model
-        : $.evolve({ sending: true, unsent: "" }).run(
-            PostClaudeMessage.make({
-              chat: $.props.chat,
-              thread: $.props.thread,
-              text: draft,
-              id:
-                failed?.text === draft
-                  ? failed.id
-                  : (drafts.get(`${$.props.chat}/${$.props.thread}`)?.id ?? ""),
-            }),
-          )
-    },
-    Sent: ($, { text }) => {
-      // What was typed while it went stays.
-      const draft = $.model.draft === text ? "" : $.model.draft
-      const sent = $.evolve({ sending: false, draft, failed: null, busy: true }).run(
-        ReadClaudeChat.make({ chat: $.props.chat, thread: "" }),
+    ClickedSend: ($, { thread }) => {
+      const box = thread === "" ? $.model.main : $.model.reply
+      if (box.sending || box.draft.trim() === "") return $.model
+      const sending = { ...box, sending: true, unsent: "" }
+      return (thread === "" ? $.evolve({ main: sending }) : $.evolve({ reply: sending })).run(
+        PostClaudeMessage.make({
+          chat: $.props.chat,
+          thread,
+          text: box.draft,
+          id:
+            box.failed?.text === box.draft
+              ? box.failed.id
+              : (drafts.get(`${$.props.chat}/${thread}`)?.id ?? ""),
+        }),
       )
-      return $.props.thread === ""
-        ? sent
-        : sent.run(ReadClaudeThread.make({ chat: $.props.chat, thread: $.props.thread }))
     },
-    SendFailed: ($, { reason, text, id }) =>
-      $.evolve({ sending: false, unsent: reason, failed: { text, id } }),
+    Sent: ($, { thread, text }) => {
+      const { chat } = $.props
+      // One for a thread since left has nothing here to clear.
+      if (thread !== "" && thread !== $.props.thread) return $.model
+      const box = thread === "" ? $.model.main : $.model.reply
+      // What was typed while it went stays.
+      const sent = {
+        draft: box.draft === text ? "" : box.draft,
+        sending: false,
+        unsent: "",
+        failed: null,
+      }
+      return thread === ""
+        ? $.evolve({ main: sent, busy: true }).run(ReadClaudeChat.make({ chat, thread: "" }))
+        : $.evolve({ reply: sent, threadBusy: true }).run(ReadClaudeThread.make({ chat, thread }))
+    },
+    SendFailed: ($, { thread, reason, text, id }) => {
+      if (thread !== "" && thread !== $.props.thread) return $.model
+      const box = thread === "" ? $.model.main : $.model.reply
+      const failed = { ...box, sending: false, unsent: reason, failed: { text, id } }
+      return thread === "" ? $.evolve({ main: failed }) : $.evolve({ reply: failed })
+    },
   },
   subscriptions: () => [
     Subscription.make("claude-chat", "4 seconds", (every) =>
@@ -410,16 +454,17 @@ export const ClaudePage = Html.component({
         )
     }
 
-    const composer = () =>
-      open?.archived === true
+    const composer = (to: string) => {
+      const box = to === "" ? model.main : model.reply
+      return open?.archived === true
         ? h.p
             .class("claude-closed px-3 pb-4 text-center text-13 text-muted")
             .children("This one is archived.")
         : h.form
             .class("claude-composer mx-auto flex w-full max-w-chat flex-col gap-1 px-3 pb-3")
-            .on("submit", M.ClickedSend(), { preventDefault: true })
+            .on("submit", M.ClickedSend({ thread: to }), { preventDefault: true })
             .children(
-              model.unsent !== "" && Problem(h, model.unsent),
+              box.unsent !== "" && Problem(h, box.unsent),
               h.div.class("compose-box flex items-end gap-2 rounded-box p-2").children(
                 h.textarea
                   .class(
@@ -428,32 +473,35 @@ export const ClaudePage = Html.component({
                   .attr("rows", "1")
                   .attr(
                     "aria-label",
-                    thread === "" ? "Message" : task ? "Reply to task" : "Reply in thread",
+                    to === "" ? "Message" : task ? "Reply to task" : "Reply in thread",
                   )
                   .attr(
                     "placeholder",
-                    thread === ""
+                    to === ""
                       ? `Message ${open?.name ?? ""}`
                       : task
                         ? "Reply to task…"
                         : "Reply in thread…",
                   )
-                  .value(model.draft)
-                  .on("input", ({ value }) => M.Typed({ text: value }))
+                  .value(box.draft)
+                  .on("input", ({ value }) => M.Typed({ thread: to, text: value }))
                   .on(
                     "keydown",
                     ({ key, shift, meta, ctrl, composing }) =>
-                      sends({ key, shift, meta, ctrl, composing }) ? M.ClickedSend() : undefined,
+                      sends({ key, shift, meta, ctrl, composing })
+                        ? M.ClickedSend({ thread: to })
+                        : undefined,
                     { preventDefault: true },
                   ),
                 Button(h, {
                   label: "Send",
                   type: "submit",
-                  pending: model.sending,
+                  pending: box.sending,
                   hook: "claude-send",
                 }),
               ),
             )
+    }
 
     /** The task the open thread is, when it is one. */
     const task =
@@ -500,7 +548,7 @@ export const ClaudePage = Html.component({
                 model.error !== "" && Problem(h, model.error),
               ),
             ),
-          thread === "" && composer(),
+          composer(""),
         )
 
     const beside = open?.kind === "duet" ? "Tasks" : "Threads"
@@ -591,7 +639,7 @@ export const ClaudePage = Html.component({
                           .key("task")
                           .class("flex min-h-0 flex-1 flex-col gap-4 overflow-auto px-3 py-3")
                           .children(TaskCard(h, task), threadMessages()),
-                    composer(),
+                    composer(thread),
                   ],
             ),
       ),

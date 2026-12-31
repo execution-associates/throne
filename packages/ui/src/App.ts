@@ -6459,7 +6459,7 @@ export const App = Html.component({
           return FilePage(h)
         case "claude":
           return ClaudePage(h, {
-            key: `claude:${place.chat}:${place.thread}`,
+            key: `claude:${place.chat}`,
             props: {
               chat: place.chat,
               thread: place.thread,
