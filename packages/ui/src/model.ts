@@ -134,6 +134,8 @@ export const AppModel = Schema.Struct({
   /** Below 860px the rail is a tab bar and a list opens a full-screen view. */
   narrow: Schema.Boolean,
   railOpen: Schema.Boolean,
+  /** On a phone a terminal has the page to itself, with its keys; kept on that phone. */
+  terminalFull: Schema.Boolean,
   /** How many folds made here throne has not answered for yet. */
   railSaving: Schema.Number,
   /** The page Settings was opened from: the footer's gear goes back to it. */

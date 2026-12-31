@@ -332,6 +332,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   MovedInbox: { by: Schema.Number },
   WentInbox: { to: Schema.Number },
   ToggledExpand: { key: Schema.String },
+  /** A phone's terminal takes the whole page, or gives the bars around it back. */
+  ToggledTerminalFull: {},
   ToggledRailSection: { section: Schema.String },
   /** In a multi-question card: the person's own words become that question's answer. */
   CommittedAnswerText: { id: Schema.String, q: Schema.Number },

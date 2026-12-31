@@ -163,6 +163,25 @@ export async function run(s: System) {
       await isNarrow(`the phone's width after ${what}`)
     }
 
+    // Maximized, it has the page to itself with its keys, and the choice outlives the page.
+    const tall0 = (await row()).rows
+    const bars = () =>
+      phone.$$eval(
+        ".tabbar, .bar, .pane-switch",
+        (all) => all.filter((one) => (one as HTMLElement).offsetParent !== null).length,
+      )
+    await phone.tap(".terminal-maximize")
+    await s.until(async () => (await row()).rows > tall0 + 4, "more rows")
+    assert.equal(await bars(), 0)
+    await key("up")
+    if (process.env.THRONE_E2E_SHOTS)
+      await phone.screenshot({ path: `${process.env.THRONE_E2E_SHOTS}/full.png` })
+    await phone.reload()
+    await phone.waitForSelector(".terminal-restore", { visible: true })
+    await phone.tap(".terminal-restore")
+    await s.until(async () => (await row()).rows === tall0, "the rows it had")
+    assert.equal(await bars(), 3)
+
     // The phone's stream dropped and rejoined: the desk keeps its size.
     await desk.mouse.click(...(await middle(desk)))
     await isWide("the desk's width before the phone rejoins")

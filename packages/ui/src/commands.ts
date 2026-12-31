@@ -21,6 +21,7 @@ import {
 } from "./agent/page-bridge.ts"
 import { request } from "./api.ts"
 import * as client from "./client.ts"
+import { remember } from "./storage.ts"
 import { liveStream } from "./shell/live.ts"
 import { Saver } from "./domain/saver.ts"
 import { drawGrain } from "./domain/character.ts"
@@ -1177,6 +1178,19 @@ export const SaveUiState = Command.make(
       return answer.ok
         ? Component.noop
         : AppMessage.Noticed({ text: `The sidebar's state was not kept: ${answer.reason}` })
+    }),
+)
+
+export const terminalFullKey = "throne.terminalFull"
+
+/** Keeps on this device whether a phone's terminal has the page to itself. */
+export const KeepTerminalFull = Command.make(
+  "app/KeepTerminalFull",
+  { args: { on: Schema.Boolean } },
+  ({ on }) =>
+    Effect.sync(() => {
+      remember(terminalFullKey, on ? "1" : "0")
+      return Component.noop
     }),
 )
 

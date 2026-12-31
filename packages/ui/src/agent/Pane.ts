@@ -26,6 +26,7 @@ import type { ChatEvent } from "../domain/transcript.ts"
 import { leadsTo } from "../domain/turns.ts"
 import { ShowBrowser } from "./Browser.ts"
 import { FilesFace } from "../files/FilesFace.ts"
+import { touchKeyboard } from "../domain/sendKey.ts"
 import { Icon, type IconName } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, shownWorld } from "../model.ts"
@@ -321,6 +322,14 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
   const size = Math.round((pane?.size ?? paneShare.initial) * 1000) / 10
   const dragging = model.drag?.id === page
   const kidOf = (tab: string) => kids.find((kid) => kid.address === addressOf(tab))
+  // A phone's terminal, the agent's own or a tab's, can have the page to itself (app.css hides the rest).
+  const terminalShown =
+    phone &&
+    touchKeyboard() &&
+    (sideShown
+      ? selected !== null && selected !== undefined && kidOf(selected) !== undefined
+      : (o.view ?? (o.mainLabel === "Terminal" ? "terminal" : "chat")) === "terminal")
+  const full = terminalShown && model.terminalFull
   const labelOf = (tab: string) => {
     const kid = kidOf(tab)
     const id = pageIdOf(tab)
@@ -328,10 +337,31 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
   }
   return h.div
     .key(`pane-${page}`)
-    .class("work relative flex min-h-0 min-w-0 flex-1 flex-col")
+    .class("work relative flex min-h-0 min-w-0 flex-1 flex-col", full && "terminal-full")
     .children(
       ShareHost(h, { key: page, props: { page } }),
+      full &&
+        h.button
+          .key("restore")
+          .class(
+            "terminal-restore absolute top-0 right-0 z-10 flex min-h-touch cursor-pointer items-start gap-1 p-2 text-muted",
+          )
+          .attr("type", "button")
+          .attr(
+            "aria-label",
+            asks.length > 0
+              ? `Restore the page: ${asks.length} waiting for you`
+              : "Restore the page",
+          )
+          .on("click", AppMessage.ToggledTerminalFull())
+          .children(
+            asks.length > 0 && Badge(h, String(asks.length), "accent", "terminal-restore-count"),
+            h.span
+              .class("grid size-7 place-items-center rounded-control bg-surface-deep opacity-70")
+              .children(Icon(h, "restore")),
+          ),
       phone &&
+        !full &&
         h.nav
           .class(
             "pane-switch flex min-h-switch flex-none items-center gap-1 border-b border-line bg-surface-deep px-2",
@@ -383,6 +413,16 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
                 }),
               ),
             sideShown && share(),
+            terminalShown &&
+              h.button
+                .key("maximize")
+                .class(
+                  "terminal-maximize grid size-control flex-none cursor-pointer place-items-center rounded-control text-muted hover:bg-hover hover:text-strong",
+                )
+                .attr("type", "button")
+                .attr("aria-label", "Maximize the terminal")
+                .on("click", AppMessage.ToggledTerminalFull())
+                .children(Icon(h, "expand")),
             // Another shell under the agent, or the Files back, as the side area's + does.
             add !== null &&
               h.button

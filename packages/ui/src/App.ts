@@ -116,7 +116,9 @@ import {
   StartTerminal,
   TrustFolder,
   agentOrderKey,
+  KeepTerminalFull,
   SaveRail,
+  terminalFullKey,
   LoadRemote,
   LoadRemotes,
   LoadSdkStream,
@@ -1394,6 +1396,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   now,
   narrow: false,
   railOpen: true,
+  terminalFull: remembered(terminalFullKey) === "1",
   railSaving: 0,
   beforeSettings: null,
   beforeLibrary: null,
@@ -3618,6 +3621,10 @@ export const App = Html.component({
         return model.tip === message.id ? $.set({ ...model, tip: null }) : $.model
       case "ClosedHelp":
         return $.set({ ...model, help: false })
+      case "ToggledTerminalFull": {
+        const terminalFull = !model.terminalFull
+        return $.set({ ...model, terminalFull }).run(KeepTerminalFull.make({ on: terminalFull }))
+      }
       case "ToggledExpand":
         return $.set({
           ...model,
