@@ -572,6 +572,31 @@ export async function run(s: System) {
         ),
       "the agent went on",
     )
+    // Long waits leave room for the next question on the same grant.
+    await call("send_agent", { agent: address, message: "PONDER: 4", expect_reply: false })
+    await s.until(
+      async () =>
+        (await s.api<{ terminals: Terminal[] }>("fleet")).terminals.some(
+          (one) => one.address === address && one.status?.state === "working",
+        ),
+      "the agent to be at work",
+    )
+    const waits = Array.from({ length: 6 }, () =>
+      call("wait_agent", { agent: address, seconds: 15 }),
+    )
+    const first = await Promise.race([
+      call("list_agents", {}),
+      ...waits.map(async (wait) => {
+        await wait
+        return null
+      }),
+    ])
+    assert.ok(
+      first?.content[0]?.text.includes(address),
+      "list_agents must answer while all six waits are open",
+    )
+    for (const result of await Promise.all(waits))
+      assert.ok(!result.isError && result.content[0]?.text.includes(address))
     const started = await call("start_terminal", {})
     assert.ok(!started.isError, started.content[0]!.text)
     const shellAt = JSON.parse(started.content[0]!.text) as { address: string }

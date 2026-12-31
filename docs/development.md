@@ -2346,7 +2346,14 @@ on` leaves only that one.
   The machine uses the level stored with the key on each call. The site can read
   requests and replies as they pass through and neither stores nor logs them.
   An assistant request or reply can carry up to 4 MiB of JSON, including encoded images.
-  Disconnecting stops pending calls. Anything they have already done can still take effect.
+  A machine runs up to 16 calls and can receive or queue up to 16 more. It shares a 24 MiB
+  buffer budget across connections. It charges three times each request fragment for joining
+  and decoding, and twice the encoded reply size until acknowledgement or disconnect. A
+  waiting call with a small request leaves room for other tools. Before dispatch, a busy
+  machine waits briefly and then returns 429 with a one-second retry delay. Once the tool
+  has run, its reply can wait up to 15 seconds for room. If that fails, check the result
+  before repeating the call. Disconnecting stops pending calls. Work already started, such as
+  an agent launch, can still take effect.
   `throne devices` lists
   assistants beside the browsers and removes them, and `throne devices apps-only
   on` keeps them out. One that was disconnected at the site leaves the list by
@@ -2421,9 +2428,10 @@ on` leaves only that one.
     `throne-site` with why (`locked`, `signed_out`, `another_machine`, `not_found`, `away`, `slow_down`, `too_much_open`,
     `too_large`), and nothing else may have it.
 
-  - `/api/assistant/ask` says `cloud: true` of an assistant that asks for the cloud machine, and
-    `/api/assistant/allow-cloud` lets it in, by the site's word alone: 403 or 423 when the passkey is
-    wanted first.
+  - `/api/assistant/ask` returns `cloud: true` for the cloud machine. For a machine of the person's
+    own it returns the IDs they own in `machines`. The page offers only paired machines in that list.
+    `/api/assistant/allow-cloud` records full access when the consent page sends `level: "full"`.
+    Without that field the connection stays limited. A 403 or 423 asks for the passkey first.
 
   A page that an agent made there is framed only from the address its machine gives in `throne-page-frame`, and only when that
   is another origin than the site's (`documentApart`, `agent/page-bridge.ts`); the site names that origin in the `frame-src` of

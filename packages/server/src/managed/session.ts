@@ -108,6 +108,7 @@ interface Inviting {
 }
 
 interface Live {
+  acceptPart?: (bytes: number) => boolean
   message(message: Message): void
   /** The page let it go. */
   stop(): void
@@ -135,7 +136,14 @@ export interface Trust {
   readonly assistant: (device: Device) => void
   readonly pending: (key: string) => Device | undefined
   /** Shared by every assistant channel on this machine, from request through reply. */
-  readonly reserveAssistant: () => (() => void) | undefined
+  readonly reserveAssistant: () =>
+    | {
+        acceptPart(bytes: number): boolean
+        start(): boolean
+        answer(bytes: number, signal: AbortSignal): Promise<boolean>
+        release(): void
+      }
+    | undefined
   /** Lets one more in, as `throne join` does, from here; undefined while another is being let in. */
   readonly invite: (screen: PairingScreen, signal: AbortSignal) => Promise<Paired> | undefined
   /** Whether an invitation could be opened now, and whose this proof of one is. */
@@ -307,6 +315,9 @@ export class ManagedSession {
         broken: () => this.close(closed.refused),
         ...(device?.kind === "assistant"
           ? {
+              acceptPart: (id: number, bytes: number) =>
+                this.live.get(id)?.acceptPart?.(bytes) ?? false,
+              busy: (id: number) => this.busy(id),
               oversized: (id: number) =>
                 this.rejectAssistant(
                   id,
@@ -834,6 +845,10 @@ export class ManagedSession {
     asked.answer(yes && !this.over)
   }
 
+  private busy(id: number) {
+    this.rejectAssistant(id, 429, "This machine is busy. Try again in a second.")
+  }
+
   private rejectAssistant(id: number, status: number, error: string) {
     this.live.get(id)?.stop()
     this.live.delete(id)
@@ -841,7 +856,10 @@ export class ManagedSession {
       t: "answer",
       id,
       status,
-      headers: [["content-type", "application/json"]],
+      headers: [
+        ["content-type", "application/json"],
+        ...(status === 429 ? [["retry-after", "1"]] : []),
+      ],
     })
     this.mux!.send(id, JSON.stringify({ error }))
     this.mux!.finish(id)
@@ -853,17 +871,12 @@ export class ManagedSession {
     const device = this.device!
     const stop = new AbortController()
     const method = `${String(asked.method).toUpperCase()} ${path}`
-    const release = this.trust.reserveAssistant()
-    if (!release)
-      return this.rejectAssistant(
-        id,
-        429,
-        "This machine is busy with two assistant requests. Try again shortly.",
-      )
+    const slot = this.trust.reserveAssistant()
+    if (!slot) return this.busy(id)
     let working = false
     const done = () => {
       this.live.delete(id)
-      release()
+      slot.release()
     }
     const serve = async (body: Message | undefined) => {
       if (
@@ -881,6 +894,15 @@ export class ManagedSession {
     }
     const run = async (body: Message | undefined) => {
       working = true
+      if (!slot.start()) {
+        // Let a running request finish before returning a retryable error.
+        await Bun.sleep(150)
+        if (stop.signal.aborted) return done()
+        if (!slot.start()) {
+          working = false
+          return this.busy(id)
+        }
+      }
       const { status, answer } = await serve(body).catch(() => ({
         status: 500,
         answer: { error: "it failed" },
@@ -895,6 +917,21 @@ export class ManagedSession {
             { type: "text", text: "The answer exceeds the 4 MiB limit. Ask for a smaller result." },
           ],
         })
+      const room = await slot.answer(Buffer.byteLength(json), stop.signal)
+      if (stop.signal.aborted) return
+      if (!room) {
+        // Never invite a retry of a tool that may already have acted.
+        if (method === "GET /tools") return this.busy(id)
+        json = JSON.stringify({
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "The tool ran, but the machine is busy sending large answers. Check the result before repeating it.",
+            },
+          ],
+        })
+      }
       mux.control({ t: "answer", id, status, headers: [["content-type", "application/json"]] })
       // Hold the slot while the receiver drains its window. Without this, a slow
       // receiver can leave any number of large answers queued on the machine.
@@ -907,6 +944,7 @@ export class ManagedSession {
       )
     }
     this.live.set(id, {
+      acceptPart: slot.acceptPart,
       message: (message) => {
         // A request has exactly one body. Ignore additional messages while its tool runs.
         mux.drop(id)
