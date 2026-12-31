@@ -245,7 +245,8 @@ main(async () => {
     delete serverEnv.THRONE_TAP_DIR
     if (withTap) {
       const tapPort = freePort(18380, 18480) ?? fail("dev: no free loopback port for the tap")
-      const dir = join(root, ".dev/tap")
+      // Outside the checkout, which the sandboxes mount: it has the tap's keys and its control.
+      const dir = join(lockDir, `${container}-tap`)
       mkdirSync(dir, { recursive: true, mode: 0o700 })
       serverEnv.THRONE_TAP_DIR = dir
       const tapEnv: Record<string, string> = { ...serverEnv, THRONE_TAP_PORT: String(tapPort) }
