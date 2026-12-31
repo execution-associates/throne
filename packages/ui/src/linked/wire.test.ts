@@ -136,6 +136,59 @@ test("what the owner asks while the page asks something waits its turn, and not 
   expect(actions()).toEqual(["access_view", "remove_person", "access_view"])
 })
 
+test("an owner's answer that comes too late is not taken for the next request's", async () => {
+  const { link, sessions, asked } = machine()
+  link.unlock()
+  await until(() => link.state.at === "open")
+  link.sharing = true
+  const prove = async () => {
+    throw new Error("passkey cancelled")
+  }
+  const actions = () => asked.filter((one) => one.t === "owner").map((one) => one.action)
+  vi.useFakeTimers()
+  try {
+    const slow = link.owner("connect_access", {}, prove)
+    void slow.catch(() => undefined)
+    await vi.advanceTimersByTimeAsync(20_000)
+    await expect(slow).rejects.toBeInstanceOf(Lost)
+  } finally {
+    vi.useRealTimers()
+  }
+  const next = link.owner("set_access_settings", {}, prove)
+  void next.catch(() => undefined)
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(actions()).toEqual(["connect_access"])
+  sessions[0]!.mux.control({ t: "owner-result", value: "connected" })
+  await until(() => actions().length === 2)
+  sessions[0]!.mux.control({ t: "owner-result", value: "saved" })
+  expect(await next).toBe("saved")
+})
+
+test("a passkey prompt left open as the link goes holds up nothing on the next session", async () => {
+  const { link, sessions, asked } = machine()
+  link.unlock()
+  await until(() => link.state.at === "open")
+  link.sharing = true
+  let shown = 0
+  const never = () => {
+    shown++
+    return new Promise<never>(() => undefined)
+  }
+  const left = link.owner("remove_person", { id: "guest" }, never)
+  void left.catch(() => undefined)
+  await until(() => asked.some((one) => one.action === "remove_person"))
+  sessions[0]!.mux.control({ t: "owner-prove", challenge: "challenge", passkey: "key" })
+  await until(() => shown === 1)
+  sessions[0]!.cut()
+  await expect(left).rejects.toBeInstanceOf(Lost)
+  await until(() => link.state.at === "open")
+  link.sharing = true
+  const list = link.owner("list_people", {}, never)
+  await until(() => asked.some((one) => one.action === "list_people"))
+  sessions[1]!.mux.control({ t: "owner-result", value: { sharing: true, people: [] } })
+  expect(await list).toEqual({ sharing: true, people: [] })
+})
+
 test("without sharing or guests only the update request can reach the owner channel", async () => {
   const { link, sessions, asked } = machine()
   link.unlock()
