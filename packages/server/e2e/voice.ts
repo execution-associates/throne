@@ -90,7 +90,7 @@ const shown = (p: Page, text: string) =>
 /** Chrome's stand-in for a microphone skips some of its sound when the machine is out of CPU. */
 class Skipped extends Error {}
 
-/** A recording with a gap is made once more, on a page loaded anew: a fault of ours has it again. */
+/** A recording with a gap, or refused, is made once more, on a page loaded anew: a fault of ours has it again. */
 export async function voice(s: System, address: string) {
   try {
     await speaks(s, address, "")
@@ -128,11 +128,18 @@ async function speaks(s: System, address: string, again: string) {
       await page.keyboard.type(command)
       await page.keyboard.press("Enter")
       const pressed = performance.now()
-      await page.waitForFunction(
-        (sel) => document.querySelector(sel)?.textContent === "Recording",
+      // Out of CPU, the recorder can ask past the three seconds a key allows it, and is refused.
+      const refused = `${command} heard 0 bytes (22)`
+      const how = await page.waitForFunction(
+        (sel, no) =>
+          document.querySelector(sel)?.textContent === "Recording"
+            ? "recording"
+            : document.querySelector(".xterm-rows")?.textContent?.includes(no) && "refused",
         {},
         status,
+        refused,
       )
+      if ((await how.jsonValue()) === "refused") throw new Skipped(refused)
       await shown(page, `${command} heard audio (SIGTERM)`)
       await page.waitForSelector(status, { hidden: true })
       // The last read may end halfway through a sample.

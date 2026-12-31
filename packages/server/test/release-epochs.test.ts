@@ -62,6 +62,13 @@ test("release history separates host changes from rollback boundaries and reject
       const schema = commit({ [path]: contents })
       expect(releaseEpochs(cwd)).toEqual({ host, schema })
     }
+    // A release is a merge into main, so its own merge is the change that is found.
+    git("checkout", "-q", "-b", "feature")
+    commit({ "install.sh": "merged", "packages/server/src/schema.ts": "merged" })
+    git("checkout", "-q", "fixture")
+    git("merge", "--no-ff", "--no-gpg-sign", "-qm", "release", "feature")
+    const merged = git("rev-parse", "HEAD")
+    expect(releaseEpochs(cwd)).toEqual({ host: merged, schema: merged })
     const shallow = join(dir, "shallow")
     git("clone", "-q", "--depth=1", pathToFileURL(cwd).href, shallow)
     expect(() => releaseEpochs(shallow)).toThrow("shallow clone")

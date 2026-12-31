@@ -397,6 +397,9 @@ test("an assistant is let in by one tap for exactly it, and gets the tools of it
   expect(
     (await acts.request("POST", "/call", { name: "list_agents", arguments: ["x"] })).status,
   ).toBe(400)
+  // A machine leaves a channel unanswered past 16 at once and 8 a second (link.ts), and more than
+  // that are opened here: a second gives eight back.
+  await Bun.sleep(1000)
   // Nor anything a browser may: no route, no stream, no letting in, no times.
   expect((await acts.request("GET", "/api/docs")).status).toBe(404)
   for (const said of [

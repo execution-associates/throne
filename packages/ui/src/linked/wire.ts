@@ -72,25 +72,51 @@ export class Link {
   people = false
   sharing = false
   private ownerReply: ((answer: Control) => void) | undefined
-  private requesting = false
-  async owner(
+  private asking: Promise<void> = Promise.resolve()
+  /** An answer nobody waits for any more: it names no request, so the next is not sent before it. */
+  private late: Promise<void> | undefined
+  /**
+   * One at a time, in turn: the machine answers one, and the settings load themselves again at any
+   * moment, which must not refuse a press. What waited while the link went is lost with it.
+   */
+  owner(
     action: string,
     args: Record<string, unknown>,
     prove: (asked: SessionProve) => Promise<PasskeyProof>,
   ): Promise<unknown> {
-    const mux = this.mux
-    const managingGuests = this.people && (action === "list_people" || action === "remove_person")
-    if (
-      !mux ||
-      this.requesting ||
-      (!this.sharing && !managingGuests && action !== "throne_updates")
+    const { mux } = this
+    const answer = this.asking.then(() => {
+      if (mux && this.mux !== mux) throw new Lost()
+      return this.askOwner(mux, action, args, prove)
+    })
+    this.asking = answer.then(
+      () => undefined,
+      () => this.late,
     )
+    return answer
+  }
+
+  private async askOwner(
+    mux: Mux | undefined,
+    action: string,
+    args: Record<string, unknown>,
+    prove: (asked: SessionProve) => Promise<PasskeyProof>,
+  ): Promise<unknown> {
+    const managingGuests = this.people && (action === "list_people" || action === "remove_person")
+    if (!mux || (!this.sharing && !managingGuests && action !== "throne_updates"))
       throw new Error("Open the machine and try again.")
-    this.requesting = true
     const ask = (message: Control) =>
       new Promise<Control>((resolve, reject) => {
         if (this.mux !== mux) return reject(new Lost())
-        const timer = setTimeout(() => reject(new Lost()), 20000)
+        const timer = setTimeout(() => {
+          this.late = new Promise((come) => {
+            this.ownerReply = () => {
+              this.late = this.ownerReply = undefined
+              come()
+            }
+          })
+          reject(new Lost())
+        }, 20000)
         this.ownerReply = (answer) => {
           clearTimeout(timer)
           resolve(answer)
@@ -100,10 +126,17 @@ export class Link {
     try {
       let answer = await ask({ t: "owner", action, args })
       if (answer.t === "owner-prove") {
-        const proof = await prove({
+        const asked = {
           t: "prove",
           challenge: String(answer.challenge),
           passkey: String(answer.passkey),
+        } as const
+        // A prompt left open does not outlive its session, or the next one's requests wait for it.
+        const proof = await new Promise<PasskeyProof>((resolve, reject) => {
+          this.ownerReply = () => {
+            if (!this.mux) reject(new Lost())
+          }
+          prove(asked).then(resolve, reject)
         })
         answer = await ask({ t: "owner-proof", proof })
       }
@@ -117,8 +150,7 @@ export class Link {
       }
       return answer.value
     } finally {
-      this.ownerReply = undefined
-      this.requesting = false
+      if (!this.late) this.ownerReply = undefined
     }
   }
   private hearTimes: ((told: TimesTold) => void) | undefined
