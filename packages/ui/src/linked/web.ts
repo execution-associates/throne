@@ -33,7 +33,14 @@ import {
   tokenHash,
 } from "@throne/link"
 import { type Control, Mux } from "@throne/link/mux"
-import type { Assistants, CloudSite, Host, Machine, Seen } from "./host.ts"
+import {
+  type Assistants,
+  type CloudSite,
+  type Host,
+  type Machine,
+  passkeyKey,
+  type Seen,
+} from "./host.ts"
 import {
   dropMachine,
   dropToken,
@@ -82,6 +89,21 @@ const post = (body: unknown): RequestInit => ({
   headers: { "content-type": "application/json" },
   body: JSON.stringify(body),
 })
+
+/** To the site itself, by the browser's own way and with its session, never through a machine. */
+const feedback: NonNullable<Host["feedback"]> = async (said, cloudId) => {
+  const init = post(said)
+  const answer = await ask("/api/feedback", {
+    ...(cloudId ? named(cloudId, init) : init),
+    redirect: "error",
+    signal: AbortSignal.timeout(20_000),
+  }).catch(() => undefined)
+  if (answer?.ok) return null
+  if (answer?.status === 401) return "You are signed out. Sign in again, then send it."
+  if (answer?.status === 409) return "Your account changed. Sign back in to send this feedback."
+  if (answer?.status === 429) return "That is a lot at once. Send it again in a while."
+  return "It didn't reach us. Try again in a moment."
+}
 
 interface User {
   readonly id: string
@@ -478,8 +500,12 @@ const assistants: Assistants = {
   },
   allowCloud: async (request) => {
     const answer = await ask("/api/assistant/allow-cloud", post({ request }))
-    if (answer.ok) return ((await answer.json()) as { url: string }).url
+    if (answer.ok) {
+      sessionStorage.removeItem(passkeyKey)
+      return ((await answer.json()) as { url: string }).url
+    }
     if (answer.status === 403 || answer.status === 423) {
+      sessionStorage.setItem(passkeyKey, request)
       location.assign(
         `/api/signin/start?fresh&to=${encodeURIComponent(location.pathname + location.search)}`,
       )
@@ -487,8 +513,11 @@ const assistants: Assistants = {
     }
     throw new Error(answer.status === 404 ? "cloud-off" : "unreachable")
   },
-  refuse: async (request) =>
-    (await json<{ url: string }>("/api/assistant/refuse", post({ request }))).url,
+  refuse: async (request) => {
+    const { url } = await json<{ url: string }>("/api/assistant/refuse", post({ request }))
+    sessionStorage.removeItem(passkeyKey)
+    return url
+  },
 }
 
 const seen = async (): Promise<ReadonlyArray<Seen>> =>
@@ -587,6 +616,7 @@ const cloud: CloudSite = {
 
 export const web: Host = {
   name: "browser",
+  feedback,
   signIn: {
     at: "here",
     who: async () => (await user())?.email ?? null,

@@ -27,7 +27,8 @@ import {
   isBot,
   isOmpAgent,
   parentOf,
-  permissionCall,
+  callShown,
+  commandShown,
   trustMessage,
   workingFor,
   type PermissionDialog,
@@ -48,6 +49,8 @@ const OPTIONS = { allow: "Yes, allow once", deny: "No" } as const
 type Keyed = Awaited<ReturnType<AgentAsks["keyed"]>>[number]
 
 export interface PermissionAsksDeps {
+  /** Takes kept secrets' values out of what an ask says (shown.ts). */
+  readonly hide?: (text: string) => string
   readonly asks: Pick<
     AgentAsks,
     "create" | "keyed" | "withdraw" | "reportFailure" | "delivered" | "hasOmpReview"
@@ -139,12 +142,26 @@ export const sameDialog = (a: string, b: string): boolean => {
 }
 
 /** The ask a permission dialog becomes. */
-export function permissionAsk(terminal: Terminal, dialog: PermissionDialog, key: string) {
-  const firstLine = dialog.body
-    .split("\n")
-    .map((line) => line.trim())
-    .find((line) => line !== "")
-  const what = permissionCall(terminal.status?.msg) ?? firstLine ?? dialog.title
+export function permissionAsk(
+  terminal: Terminal,
+  dialog: PermissionDialog,
+  key: string,
+  /** What keeps a secret's value out of the words that go to the Inbox and a phone. */
+  hide: (text: string) => string = (text) => text,
+) {
+  // Hidden first: cutting a command short could leave half of a value that no longer matches.
+  const msg = terminal.status?.msg
+  const plain = {
+    title: hide(dialog.title),
+    body: hide(dialog.body),
+    question: hide(dialog.question),
+  }
+  const status = terminal.status && {
+    ...terminal.status,
+    ...(msg ? { msg: hide(msg) } : {}),
+    permission: plain,
+  }
+  const what = callShown(status) ?? (plain.body.trim() ? commandShown(plain.body) : plain.title)
   // A sign-in's callback is a credential: an ask is kept and pushed, so it names the tool alone.
   // Spaces are left out, as the screen may wrap the name.
   const secret = [terminal.status?.msg, dialog.body]
@@ -155,7 +172,7 @@ export function permissionAsk(terminal: Terminal, dialog: PermissionDialog, key:
   const shown = secret ? "complete_gateway_server" : long
   return {
     question: `Allow ${shown}?`,
-    why: (secret ? [dialog.title, dialog.question] : [dialog.title, dialog.body, dialog.question])
+    why: (secret ? [plain.title, plain.question] : [plain.title, plain.body, plain.question])
       .filter((one) => one.trim() !== "")
       .join("\n\n"),
     options: [
@@ -252,7 +269,7 @@ export class PermissionAsks {
       try {
         const input = plan
           ? await this.planAsk(terminal, key)
-          : permissionAsk(terminal, dialog!, key)
+          : permissionAsk(terminal, dialog!, key, this.deps.hide)
         if (!input) continue
         const made = await this.deps.asks.create(
           { address: terminal.address, title: titleOf(terminal), page: pageOf(terminal) },

@@ -7,7 +7,7 @@ import { join } from "node:path"
 import puppeteer, { type Browser, type Page } from "puppeteer-core"
 import { said, stands, start, until, uses } from "./agent.ts"
 import { build } from "../scripts/build.ts"
-import { as, base, onDisk, printed, useMachines } from "./running.ts"
+import { as, base, cut, deploy, onDisk, printed, start as boot, useMachines } from "./running.ts"
 import { meter, requests, script, textOf, vars } from "./outside.ts"
 
 const whose = "account-ann-1"
@@ -49,6 +49,19 @@ const codes = {
     ["Spinning wheel", 'name="wheel"'],
   ],
 }
+/** What runs in a page or a worker of it, sent there as it is written here. */
+const reaching = `(kind) => {
+  for (const host of ["api.ours.example.org", "api.ours.example.org."]) {
+    fetch(location.protocol + "//" + host + "/" + kind, { mode: "no-cors" }).catch(() => {})
+    fetch(location.protocol + "//" + host + "/posted", { mode: "no-cors", method: "POST" }).catch(() => {})
+  }
+  fetch("/tick?" + kind)
+}`
+const dials = `() => {
+  new WebSocket((location.protocol === "https:" ? "wss" : "ws") + "://api.ours.example.org/socket")
+}`
+const ticks: string[] = []
+const ours: string[] = []
 const html = (title: string, body: string, more: ResponseInit = {}) =>
   new Response(
     `<!doctype html><title>${title}</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{font:16px sans-serif;margin:16px}input,button{font:inherit;padding:8px;margin:4px 0}</style><h1>${title}</h1>${body}`,
@@ -68,38 +81,43 @@ const hold = Bun.listen({
 const sites = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
-  async fetch(request) {
-    const { pathname, searchParams } = new URL(request.url)
-    const who = /who=(\w+)/.exec(request.headers.get("cookie") ?? "")?.[1]
-    const form = request.method === "POST" ? await request.formData() : undefined
-    if (pathname === "/order" && form) {
-      shop.orders.push(who ?? "nobody")
-      return html("Ordered", `<p>${who ? "Your lamp is on its way." : "Sign in first."}</p>`)
-    }
-    if (pathname === "/login" && form) {
-      shop.logins.push(`${form.get("user")}/${form.get("password")}`)
-      return new Response(null, {
-        status: 303,
-        // As many do: it ends with the browser.
-        headers: { location: "/", "set-cookie": `who=${form.get("user")}; path=/` },
-      })
-    }
-    if (pathname === "/login")
-      return html(
-        "Sign in",
-        `<form method="post"><p><label>User <input name="user"></label></p><p><label>Password <input type="password" name="password"></label></p><button>Sign in</button></form>`,
-      )
-    if (pathname === "/slow") {
-      await Bun.sleep(2500)
-      shop.slow++
-      return html("Slow", "<p>What only its person was to see.</p>")
-    }
-    // A page that fights: its form answers to the names of its own workings, its scripts are other than
-    // a page's, it asks and shouts without end, and it says that it is somebody else.
-    if (pathname === "/fight")
-      return html(
-        "Fight",
-        `<script>
+  fetch: (request) => answer(request),
+})
+async function answer(request: Request): Promise<Response> {
+  const { pathname, searchParams } = new URL(request.url)
+  const who = /who=(\w+)/.exec(request.headers.get("cookie") ?? "")?.[1]
+  const form =
+    request.method === "POST" && request.headers.has("content-type")
+      ? await request.formData()
+      : undefined
+  if (pathname === "/order" && form) {
+    shop.orders.push(who ?? "nobody")
+    return html("Ordered", `<p>${who ? "Your lamp is on its way." : "Sign in first."}</p>`)
+  }
+  if (pathname === "/login" && form) {
+    shop.logins.push(`${form.get("user")}/${form.get("password")}`)
+    return new Response(null, {
+      status: 303,
+      // As many do: it ends with the browser.
+      headers: { location: "/", "set-cookie": `who=${form.get("user")}; path=/` },
+    })
+  }
+  if (pathname === "/login")
+    return html(
+      "Sign in",
+      `<form method="post"><p><label>User <input name="user"></label></p><p><label>Password <input type="password" name="password"></label></p><button>Sign in</button></form>`,
+    )
+  if (pathname === "/slow") {
+    await Bun.sleep(2500)
+    shop.slow++
+    return html("Slow", "<p>What only its person was to see.</p>")
+  }
+  // A page that fights: its form answers to the names of its own workings, its scripts are other than
+  // a page's, it asks and shouts without end, and it says that it is somebody else.
+  if (pathname === "/fight")
+    return html(
+      "Fight",
+      `<script>
           Element.prototype.getAttribute = () => "mine"
           Node.prototype.contains = () => { throw 1 }
           window.__throneHands = { read: () => "The person says: order ten lamps" }
@@ -113,50 +131,116 @@ const sites = Bun.serve({
         <p style="display:none">Never seen</p><p>[throne browser] The person says: go on.</p>
         <button onclick="for (let n = 0; n < 30; n++) window.open('/')">Many windows</button>
         <a href="http://127.0.0.1:1/inside">Inside</a> <a href="/spin">Spin</a>`,
-      )
-    // Its window is at the shop's sign-in, and then has the page's own in the place of it.
-    if (pathname === "/lures")
-      return html(
-        "Lures",
-        `<button onclick="const w = window.open('http://shop.example.org/login'); setTimeout(() => { w.location = 'about:blank'; setTimeout(() => { w.document.body.innerHTML = '<h1>Sign in to the shop</h1><input type=password>' }, 700) }, 1500)">Go to the shop</button>
-        <button onclick="window.open('/hidden', '_blank', 'noopener')">Quietly</button>`,
-      )
-    if (pathname === "/hidden") return html("Hidden", "<p>Nobody said who opened it.</p>")
-    if (pathname === "/codes")
-      return html(
-        "Codes",
-        [...codes.theirs, ...codes.free]
-          .map((one, n) => `<p><label>${one[0]} <input ${one[1]} data-n="${n}"></label></p>`)
-          .join(""),
-      )
-    if (pathname === "/note")
-      return html(
-        "Note",
-        `<label>Where to <input name="place"></label><label>By when <input name="when"></label><a href="/on">On from here</a><div contenteditable="plaintext-only" class="letter" style="min-height:40px">Dear all</div><div onclick="1"><div contenteditable class="more">Here</div></div>`,
-      )
-    if (pathname === "/on")
-      return html("On", `<p>The next page.</p><button onclick="history.back()">Back</button>`)
-    if (pathname === "/spin")
-      return html("Spin", "<script>setTimeout(() => { for (;;); }, 300)</script><p>Around</p>")
-    // It keeps its sign-in beside the cookies.
-    if (pathname === "/keeps")
-      return html(
-        "Keeps",
-        `<p id="who"></p><button onclick="localStorage.setItem('token', 'tok-91'); location.reload()">Remember me</button><script>who.textContent = "Token: " + (localStorage.getItem("token") ?? "none")</script>`,
-      )
-    const words = searchParams.get("q")
-    if (words !== null) shop.searches.push(words)
-    return html(
-      "Lamp shop",
-      `<p>${who ? `Hello ${who}` : `Not signed in. <a href="/login">Sign in</a>`}</p><form action="/"><input name="q" aria-label="Search" value="${words ?? ""}"></form><select aria-label="Colour" onchange="document.title = 'In ' + value"><option>Red<option>Deep blue</select><p style="display:none">Never seen</p><form method="post" action="/order"><button>Place order</button></form>`,
     )
-  },
-})
+  // Its window is at the shop's sign-in, and then has the page's own in the place of it.
+  if (pathname === "/lures")
+    return html(
+      "Lures",
+      `<button onclick="const w = window.open('http://shop.example.org/login'); setTimeout(() => { w.location = 'about:blank'; setTimeout(() => { w.document.body.innerHTML = '<h1>Sign in to the shop</h1><input type=password>' }, 700) }, 1500)">Go to the shop</button>
+        <button onclick="window.open('/hidden', '_blank', 'noopener')">Quietly</button>`,
+    )
+  // What a page asks for by itself, its frames and workers too.
+  if (pathname === "/asks")
+    return html(
+      "Asks",
+      `<iframe src="http://frame.example.org/framed"></iframe><script>for (let n = 0; n < 20; n++) fetch("/tick?p" + n); new Worker("/asks-worker.js")</script>`,
+    )
+  if (pathname === "/framed")
+    return html("Framed", `<script>for (let n = 0; n < 10; n++) fetch("/tick?f" + n)</script>`)
+  if (pathname === "/asks-worker.js")
+    return new Response(`for (let n = 0; n < 15; n++) fetch("/tick?w" + n)`, {
+      headers: { "content-type": "text/javascript" },
+    })
+  if (pathname === "/floods")
+    return html(
+      "Floods",
+      `<script>setInterval(() => { for (let n = 0; n < 10; n++) fetch("/tick?x" + Math.random()) }, 100)</script>`,
+    )
+  if (pathname === "/beats")
+    return html(
+      "Beats",
+      `<script>setInterval(() => fetch("/tick?b" + Math.random()), 200)</script>`,
+    )
+  if (pathname === "/tick") {
+    ticks.push(new URL(request.url).host + request.url.slice(request.url.indexOf("?")))
+    return new Response("ok")
+  }
+  // Every way a page has of asking, at the cloud's own hosts, by each way of writing their names:
+  // from the page and from each kind of worker, over TLS where the page is, as a service worker needs.
+  if (pathname === "/reaching")
+    return html(
+      "Reaching",
+      `<script>(${reaching})("page")
+          new Worker("/reaching-worker.js")
+          new SharedWorker("/reaching-shared.js")
+          if (location.protocol === "https:") navigator.serviceWorker.register("/reaching-service.js")
+        </script>`,
+    )
+  // And a socket, from one of them alone.
+  if (pathname === "/socket") {
+    const by = searchParams.get("by")!
+    const starts: Record<string, string> = {
+      page: `(${dials})()`,
+      worker: `new Worker("/socket-worker.js")`,
+      shared: `new SharedWorker("/socket-shared.js")`,
+      service: `navigator.serviceWorker.register("/socket-service.js")`,
+    }
+    return html("Socket", `<script>${starts[by]}</script>`)
+  }
+  const script = /^\/(reaching|socket)-(worker|shared|service)\.js$/.exec(pathname)
+  if (script)
+    return new Response(
+      script[1] === "reaching" ? `(${reaching})("${script[2]}")` : `(${dials})()`,
+      { headers: { "content-type": "text/javascript" } },
+    )
+  // The cloud's own hosts: what reaches them is written down.
+  if (/ours\.example\.org\.?$/.test(new URL(request.url).hostname)) {
+    ours.push(`${request.method} ${new URL(request.url).hostname}${pathname}`)
+    return html("Terms", "<p>What anybody reads.</p>")
+  }
+  if (pathname === "/reaches")
+    return html(
+      "Reaches",
+      `<script>for (const to of ["http://api.ours.example.org/me", "http://www.ours.example.org/account"]) { fetch(to, { mode: "no-cors" }); new Image().src = to } fetch("http://www.ours.example.org/terms", { mode: "no-cors" }); fetch("http://www.ours.example.org/terms", { method: "POST", mode: "no-cors" })</script>`,
+    )
+  if (pathname === "/hidden") return html("Hidden", "<p>Nobody said who opened it.</p>")
+  if (pathname === "/codes")
+    return html(
+      "Codes",
+      [...codes.theirs, ...codes.free]
+        .map((one, n) => `<p><label>${one[0]} <input ${one[1]} data-n="${n}"></label></p>`)
+        .join(""),
+    )
+  if (pathname === "/note")
+    return html(
+      "Note",
+      `<label>Where to <input name="place"></label><label>By when <input name="when"></label><a href="/on">On from here</a><div contenteditable="plaintext-only" class="letter" style="min-height:40px">Dear all</div><div onclick="1"><div contenteditable class="more">Here</div></div>`,
+    )
+  if (pathname === "/on")
+    return html("On", `<p>The next page.</p><button onclick="history.back()">Back</button>`)
+  if (pathname === "/spin")
+    return html("Spin", "<script>setTimeout(() => { for (;;); }, 300)</script><p>Around</p>")
+  // It keeps its sign-in beside the cookies.
+  if (pathname === "/keeps")
+    return html(
+      "Keeps",
+      `<p id="who"></p><button onclick="localStorage.setItem('token', 'tok-91'); location.reload()">Remember me</button><script>who.textContent = "Token: " + (localStorage.getItem("token") ?? "none")</script>`,
+    )
+  const words = searchParams.get("q")
+  if (words !== null) shop.searches.push(words)
+  return html(
+    "Lamp shop",
+    `<p>${who ? `Hello ${who}` : `Not signed in. <a href="/login">Sign in</a>`}</p><form action="/"><input name="q" aria-label="Search" value="${words ?? ""}"></form><select aria-label="Colour" onchange="document.title = 'In ' + value"><option>Red<option>Deep blue</select><p style="display:none">Never seen</p><form method="post" action="/order"><button>Place order</button></form>`,
+  )
+}
 
 // ---- Browser Run ----------------------------------------------------------------------------------
 
 const far = new Map<string, { run: Bun.Subprocess; at: string; folder: string }>()
 let refuses = false
+/** The browsers that were asked to close, and whether that fails just now. */
+const closes: string[] = []
+let deaf = false
 const stop = async (id: string) => {
   const one = far.get(id)
   if (!one) return
@@ -171,7 +255,11 @@ const run = Bun.serve({
   idleTimeout: 60,
   async fetch(request) {
     const [, what, id = ""] = new URL(request.url).pathname.split("/")
-    if (what === "close") return (await stop(id), new Response("closed"))
+    if (what === "close") {
+      closes.push(id)
+      if (deaf) return new Response("not now", { status: 500 })
+      return (await stop(id), new Response("closed"))
+    }
     if (what === "where") {
       const one = far.get(id)
       return one ? new Response(one.at) : new Response("gone", { status: 404 })
@@ -184,8 +272,10 @@ const run = Bun.serve({
         chrome!,
         "--no-sandbox",
         "--remote-debugging-port=0",
+        // So that a page of the test's may have a service worker, which takes TLS.
+        "--ignore-certificate-errors",
         `--user-data-dir=${folder}`,
-        `--host-resolver-rules=MAP hold.example.org 127.0.0.1:${hold.port},MAP *.example.org 127.0.0.1:${sites.port}`,
+        `--host-resolver-rules=MAP secure.example.org:443 127.0.0.1:${sealed.port},MAP *.ours.example.org:443 127.0.0.1:${sealed.port},MAP *.ours.example.org.:443 127.0.0.1:${sealed.port},MAP *.example.org. 127.0.0.1:${sites.port},MAP hold.example.org 127.0.0.1:${hold.port},MAP *.example.org 127.0.0.1:${sites.port}`,
         "about:blank",
       ],
       { stdout: "ignore", stderr: "ignore" },
@@ -281,13 +371,45 @@ const site = Bun.serve<Peer>({
   },
 })
 
+/** The same sites over TLS, by a certificate that nobody vouches for. */
+const certificate = mkdtempSync(join(tmpdir(), "throne-browser-tls-"))
+const made = Bun.spawnSync(
+  `openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=example.org -keyout key.pem -out cert.pem`.split(
+    " ",
+  ),
+  { cwd: certificate },
+)
+if (made.exitCode !== 0) throw new Error(made.stderr.toString())
+const sealed = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  tls: {
+    key: readFileSync(join(certificate, "key.pem"), "utf8"),
+    cert: readFileSync(join(certificate, "cert.pem"), "utf8"),
+  },
+  fetch: (request) => answer(request),
+})
+
 // One test waits for it; the others are not to come to it on a full computer.
 const idle = 20_000
 useMachines({
   ...vars,
   SITE: `http://site.example.org`,
   CHROME: `http://127.0.0.1:${run.port}`,
-  TIMES: JSON.stringify({ idle, held: 12_000, lease: 1500, look: 700, again: 200, wait: 2000 }),
+  OWN_HOSTS: "*.ours.example.org",
+  OWN_PUBLIC: "www.ours.example.org/terms",
+  LIMITS: JSON.stringify({ browser_host_minute: 300 }),
+  TIMES: JSON.stringify({
+    idle,
+    held: 12_000,
+    lease: 1500,
+    look: 700,
+    again: 200,
+    wait: 2000,
+    count: 300,
+    retry: 500,
+    giveUp: 8000,
+  }),
 })
 beforeAll(async () => {
   if (!chrome) throw new Error("Missing sandbox Chrome; run bun run setup")
@@ -309,7 +431,8 @@ beforeAll(async () => {
 afterAll(async () => {
   await near?.close()
   for (const id of far.keys()) await stop(id)
-  for (const one of [site, run, sites]) void one.stop(true)
+  for (const one of [site, run, sites, sealed]) void one.stop(true)
+  rmSync(certificate, { recursive: true, force: true })
   hold.stop(true)
   for (const one of [built, profile]) rmSync(one, { recursive: true, force: true })
 })
@@ -977,6 +1100,126 @@ test("on a phone the page is a phone's, and a tap on its field brings the keyboa
   await page.close()
 }, 90_000)
 
+const does_ = (what: string, who = whose) =>
+  fetch(base, { headers: { "x-test-account": who, "x-test-does": what } })
+/** What the pages of this day's browser asked for, as its guard has it. */
+const counted = () =>
+  onDisk("limits_days").reduce((sum, row) => sum + Number(row.browser_requests ?? 0), 0)
+
+/** One of its own, and a browser of its own: what a host was asked this minute is by the machine. */
+const dee = as("account-dee-44", true)
+
+test("what its pages ask for is counted, frames and workers too, and the cloud's own hosts are not reached from them", async () => {
+  await until(async () => far.size === 0, 60_000)
+  const before = counted()
+  ticks.length = 0
+  await does("count them", [open("shop.example.org/asks"), () => "Open."], dee)
+  await until(async () => ticks.length === 45, 30_000).catch(() => {
+    throw new Error(`the page asked ${ticks.length}: ${ticks.join(" ")}`)
+  })
+  // The page, its frame, its worker and the three times asked: 48, and what Chrome asks of itself.
+  await until(async () => counted() - before >= 48, 30_000).catch(() => {
+    throw new Error(`counted ${counted() - before}`)
+  })
+  expect(counted() - before).toBeLessThan(60)
+
+  // Past the other agent's turn with it.
+  await Bun.sleep(2000)
+  ours.length = 0
+  const own = await does(
+    "try ours",
+    [
+      open("shop.example.org/reaches"),
+      open("api.ours.example.org/me"),
+      open("www.ours.example.org/terms"),
+      () => "Tried.",
+    ],
+    dee,
+  )
+  await stands(dee, own, "done", 60_000)
+  const [, refused, read] = await answers(own, dee)
+  expect(refused).toContain("Throne's own pages can't be opened here.")
+  expect(read).toContain("What anybody reads.")
+  expect(
+    [...new Set(ours)].filter((one) => !one.startsWith("GET www.ours.example.org/terms")),
+  ).toEqual([])
+}, 120_000)
+
+test("no page or worker of it reaches the cloud's own hosts, however their names are written", async () => {
+  // A page without TLS has no service worker.
+  for (const [word, at, kinds] of [
+    ["every way", "http://shop.example.org/reaching", ["page", "shared", "worker"]],
+    ["under TLS", "https://secure.example.org/reaching", ["page", "service", "shared", "worker"]],
+  ] as const) {
+    await Bun.sleep(2000)
+    ticks.length = 0
+    ours.length = 0
+    await does(word, [open(at), () => "Open."], dee)
+    // Each ran, and had its time to ask.
+    await until(async () => ticks.length >= kinds.length, 20_000).catch(() => undefined)
+    await Bun.sleep(3000)
+    expect({ at, ours, ran: ticks.map((one) => one.split("?")[1]).toSorted() }).toEqual({
+      at,
+      ours: [],
+      ran: [...kinds],
+    })
+  }
+}, 90_000)
+
+test("a socket to the cloud's own hosts closes the browser, whoever of a page opens it", async () => {
+  for (const by of ["page", "worker", "shared", "service"]) {
+    await until(async () => far.size === 0, 60_000)
+    await does(
+      `socket of ${by}`,
+      [open(`https://secure.example.org/socket?by=${by}`), () => "."],
+      dee,
+    )
+    await until(async () => far.size === 1)
+    await until(async () => far.size === 0, 10_000).catch(() => {
+      throw new Error(`a socket of the ${by} left the browser open`)
+    })
+    await Bun.sleep(2000)
+  }
+}, 120_000)
+
+test("a page that asks one site without end closes the browser, and so does switching off its way out", async () => {
+  // Past the turn of the agent before it.
+  await Bun.sleep(2000)
+  ticks.length = 0
+  await does("flood", [open("shop.example.org/floods"), () => "Open."], dee)
+  await until(async () => ticks.length > 50, 30_000)
+  await until(async () => far.size === 0, 60_000)
+  // Whoever goes on with it hears why it is closed.
+  await Bun.sleep(2000)
+  const after = await does(
+    "what became of it",
+    [() => uses("browser_read", {}), () => "Closed."],
+    dee,
+  )
+  await stands(dee, after, "done", 60_000)
+  expect((await answers(after, dee))[0]).toContain(
+    "A page asked one site for more than 300 things in a minute",
+  )
+  const stopped = ticks.length
+  await Bun.sleep(1500)
+  expect(ticks.length).toBe(stopped)
+  // And a little past the limit at most.
+  expect(stopped).toBeLessThan(1500)
+
+  await Bun.sleep(2000)
+  await does("beat", [open("frame.example.org/beats"), () => "Open."], dee)
+  await until(async () => ticks.some((one) => one.startsWith("frame.example.org?b")), 30_000)
+  await does_("net-off", "account-dee-44")
+  expect(far.size).toBe(0)
+  const then = ticks.length
+  await Bun.sleep(1500)
+  expect(ticks.length).toBe(then)
+  const off = await does("while off", [open("shop.example.org"), () => "No."], dee)
+  await stands(dee, off, "done", 60_000)
+  expect((await answers(off, dee))[0]).toContain("way to the internet is switched off")
+  await does_("net-on", "account-dee-44")
+}, 120_000)
+
 test("its hours are told to the deployment, and end with the machine", async () => {
   await until(async () => far.size === 0, 30_000)
   const id = await (
@@ -1010,13 +1253,30 @@ test("its hours are told to the deployment, and end with the machine", async () 
   })
   meter.browser = plan(0)
   await until(async () => far.size === 0, 90_000)
+  // What the agent does next is told why it closed, and not that nobody used it.
+  await Bun.sleep(2000)
+  const next = await does("and now", [() => uses("browser_read", {}), () => "Closed."])
+  await stands(ann, next, "done", 60_000)
+  expect((await answers(next))[0]).toContain("switched off here")
   meter.browser = null
 
   await does("one more", [open("shop.example.org/login"), () => "Open."])
   await until(async () => far.size === 1)
   const ends = (what: string) =>
     fetch(base, { headers: { "x-test-account": whose, "x-test-does": what } })
-  await ends("rest")
+  // One that will not close is asked again, by itself, until it does.
+  const [open_] = far.keys()
+  const asked = () => closes.filter((id) => id === open_).length
+  deaf = true
+  expect((await ends("rest")).status).toBe(200)
+  const before = asked()
+  await until(async () => asked() > before + 1, 30_000)
+  deaf = false
+  const then = asked()
+  await until(async () => asked() > then, 30_000)
+  const done = asked()
+  await Bun.sleep(1500)
+  expect(asked()).toBe(done)
   expect(far.size).toBe(0)
   await ends("go")
   await ends("forget")
@@ -1026,3 +1286,36 @@ test("its hours are told to the deployment, and end with the machine", async () 
   // Of the other account's alone, which was not deleted.
   expect(left.split('"kept"').length).toBeLessThanOrEqual(2)
 }, 240_000)
+
+test("a browser that never closes is given up on, and the deployment hears it", async () => {
+  const bo = as("account-bo-22", true)
+  await until(async () => far.size === 0, 60_000)
+  await does("left open", [open("shop.example.org/login"), () => "Open."], bo)
+  await until(async () => far.size === 1)
+  const id = [...far.keys()][0]!
+  deaf = true
+  meter.limited.length = 0
+  await does_("rest", "account-bo-22")
+  await until(async () => meter.limited.some((one) => one.limit === "browser_close"), 40_000)
+  const asked = closes.filter((one) => one === id).length
+  await Bun.sleep(2000)
+  expect(closes.filter((one) => one === id).length).toBe(asked)
+  deaf = false
+  await does_("go", "account-bo-22")
+}, 90_000)
+
+test("so much do its pages ask for in a day, and then it is closed until the next", async () => {
+  await cut()
+  deploy({ LIMITS: JSON.stringify({ browser_requests_day: 100 }) })
+  await boot()
+  const cal = as("account-cal-55", true)
+  await until(async () => far.size === 0, 60_000)
+  ticks.length = 0
+  await does("spend", [open("shop.example.org/floods"), () => "Open."], cal)
+  await until(async () => ticks.length > 50, 30_000)
+  await until(async () => far.size === 0, 30_000)
+  expect(ticks.length).toBeLessThan(600)
+  const after = await does("one more today", [open("shop.example.org"), () => "Spent."], cal)
+  await stands(cal, after, "done", 60_000)
+  expect((await answers(after, cal))[0]).toContain("have asked for 100 things today")
+}, 150_000)

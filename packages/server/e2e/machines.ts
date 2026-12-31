@@ -252,16 +252,15 @@ async function both(a: System, b: System) {
           }),
         )
       }, text)
-      const found = await page.waitForSelector(
-        `xpath///*[@role="menuitem"][starts-with(normalize-space(.), ${JSON.stringify(item)})]`,
-        { visible: true, timeout: 10_000 },
-      )
+      const found = `xpath///*[@role="menuitem"][starts-with(normalize-space(.), ${JSON.stringify(item)})]`
+      await page.waitForSelector(found, { visible: true, timeout: 10_000 })
       // A machine coming to the front fades in, and a press lands on nothing until it has.
       await page.waitForFunction(
         () => !document.documentElement.matches(":active-view-transition"),
         { timeout: 10_000 },
       )
-      await found!.click()
+      // The menu may be drawn anew meanwhile: the item is found again until the press takes.
+      await page.locator(found).setTimeout(10_000).click()
     }
     const pinsOf = async (s: System) => (await s.api<{ pins: string[] }>("pins")).pins
     await menuOn("Chart the reef", "Pin")

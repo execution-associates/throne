@@ -44,6 +44,7 @@ import {
   LoadProjects,
   LoadUiState,
   LoadSeen,
+  SaveRail,
   LoadSdkStream,
   LoadTranscript,
   QueueToTerminal,
@@ -347,6 +348,7 @@ describe("the app on screen", () => {
         }),
       )
       s.click(button("Hide the sidebar"))
+      s.resolve(SaveRail, AppMessage.SavedRail({}))
       const strip = withClass("rail-strip")
       // Nothing to list, no icon; terminals and runs have none of their own.
       s.expect(Locator.inside(strip, button("Bots"))).toBeAbsent()
@@ -1046,6 +1048,7 @@ describe("pinned", () => {
       s.subscription('fleet:"live"', fleet())
       s.expectMount(NowCarousel({ index: 0 })).expectMount(SwipeAway())
       s.click(button("Hide the sidebar"))
+      s.resolve(SaveRail, AppMessage.SavedRail({}))
       s.expect(HtmlLocator.role("link", { name: "cy" })).toExist()
       s.expect(HtmlLocator.role("link", { name: "Busy one" })).toExist()
       // The working one says so at its corner.
@@ -2439,6 +2442,22 @@ describe("an ask in an agent's Chat", () => {
         Locator.inside(Locator.attr("data-ask", "a2"), Locator.text("a (evil.example)")),
       ).toExist()
       s.expect(Locator.attr("src", "https://evil.example/i.png")).toBeAbsent()
+    }),
+  )
+})
+
+describe("Now with no agent yet", () => {
+  it.effect("names the + where it is, and keys only where there are keys", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute)
+      s.subscription('fleet:"live"', AppMessage.ChangedFleet({ fleet: fleetOf() }))
+      const empty = withClass("empty")
+      const on = (hook: string) => Locator.inside(empty, withClass(hook))
+      // A phone has its + at the top, a wide page below; only the latter has keys to speak of.
+      s.expect(Locator.inside(on("max-md:inline"), withClass("max-md:inline"))).toBeAbsent()
+      s.expect(on("max-md:inline")).toHaveText("above")
+      s.expect(on("pointer-coarse:hidden")).toHaveText(/^, or /)
+      s.expect(empty).toHaveText(/No agents yet\. Start one with the \+ belowabove/)
     }),
   )
 })

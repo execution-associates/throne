@@ -1,3 +1,4 @@
+import { pinnedRows } from "../docs/pinned.ts"
 import { offers } from "../machines/machines.ts"
 import { Mount, type View } from "effect/ui"
 import { keyLabel } from "../domain/shortcuts.ts"
@@ -8,7 +9,6 @@ import {
   finished,
   idOf,
   parkable,
-  pinnedOf,
   quiet,
   statusLine,
   rowTitleOf,
@@ -399,6 +399,18 @@ const Cards = (
  * marked done and asks settled lately, each with the way to bring it back. j/k
  * move between cards, the digits and y/n answer the focused one.
  */
+/** A narrow page has its "+" at the top, in its app bar, and a touch screen has no keys to press. */
+const noAgents = (h: Html.H<AppMessage>) => {
+  const keys = keyLabel("git-agent")
+  return h.span.children(
+    "No agents yet. Start one with the + ",
+    h.span.class("max-md:hidden").children("below"),
+    h.span.class("hidden max-md:inline").children("above"),
+    keys !== "" && h.span.class("max-md:hidden pointer-coarse:hidden").children(`, or ${keys}`),
+    ".",
+  )
+}
+
 export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
   const world = model.world
   const blocked = waiting(world)
@@ -412,7 +424,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
   const loading = !world.fleetLoaded
   const focus = Math.min(model.focusCard, Math.max(0, count - 1))
   const meeting = shownMeeting(model)
-  const pinned = pinnedOf(world, model.pins)
+  const pinned = pinnedRows(model)
   const nowBody = h.div.class("now flex w-full max-w-page min-w-0 flex-col gap-4 px-page pt-4 pb-6")
   return h.div.class("view view-now ground flex min-h-full min-w-0 flex-col").children(
     // On a phone Now gets an app bar, for search, its "+" and what is pinned: each a tap away when the app opens.
@@ -537,13 +549,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
         done.length + busy.length + idle.length + history.length === 0 &&
         h.p
           .class("empty max-w-prose text-14 text-muted")
-          .children(
-            !offers("POST agents")
-              ? "This machine runs no agents yet."
-              : keyLabel("git-agent") === ""
-                ? "No agents yet. Start one with the + below."
-                : `No agents yet. Start one with the + below, or ${keyLabel("git-agent")}.`,
-          ),
+          .children(!offers("POST agents") ? "This machine runs no agents yet." : noAgents(h)),
     ),
   )
 }

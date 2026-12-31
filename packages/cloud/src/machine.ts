@@ -171,9 +171,16 @@ export class Machine extends DurableObject<Env> {
       route("/api/jobs/:name/ui", ({ request }, { name }) =>
         serveJobUi(request, jobs.store, name ?? ""),
       ),
-      route("/hooks/jobs/:trigger", ({ request }, { trigger }) =>
-        jobs.hook(request, trigger ?? ""),
-      ),
+      route("/hooks/jobs/:trigger", async ({ request }, { trigger }) => {
+        const got = await jobs.hook(request, trigger ?? "")
+        if (got.status !== 429 && got.status !== 503) return got
+        // One that a limit of the day's refused is told when it may ask again.
+        const after = await this.env.HOST.hookRetry(got.status)
+        if (after === null) return got
+        const headers = new Headers(got.headers)
+        headers.set("retry-after", String(after))
+        return new Response(got.body, { status: got.status, headers })
+      }),
       route("/api/agent-asks/*", async ({ request, url }) => {
         const answer = async () => {
           await agents.answering(request, url)

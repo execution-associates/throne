@@ -7,6 +7,9 @@
 // public sites alone and never throne's own; what it does is on the person's screen as it does it. What the
 // person types goes to the page alone: it is not kept, logged or shown to a model.
 //
+// What its pages ask for is counted toward the day's (limits.ts), and too much of one host in a minute
+// closes it. Which hosts those are is held in memory for that minute alone: never written or reported.
+//
 // It is an object of its own beside the guard, as pictures of the page pass here many times a second.
 // Its sign-ins are sealed as it closes, by a key made for this machine that the machine itself has not.
 import { DurableObject } from "cloudflare:workers"
@@ -14,7 +17,7 @@ import { hkdfSync } from "node:crypto"
 import { Sealer } from "../../../server/src/sealer.ts"
 import type { Env } from "../guard.ts"
 import { inTime } from "../agents/time.ts"
-import { isPublic } from "../public.ts"
+import { among, isPublic, ownHosts, publicPage } from "../public.ts"
 import { type Hands, hands, type What } from "./hands.ts"
 import { wall } from "./wall.ts"
 
@@ -28,6 +31,11 @@ export const times = {
   lease: 2 * 60_000,
   /** How often it is counted, and looked at. */
   look: 60_000,
+  /** How often what the pages asked for is added up. */
+  count: 2000,
+  /** When a browser that would not close is asked again, and when it is given up on: Cloudflare ends it itself. */
+  retry: 5000,
+  giveUp: 600_000,
   /** How long to wait for a browser where none may begin, at first, and in all. */
   again: 1000,
   wait: 90_000,
@@ -36,6 +44,8 @@ export const times = {
 const answerMs = 15_000
 /** A page that says nothing for so long is left rather than waited for. */
 const liveMs = 1500
+/** Everything that a page or a worker begins is watched before it asks for anything. */
+const watches = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }
 const world = "throne"
 const mostTabs = 10
 const keptMs = 30 * 86_400_000
@@ -163,6 +173,81 @@ export class Browser extends DurableObject<Env> {
     this.put("last", this.last)
   }
 
+  // ---- what its pages ask for ----------------------------------------------------------------
+
+  /** The session that watches each page, frame and worker, by its target. */
+  private readonly watched = new Map<string, string>()
+  /** Asked for and not added up yet, and how many more there may be. */
+  private unadded = 0
+  private left = Infinity
+  private perMinute = Infinity
+  /** Of this minute alone, and in memory alone: how often each host was asked. */
+  private readonly hosts = new Map<string, number>()
+  private minute = 0
+  private counting: ReturnType<typeof setTimeout> | undefined
+  private stopping = false
+
+  /** The hosts of whoever runs the cloud are stopped in the page as they are asked for. */
+  private watch(session: string) {
+    this.fire("Network.enable", {}, session)
+    // A name may end in a dot, and is the same.
+    const names = ownHosts(this.env)
+      .flatMap((one) => (one.startsWith("*.") ? [one, one.slice(2)] : [one]))
+      .flatMap((one) => [one.replace(/\.$/, ""), `${one.replace(/\.$/, "")}.`])
+    const patterns = names.flatMap((name) => [`*://${name}/*`, `*://${name}:*/*`])
+    this.fire("Fetch.enable", { patterns: patterns.map((urlPattern) => ({ urlPattern })) }, session)
+    // Asked of Chrome for its sockets too, which it doesn't stop (`heard`).
+    const urls = patterns.flatMap((one) => [`ws${one.slice(1)}`, `wss${one.slice(1)}`])
+    this.fire("Network.setBlockedURLs", { urls }, session)
+    this.fire("Target.setAutoAttach", watches, session)
+  }
+  /** Whether a page may have this of the cloud's own: nothing but what anybody reads there. */
+  private mayAsk(address: string, method: string): boolean {
+    const url = URL.parse(address)
+    if (!url || !among(url.hostname, ownHosts(this.env))) return true
+    return /^(GET|HEAD)$/.test(method) && publicPage(url, this.env.OWN_PUBLIC)
+  }
+  private sent(address: string) {
+    const url = URL.parse(address)
+    if (!url || !/^(https?|wss?):$/.test(url.protocol)) return
+    this.unadded++
+    const minute = Math.floor(Date.now() / 60_000)
+    if (minute !== this.minute) {
+      this.minute = minute
+      this.hosts.clear()
+    }
+    const host = url.hostname.replace(/\.$/, "")
+    const often = (this.hosts.get(host) ?? 0) + 1
+    this.hosts.set(host, often)
+    if (often > this.perMinute)
+      return this.stops(
+        `A page asked one site for more than ${this.perMinute.toLocaleString("en-US")} things in a minute, so your agents' browser was closed.`,
+      )
+    if (this.unadded >= this.left) void this.adds()
+    else this.counting ??= setTimeout(() => void this.adds(), times.count)
+  }
+  /** Adds what was asked for to the day's. */
+  private async adds(): Promise<void> {
+    clearTimeout(this.counting)
+    this.counting = undefined
+    const { unadded } = this
+    if (unadded === 0) return
+    this.unadded = 0
+    const { left, minute, why } = await this.guard.browserAsked(unadded)
+    this.left = left
+    this.perMinute = minute
+    if (why !== undefined) this.stops(why)
+  }
+  private stops(why: string) {
+    if (this.stopping || !this.socket) return
+    this.stopping = true
+    // Nothing more goes out while what is kept of its sign-ins is written down.
+    const offline = { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 }
+    for (const session of this.watched.values())
+      this.fire("Network.emulateNetworkConditions", offline, session)
+    this.ctx.waitUntil(this.close(true, why).finally(() => (this.stopping = false)))
+  }
+
   // ---- DevTools ------------------------------------------------------------------------------
 
   private send<T = any>(method: string, params: object = {}, session?: string): Promise<T> {
@@ -271,6 +356,10 @@ export class Browser extends DurableObject<Env> {
       socket.addEventListener("error", gone)
       socket.addEventListener("message", ({ data }) => this.heard(JSON.parse(String(data))))
       await this.ctx.storage.setAlarm(Date.now() + times.look)
+      const { left, minute } = await this.guard.browserAsked(0)
+      this.left = left
+      this.perMinute = minute
+      await this.send("Target.setAutoAttach", watches)
       await this.restore(again)
       await this.send("Browser.setDownloadBehavior", { behavior: "deny" })
       await this.send("Target.setDiscoverTargets", { discover: true })
@@ -354,7 +443,32 @@ export class Browser extends DurableObject<Env> {
     }
     const { method, params, sessionId } = message
     const tab = this.tabs.find((one) => one.session === sessionId)
-    if (method === "Page.screencastFrame") this.picture(params, sessionId)
+    if (method === "Target.attachedToTarget") {
+      const { targetId } = params.targetInfo
+      // One session watches each: what throne joins a page by is told here too.
+      if (!this.watched.has(targetId)) {
+        this.watched.set(targetId, params.sessionId)
+        this.watch(params.sessionId)
+      }
+      if (params.waitingForDebugger)
+        this.fire("Runtime.runIfWaitingForDebugger", {}, params.sessionId)
+    } else if (method === "Target.detachedFromTarget") {
+      for (const [target, session] of this.watched)
+        if (session === params.sessionId) this.watched.delete(target)
+    } else if (method === "Network.requestWillBeSent") this.sent(params.request.url)
+    else if (method === "Network.webSocketCreated" || method === "Network.webTransportCreated") {
+      // Chrome stops no socket before it is asked for: a page that opens one here loses its browser.
+      if (!this.mayAsk(params.url, "GET"))
+        this.stops(
+          "A page opened a socket to Throne's own hosts, so your agents' browser was closed.",
+        )
+      this.sent(params.url)
+    } else if (method === "Fetch.requestPaused") {
+      const { requestId, request } = params
+      if (this.mayAsk(request.url, request.method))
+        this.fire("Fetch.continueRequest", { requestId }, sessionId)
+      else this.fire("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }, sessionId)
+    } else if (method === "Page.screencastFrame") this.picture(params, sessionId)
     else if (method === "Target.targetCreated") {
       // A window that a page opened is in front of it, and one that hides who opened it as well.
       const { type, targetId } = params.targetInfo
@@ -513,10 +627,7 @@ export class Browser extends DurableObject<Env> {
   private no(url: URL | null): string | null {
     if (url?.href === "about:blank") return null
     if (!url || !isPublic(url)) return "Only sites on the public web can be opened here."
-    const own = [this.env.SITE, this.env.PAGES ?? this.env.SITE].map((one) => new URL(one).host)
-    // A name may end in a dot, and is the same.
-    const host = url.host.replace(/\.(?=:|$)/, "")
-    return own.includes(host) ? "Throne's own pages can't be opened here." : null
+    return this.mayAsk(url.href, "GET") ? null : "Throne's own pages can't be opened here."
   }
   private async navigate(to: string, still: Still): Promise<string | undefined> {
     const named = /^[a-z][a-z\d+.-]*:(?!\d)/i.test(to)
@@ -597,14 +708,18 @@ export class Browser extends DurableObject<Env> {
       const lost = !this.socket && this.get<string>("session") === undefined
       if (lost && !opens)
         throw new Error(
-          "The browser is closed, as nobody used it for a while. Open the page again with browser_open.",
+          this.get<string>("why") ??
+            "The browser is closed, as nobody used it for a while. Open the page again with browser_open.",
         )
       if (lease?.agent !== agent) await this.passes(agent)
       const { hand } = this
       const still = () => {
         if (this.hand === hand && !this.held) return
         if (!this.held)
-          throw new Error("The browser was closed or given back meanwhile. Read it again.")
+          throw new Error(
+            this.get<string>("why") ??
+              "The browser was closed or given back meanwhile. Read it again.",
+          )
         this.put("waits", agent)
         throw new Error(taken)
       }
@@ -938,6 +1053,8 @@ export class Browser extends DurableObject<Env> {
   }
   /** It is no more: what was open there is gone. */
   private closed(id: string) {
+    this.ctx.waitUntil(this.adds().catch(() => {}))
+    this.watched.clear()
     this.socket = undefined
     this.tabs = []
     this.casting = undefined
@@ -956,15 +1073,53 @@ export class Browser extends DurableObject<Env> {
     if (why !== undefined) this.put("why", why)
     if (id !== undefined) {
       this.closed(id)
-      await this.env.BROWSER?.closeSession(id).catch(() => {})
+      await this.env.BROWSER?.closeSession(id).catch((error: unknown) => {
+        console.error("a browser was not closed:", String(error))
+        this.put("left", [...this.unclosed(), { id, since: Date.now() }])
+      })
     }
     socket?.close()
     this.tell()
     // What is kept goes by itself once nobody used it for so long.
     const kept = this.kept()
     if (kept) await this.ctx.storage.setAlarm(kept.at + keptMs)
+    await this.soonAgain()
+  }
+  private unclosed(): Array<{ readonly id: string; readonly since: number }> {
+    return this.get("left") ?? []
+  }
+  /** While one would not close, it is looked at again soon. */
+  private async soonAgain(): Promise<void> {
+    if (this.unclosed().length === 0) return
+    const at = Date.now() + times.retry
+    const set = await this.ctx.storage.getAlarm()
+    if (set === null || set > at) await this.ctx.storage.setAlarm(at)
+  }
+  /**
+   * Asks again to close what would not, and that alone. After ten minutes it is given up on, and the
+   * deployment hears it.
+   */
+  private async closeLeft(): Promise<void> {
+    for (const one of this.unclosed()) {
+      try {
+        await this.env.BROWSER?.closeSession(one.id)
+      } catch (error) {
+        if (Date.now() - one.since < times.giveUp) continue
+        console.error("a browser was given up on:", String(error))
+        await this.guard.unclosed()
+      }
+      this.put(
+        "left",
+        this.unclosed().filter(({ id }) => id !== one.id),
+      )
+    }
   }
   override async alarm() {
+    await this.closeLeft()
+    await this.looksAfter()
+    await this.soonAgain()
+  }
+  private async looksAfter(): Promise<void> {
     const id = this.get<string>("session")
     if (id === undefined) {
       const kept = this.kept()
@@ -1010,6 +1165,9 @@ export class Browser extends DurableObject<Env> {
     await this.endViews()
     await this.opening?.catch(() => {})
     await this.close(false)
+    await this.closeLeft()
+    // With all of it gone nobody would ask again: the deletion is.
+    if (this.unclosed().length > 0) throw new Error("its browser is not closed yet")
     await this.ctx.storage.deleteAlarm()
     await this.ctx.storage.deleteAll()
   }

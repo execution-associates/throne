@@ -2,6 +2,7 @@
 // (core.ts) whose terminals are these agents, their turns (turns.ts), and the asks and dialogs with
 // which they reach the person. Everything the page and /mcp show of them comes through here.
 import type { CloudBots } from "../bots/bots.ts"
+import type { StartAsked } from "../jobs/jobs.ts"
 import type { Most, Refusal } from "../limits.ts"
 import type { Db } from "@throne/chat-server/pg"
 import { attention, browserLabel } from "@throne/protocol"
@@ -120,7 +121,7 @@ export interface AgentsDeps {
   readonly own?: Own
   readonly keepPicture: (bytes: Uint8Array) => Promise<string>
   /** What the connected apps give the agent at an address (apps/tools.ts); "" for any agent. */
-  readonly apps: (address: string) => Promise<ReadonlyArray<Tool>>
+  readonly apps: (address: string, bot?: string) => Promise<ReadonlyArray<Tool>>
   /** What agents may (limits.ts). */
   readonly most: Most
   /** Counts one that an agent or a job starts, or answers why it may not. */
@@ -599,13 +600,10 @@ export class Agents {
   }
 
   /** Starts one for a job's run. */
-  async start(
-    { prompt, title }: { prompt: string; title: string },
-    run: string,
-  ): Promise<{ address: string }> {
+  async start(asked: StartAsked, run: string): Promise<{ address: string }> {
     const create = this.actions.find((one) => one.name === "create_agent")!
     const depth = (await this.runDepth(run)) + 1
-    return speakAs({ depth }, () => runAction(create, { prompt, title })) as Promise<{
+    return speakAs({ depth }, () => runAction(create, asked)) as Promise<{
       address: string
     }>
   }
@@ -750,7 +748,7 @@ export class Agents {
       (one) => [one.name, one.name === "ask" ? this.asksOwn(one) : one] as const,
     )
     // It asks in its chat, and there alone.
-    const rest = [...(await this.toolsFor(address))].filter(
+    const rest = [...(await this.toolsFor(address, bot))].filter(
       ([name]) => !/^(ask_user|get_ask|list_my_asks|withdraw_ask)$/.test(name),
     )
     return new Map([...rest, ...chat])
@@ -770,8 +768,8 @@ export class Agents {
       },
     }
   }
-  private async toolsFor(address: string): Promise<ReadonlyMap<string, AgentTool>> {
-    const apps = await this.deps.apps(address).catch((error: unknown) => {
+  private async toolsFor(address: string, bot?: string): Promise<ReadonlyMap<string, AgentTool>> {
+    const apps = await this.deps.apps(address, bot).catch((error: unknown) => {
       console.log(`agents: the apps' tools were not read: ${String(error)}`)
       return []
     })

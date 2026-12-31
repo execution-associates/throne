@@ -246,7 +246,7 @@ describe("DocsIndex", () => {
       }),
   )
 
-  it.effect("Pin to top puts docs and pages first in the order they were pinned", () =>
+  it.effect("Pin puts docs and pages first in the order they were pinned", () =>
     Effect.gen(function* () {
       const old: StoredPage = {
         page: "bot:jess",

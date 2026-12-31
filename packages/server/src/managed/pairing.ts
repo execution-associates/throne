@@ -71,6 +71,9 @@ export const plainName = (given: unknown): string =>
     .trim()
     .slice(0, 60) || "an app with no name"
 
+/** How long a code waits for the relay before it is shown all the same. */
+const showMs = 5000
+
 /** One pairing. Resolves once both people said yes and the site keeps the machine's place. */
 export const pair = (
   identity: Identity,
@@ -105,6 +108,7 @@ export const pair = (
       if (settled) return
       settled = true
       clearTimeout(timer)
+      clearTimeout(unheard)
       // What was said last is on its way before the socket goes.
       setTimeout(() => relay.stop(), 200)
       if (error) reject(error)
@@ -229,6 +233,16 @@ export const pair = (
       throw new Error("not in this order")
     }
 
+    let shown = false
+    /** Once: an app that asks before the relay has this machine's socket is told of no machine. */
+    const show = () => {
+      if (shown || settled) return
+      shown = true
+      clearTimeout(unheard)
+      screen.code(code)
+    }
+    // A relay that is not to be had is said by nobody else: the code then stands as it did.
+    const unheard = setTimeout(show, showMs)
     const relay = new RelayLink(identity.site, `pair?room=${room}`, undefined, {
       open: (channel) => {
         // One app at a time, and none after one that had the code.
@@ -259,6 +273,7 @@ export const pair = (
         current = undefined
       },
       state: (connected) => {
+        if (connected) show()
         if (!connected && current?.secure)
           finish(new PairingError("The connection was lost. Nothing was changed."))
         if (!connected) current = undefined
@@ -267,7 +282,6 @@ export const pair = (
     const stop = () => finish(new PairingError("It was called off. Nothing was changed."))
     if (signal?.aborted) return stop()
     signal?.addEventListener("abort", stop, { once: true })
-    screen.code(code)
   })
 
 /** Keeps what was paired in this machine's file. */

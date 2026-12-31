@@ -1,3 +1,4 @@
+import { LibraryPin } from "./docs/client.ts"
 import { agentsInTerminals } from "./machines/machines.ts"
 import { Schema } from "effect"
 import { TextSettings } from "./domain/text.ts"
@@ -133,6 +134,8 @@ export const AppModel = Schema.Struct({
   /** Below 860px the rail is a tab bar and a list opens a full-screen view. */
   narrow: Schema.Boolean,
   railOpen: Schema.Boolean,
+  /** How many folds made here throne has not answered for yet. */
+  railSaving: Schema.Number,
   /** The page Settings was opened from: the footer's gear goes back to it. */
   beforeSettings: Schema.NullOr(AppRoute),
   /** The page the Library was opened from: the Library's button goes back to it. */
@@ -227,6 +230,8 @@ export const AppModel = Schema.Struct({
   promptOutOfView: Schema.Record(Schema.String, Schema.Boolean),
   /** The chat image open full size, by its URL; null when none is. */
   chatImage: Schema.NullOr(Schema.String),
+  /** The feedback dialog (shell/Feedback.ts). */
+  feedback: Schema.Boolean,
   /** The files whose diffs are unfolded in each agent's Changes, by agent. */
   diffsOpen: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   /** Picks in a dialog of several questions, by `<agent>:<question>`. */
@@ -435,6 +440,10 @@ export const AppModel = Schema.Struct({
    * failed in the last day. Null until throne has answered.
    */
   jobRuns: Schema.NullOr(Schema.Struct({ live: Schema.Array(RunSummary), failed: Schema.Number })),
+  /** What is pinned in the Library (docs/pinned.ts), under the sidebar's own pins. */
+  libraryPins: Schema.Array(LibraryPin),
+  /** How many apps in Connections need the person: a sign-in, or a look at what failed. */
+  appsWaiting: Schema.Number,
   /** Counts notices and held actions, so each gets a fresh id. */
   made: Schema.Number,
 })
