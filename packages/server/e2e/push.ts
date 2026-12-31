@@ -569,7 +569,7 @@ async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
   const say = (path: string, text: string, headers: Record<string, string> = {}) =>
     fetch(`${at}${path}`, {
       method: "POST",
-      headers: { "content-type": "application/json", ...headers },
+      headers: { "content-type": "application/json", origin: s.base, ...headers },
       body: JSON.stringify({ text }),
     })
   type Page = { messages: Array<{ text: string; note: string; mine: boolean; replies: number }> }
@@ -603,7 +603,15 @@ async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
     ],
   )
   // Neither an agent's terminal nor a tool speaks as the person.
-  assert.equal((await say("/chan_doors", "me too", { "x-throne-terminal": "t1" })).status, 403)
+  for (const header of ["x-throne-terminal", "authorization"])
+    assert.equal((await say("/chan_doors", "me too", { [header]: "t1" })).status, 403)
+  // A local program that is no page of theirs.
+  const bare = await fetch(`${at}/chan_doors`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text: "me too" }),
+  })
+  assert.equal(bare.status, 403)
   await assert.rejects(s.tool("post_claude_chat", { chat: "chan_doors", text: "me too" }))
   assert.equal(posted.length, 2)
 }

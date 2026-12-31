@@ -17,13 +17,14 @@ export const ClaudePageMessage = UiSchema.TaggedEnum({
   ListTicked: {},
   Listed: { chats: Schema.Array(Chat) },
   ListFailed: { reason: Schema.String },
-  Read: { messages: Schema.Array(Said), before: Schema.String, older: Schema.Boolean },
+  Read: { messages: Schema.Array(Said), before: Schema.String },
   Failed: { reason: Schema.String },
   ClickedOlder: {},
   Typed: { text: Schema.String },
   ClickedSend: {},
-  Sent: {},
-  SendFailed: { reason: Schema.String },
+  Sent: { text: Schema.String },
+  SendFailed: { reason: Schema.String, text: Schema.String, id: Schema.String },
+  ReadOlder: { messages: Schema.Array(Said), before: Schema.String },
 })
 const M = ClaudePageMessage
 
@@ -34,27 +35,42 @@ export const ListClaudeChats = Command.make("claude/ListChats", {}, () =>
   }),
 )
 
+/** The newest of a chat: a later read takes the place of one still on its way. */
 export const ReadClaudeChat = Command.make(
   "claude/ReadChat",
+  { args: { chat: Schema.String, thread: Schema.String }, mode: "switch" },
+  ({ chat, thread }) =>
+    Effect.promise(async () => {
+      const got = await readMessages(chat, thread)
+      return got.ok ? M.Read(got.value) : M.Failed({ reason: got.reason })
+    }),
+)
+
+export const ReadOlderClaude = Command.make(
+  "claude/ReadOlder",
   { args: { chat: Schema.String, thread: Schema.String, before: Schema.String } },
   ({ chat, thread, before }) =>
     Effect.promise(async () => {
       const got = await readMessages(chat, thread, before)
-      return got.ok
-        ? M.Read({ ...got.value, older: before !== "" })
-        : M.Failed({ reason: got.reason })
+      return got.ok ? M.ReadOlder(got.value) : M.Failed({ reason: got.reason })
     }),
 )
 
 export const PostClaudeMessage = Command.make(
   "claude/Post",
-  { args: { chat: Schema.String, thread: Schema.String, text: Schema.String } },
-  ({ chat, thread, text }) =>
+  {
+    args: { chat: Schema.String, thread: Schema.String, text: Schema.String, id: Schema.String },
+  },
+  ({ chat, thread, text, id }) =>
     Effect.promise(async () => {
-      const got = await postMessage(chat, thread, text)
-      return got.ok ? M.Sent() : M.SendFailed({ reason: got.reason })
+      const key = id || crypto.randomUUID()
+      const got = await postMessage(chat, thread, text, key)
+      return got.ok ? M.Sent({ text }) : M.SendFailed({ reason: got.reason, text, id: key })
     }),
 )
+
+/** What is typed and not sent, by chat and thread, while this page of throne is open. */
+const drafts = new Map<string, string>()
 
 /** Duet's links to its own tasks lead nowhere outside its app: their words stay. */
 const readable = (text: string) => text.replace(/\[([^\]]+)\]\(aibo:[^)]*\)/g, "$1")
@@ -77,6 +93,8 @@ export const ClaudePage = Html.component({
     listError: Schema.String,
     error: Schema.String,
     unsent: Schema.String,
+    /** What last failed to send, and its id, for sending it again. */
+    failed: Schema.NullOr(Schema.Struct({ text: Schema.String, id: Schema.String })),
   }),
   message: ClaudePageMessage,
   restore: false,
@@ -89,34 +107,46 @@ export const ClaudePage = Html.component({
       before: "",
       older: false,
       busy: chat !== "",
-      draft: "",
+      draft: drafts.get(`${chat}/${thread}`) ?? "",
       sending: false,
       listError: "",
       error: "",
       unsent: "",
+      failed: null,
     }).run(ListClaudeChats.make())
-    return chat === "" ? set : set.run(ReadClaudeChat.make({ chat, thread, before: "" }))
+    return chat === "" ? set : set.run(ReadClaudeChat.make({ chat, thread }))
   },
   update: {
     Ticked: ($) => {
       const { chat, thread } = $.props
       return chat === "" || $.model.busy
         ? $.model
-        : $.evolve({ busy: true }).run(ReadClaudeChat.make({ chat, thread, before: "" }))
+        : $.evolve({ busy: true }).run(ReadClaudeChat.make({ chat, thread }))
     },
     ListTicked: ($) => $.evolve({ listError: $.model.listError }).run(ListClaudeChats.make()),
     Listed: ($, { chats }) => $.evolve({ chats, listError: "" }),
     ListFailed: ($, { reason }) => $.evolve({ listError: reason }),
-    Read: ($, { messages, before, older }) => {
-      // The newest page is read again and again, over the older ones already read.
+    Read: ($, { messages, before }) => {
+      // The newest page is read again and again, over the older ones already read. One that
+      // no longer reaches them (much arrived meanwhile) takes their place, leaving no hole.
       const held = $.model.messages ?? []
       const read = new Set(messages.map((one) => one.id))
+      const joins = before === "" || held.some((one) => read.has(one.id))
       const first = messages[0]?.at ?? ""
-      const kept = held.filter((one) => !read.has(one.id) && (older || one.at < first))
+      const kept = joins ? held.filter((one) => !read.has(one.id) && one.at < first) : []
       return $.evolve({
-        messages: older ? [...messages, ...kept] : [...kept, ...messages],
-        before: older || kept.length === 0 ? before : $.model.before,
+        messages: [...kept, ...messages],
+        before: kept.length === 0 ? before : $.model.before,
         busy: false,
+        error: "",
+      })
+    },
+    ReadOlder: ($, { messages, before }) => {
+      const held = $.model.messages ?? []
+      const have = new Set(held.map((one) => one.id))
+      return $.evolve({
+        messages: [...messages.filter((one) => !have.has(one.id)), ...held],
+        before,
         older: false,
         error: "",
       })
@@ -126,28 +156,39 @@ export const ClaudePage = Html.component({
       $.model.older
         ? $.model
         : $.evolve({ older: true }).run(
-            ReadClaudeChat.make({
+            ReadOlderClaude.make({
               chat: $.props.chat,
               thread: $.props.thread,
               before: $.model.before,
             }),
           ),
-    Typed: ($, { text }) => $.evolve({ draft: text }),
-    ClickedSend: ($) =>
-      $.model.sending || $.model.draft.trim() === ""
+    Typed: ($, { text }) => {
+      drafts.set(`${$.props.chat}/${$.props.thread}`, text)
+      return $.evolve({ draft: text })
+    },
+    ClickedSend: ($) => {
+      const { draft, failed, sending } = $.model
+      return sending || draft.trim() === ""
         ? $.model
         : $.evolve({ sending: true, unsent: "" }).run(
             PostClaudeMessage.make({
               chat: $.props.chat,
               thread: $.props.thread,
-              text: $.model.draft,
+              text: draft,
+              id: failed?.text === draft ? failed.id : "",
             }),
-          ),
-    Sent: ($) =>
-      $.evolve({ sending: false, draft: "", busy: true }).run(
-        ReadClaudeChat.make({ chat: $.props.chat, thread: $.props.thread, before: "" }),
-      ),
-    SendFailed: ($, { reason }) => $.evolve({ sending: false, unsent: reason }),
+          )
+    },
+    Sent: ($, { text }) => {
+      // What was typed while it went stays.
+      const draft = $.model.draft === text ? "" : $.model.draft
+      drafts.set(`${$.props.chat}/${$.props.thread}`, draft)
+      return $.evolve({ sending: false, draft, failed: null, busy: true }).run(
+        ReadClaudeChat.make({ chat: $.props.chat, thread: $.props.thread }),
+      )
+    },
+    SendFailed: ($, { reason, text, id }) =>
+      $.evolve({ sending: false, unsent: reason, failed: { text, id } }),
   },
   subscriptions: () => [
     Subscription.make("claude-chat", "4 seconds", (every) =>

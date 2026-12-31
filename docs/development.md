@@ -1603,7 +1603,9 @@ The Claude page (`ui/src/claude/`, `/claude`) has the same channels and projects
 threads and a composer, over `/api/claude-chats` (`claude-chats.ts`), which calls the channel API claude.ai's
 own app does. A Duet channel is found by its coordinator's session, which says the channel it is for. The page
 reads the open chat every 4 seconds. A message posted there is the person's own, so the routes are no actions:
-no agent has them as a tool, and a call naming a terminal or carrying a token is refused. Cards and questions
+no agent has them as a tool, and a post is taken only from the person's own page (never a call naming a
+terminal, carrying a token, or an Access service token). That stops an agent by accident, not one set on it: on
+this machine an agent runs as the person, can forge a page's headers, and has the same Claude login. Cards and questions
 waiting on the person link to claude.ai to be answered.
 
 A job's binding (`settings.hooks`, `{"ORDERS": "shop-orders"}`) names a webhook, kept by its id, so either may

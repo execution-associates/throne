@@ -1563,7 +1563,11 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
     .children(
       h.div
         .class("tabbar-tabs relative isolate grid min-w-0 flex-1 grid-flow-col auto-cols-fr")
-        .style({ "--tabs": String(4 + Number(hasBots) + Number(hasAgents)) })
+        .style({
+          "--tabs": String(
+            4 + Number(hasBots) + Number(hasAgents) + Number(offers("GET claude-chats")),
+          ),
+        })
         .children(
           tab(href(nowRoute), "Now", "now", place.kind === "now", needs),
           hasBots &&

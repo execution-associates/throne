@@ -2966,16 +2966,22 @@ function routesFor(role: Role) {
         ? serveAvatar(request, inFolder(folderOf(bot)))
         : new Response("no such bot", { status: 404 })
     }),
-    // The person's own: an agent's local call is refused, since a post is in his name.
+    // The person's own. A post is in their name: from their page here (which names where it comes
+    // from), signed in by name behind Access (never a service token), or over the link.
     ...(["/api/claude-chats", "/api/claude-chats/*"] as const).map((path) =>
-      route(path, ({ request, url, who, bridge }) =>
-        who?.owner !== true ||
-        bridge ||
-        request.headers.has("authorization") ||
-        request.headers.has("x-throne-terminal")
-          ? json({ error: "Claude chats are the machine owner's own." }, 403)
-          : claudeChatRoute(toChats, request, url),
-      ),
+      route(path, ({ request, url, who, link, bridge, hand, proved }) => {
+        const theirs =
+          who?.owner === true &&
+          !bridge &&
+          !request.headers.has("authorization") &&
+          !request.headers.has("x-throne-terminal") &&
+          (link ||
+            ((local || proved === true) &&
+              (request.method === "GET" || (hand === true && mayChangeAccess()))))
+        return theirs
+          ? claudeChatRoute(toChats, request, url)
+          : json({ error: "Claude chats are the machine owner's own." }, 403)
+      }),
     ),
     route("/api/draft", api),
     route("/api/draft/*", ({ request, url }) =>

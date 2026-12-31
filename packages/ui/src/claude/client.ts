@@ -36,5 +36,5 @@ export const readMessages = (chat: string, thread: string, before = "") =>
     "GET",
     `${at(chat, thread)}${before ? `?before=${encodeURIComponent(before)}` : ""}`,
   )
-export const postMessage = (chat: string, thread: string, text: string) =>
-  send(() => undefined)("POST", at(chat, thread), { text })
+export const postMessage = (chat: string, thread: string, text: string, id: string) =>
+  send(() => undefined)("POST", at(chat, thread), { text, id })

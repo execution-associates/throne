@@ -146,6 +146,9 @@
 .tabbar-tabs:has(:nth-child(6).tabbar-tab-on)::before {
   transform: translateX(500%);
 }
+.tabbar-tabs:has(:nth-child(7).tabbar-tab-on)::before {
+  transform: translateX(600%);
+}
 
 .tabbar-icon .glyph {
   width: 20px;

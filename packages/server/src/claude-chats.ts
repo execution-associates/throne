@@ -127,7 +127,10 @@ export function claudeChats(deps: {
   const projects = async (): Promise<ReadonlyArray<ClaudeChat>> => {
     const got = await read("Claude's projects", "/v1/code/channels?scope=all")
     return rows(got.data)
-      .filter((one) => one.caller_own_project === true && one.archived_at == null)
+      .filter(
+        (one) =>
+          one.caller_own_project === true && one.archived_at == null && one.disabled_at == null,
+      )
       .map((one) => ({
         id: text(one.id),
         name: text(one.name),
@@ -137,15 +140,23 @@ export function claudeChats(deps: {
       }))
   }
 
+  /** What could be read; one channel that cannot be is left out, not all of them. */
   const fresh = async () => {
-    const [channels, mine] = await Promise.all([deps.duet.channels(), projects()])
-    const duets = await Promise.all(
-      channels.map(({ channel, session }) => duetChat(channel, session.id)),
+    const [channels, mine] = await Promise.allSettled([deps.duet.channels(), projects()])
+    const duets = await Promise.allSettled(
+      channels.status === "fulfilled"
+        ? channels.value.map(({ channel, session }) => duetChat(channel, session.id))
+        : [],
     )
-    return [
-      ...duets.filter((one) => one !== undefined),
-      ...mine.toSorted((a, b) => a.name.localeCompare(b.name)),
+    const chats = [
+      ...duets.flatMap((one) => (one.status === "fulfilled" && one.value ? [one.value] : [])),
+      ...(mine.status === "fulfilled"
+        ? mine.value.toSorted((a, b) => a.name.localeCompare(b.name))
+        : []),
     ]
+    const failed = [channels, mine, ...duets].find((one) => one.status === "rejected")
+    if (chats.length === 0 && failed) throw failed.reason
+    return chats
   }
   let kept: { readonly at: number; readonly chats: Promise<ReadonlyArray<ClaudeChat>> } | undefined
 
@@ -176,14 +187,15 @@ export function claudeChats(deps: {
       const path = `/v1/code/channels/${channelId(chat)}/threads/${messageId(root)}?limit=200`
       return page(await read("The thread", path), "")
     },
-    async send(chat: string, body: string, root: string): Promise<void> {
+    async send(chat: string, body: string, root: string, id: string): Promise<void> {
       if (body.trim() === "") throw new ActionError("there is nothing to send")
       if (body.length > 20_000) throw new ActionError("a message is at most 20000 characters")
       const answer = await call(`/v1/code/channels/${channelId(chat)}/messages`, {
         method: "POST",
         body: JSON.stringify({
           body,
-          client_message_id: randomUUID(),
+          // The page's own id for what it sends, so the same words sent again arrive once.
+          client_message_id: /^[0-9a-f-]{36}$/.test(id) ? id : randomUUID(),
           ...(root ? { reply_to_message_id: messageId(root) } : {}),
         }),
       })
@@ -222,8 +234,11 @@ export async function claudeChatRoute(
     // A form on another site cannot send this type without asking first.
     const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()
     if (type !== "application/json") return json({ error: "send the message as JSON" }, 415)
-    const body = (await request.json().catch(() => null)) as { text?: unknown } | null
-    await chats.send(chat, text(body?.text), root)
+    const body = (await request.json().catch(() => null)) as {
+      text?: unknown
+      id?: unknown
+    } | null
+    await chats.send(chat, text(body?.text), root, text(body?.id))
     return json({ sent: true })
   } catch (error) {
     if (error instanceof ActionError) return json({ error: error.message }, error.status)
