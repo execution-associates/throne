@@ -1,6 +1,7 @@
 import { test, expect } from "bun:test"
 import { createHash } from "node:crypto"
-import { matchesManifest, releasePolicy } from "../src/update-provenance.ts"
+import { rawBytes } from "./release-certificate.ts"
+import { matchesManifest, releasePolicy, signedAt } from "../src/update-provenance.ts"
 
 test("the issuer, exact workflow, tag and GitHub-hosted runner are required together", () => {
   const policy = releasePolicy("v1.2.3")
@@ -49,4 +50,15 @@ test("only the signed checksum manifest binds the downloaded bytes", () => {
     { subject: [{ ...subject, name: "other" }] },
   ])
     expect(matchesManifest(envelope(extra), bytes)).toBe(false)
+})
+test("a release is as old as the certificate that signed it", () => {
+  const at = Date.parse("2026-12-31T21:33:48Z")
+  expect(signedAt({ verificationMaterial: { certificate: { rawBytes } } })).toBe(at)
+  const chain = { certificates: [{ rawBytes }] }
+  expect(signedAt({ verificationMaterial: { x509CertificateChain: chain } })).toBe(at)
+  // sigstore would check the one and this read the other
+  const both = { certificate: { rawBytes }, x509CertificateChain: chain }
+  expect(() => signedAt({ verificationMaterial: both })).toThrow("Two")
+  for (const bad of [{}, { verificationMaterial: { certificate: { rawBytes: "AAAA" } } }])
+    expect(() => signedAt(bad)).toThrow()
 })

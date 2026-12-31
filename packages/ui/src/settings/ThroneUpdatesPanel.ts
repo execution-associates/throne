@@ -31,6 +31,8 @@ const View = Schema.Struct({
   days: Schema.Array(Schema.Number),
   time: Schema.String,
   zone: Schema.String,
+  // not sent by an older machine
+  waitDays: Schema.optionalKey(Schema.Number),
   dismissed: Schema.NullOr(Schema.String),
   checkingError: Schema.NullOr(Schema.String),
   unverified: Schema.NullOr(Schema.String),
@@ -260,7 +262,9 @@ export const ThroneUpdatesPanel = Html.component({
         ? "Try turning on automatic updates again after fixing the problem."
         : major
           ? `Throne ${latest} is a major release. Update it by hand.`
-          : "Major releases always wait for you."
+          : view.waitDays
+            ? `Installs a release once it is ${view.waitDays} days old. Major releases always wait for you.`
+            : "Major releases always wait for you."
     const busy = view.busy || reconnecting || pending === "update"
     const disabled = pending !== null || busy
     if (h.props.note) {

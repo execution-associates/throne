@@ -2994,7 +2994,12 @@ function routesFor(role: Role) {
         local &&
         new URL(request.url).searchParams.get("switch") === "1"
       )
-        return json({ ready: await maySwitch(quietForUpdate) })
+        return json(
+          await maySwitch(
+            quietForUpdate,
+            Number(new URL(request.url).searchParams.get("signed") || NaN),
+          ),
+        )
       // A local program can be acting for a guest. On a shared machine require a
       // proved sign-in. Linked writes go through the owner's passkey in session.ts.
       const owner =

@@ -100,6 +100,7 @@ Bun.serve({
           tag_name: `v${version}`,
           draft: false,
           prerelease: false,
+          published_at: "2026-01-01T00:00:00Z",
           body: "test",
         })),
       )
