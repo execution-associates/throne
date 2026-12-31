@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { fromBase64url, toBase64url } from "@throne/link"
 import { IdentityError, type IdentityFile, keysOf, newIdentity, siteOf } from "./identity.ts"
 import { deviceOf, type Enrolment, pair, PairingError, plainName } from "./pairing.ts"
-import { readCose } from "./passkey.ts"
+import { publicKeyOf } from "./passkey.ts"
 
 interface Setup extends Enrolment {
   readonly site: string
@@ -44,7 +44,9 @@ export function readSetup(path: string): Setup {
       !passkeys.length ||
       !passkeys.every(
         ({ id, publicKey }) =>
-          bytes(id) && bytes(publicKey) && readCose(fromBase64url(publicKey)).size > 0,
+          bytes(id) &&
+          bytes(publicKey) &&
+          publicKeyOf(fromBase64url(publicKey)).key.type === "public",
       )
     )
       throw new Error("Invalid setup file.")

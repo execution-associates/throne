@@ -130,7 +130,11 @@ async function joinSite(file: IdentityFile, [given, ...more]: ReadonlyArray<stri
     if (!only && identity.passkeys)
       say(`A browser also shows its person's passkey, the one for ${identity.passkeys}.`)
     say()
-    say(warning)
+    say(
+      kept?.setUpBy === "us"
+        ? "Only let in a device you control. Anyone with access to this account on the machine can change its devices."
+        : warning,
+    )
     say()
     if ((await person.ask("Type yes to go on: ")).trim().toLowerCase() !== "yes") {
       say("Nothing was changed.")

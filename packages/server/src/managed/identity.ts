@@ -2,8 +2,8 @@
 // `throne join`, `enrol`, `leave` and `devices` write it from the machine's own shell, and
 // the server reads it. Nothing that arrives over the link or from the site changes it.
 //
-// Agents run as the same user as throne, so an agent here can read this file and write it. Until
-// they run as another user, the link protects this machine from everybody but its own agents.
+// On a shared account, agents can also read and write this file. A separate agents account
+// leaves it in the private service home.
 import { randomBytes } from "node:crypto"
 import { dlopen, FFIType } from "bun:ffi"
 import {

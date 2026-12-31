@@ -47,6 +47,11 @@ test("setup needs the ordering browser and an account passkey after reconnecting
   await reconnect()
   const connect = (options: Parameters<typeof pairWith>[2]) =>
     pairWith(setup.site, setup.secret, { enrol: true, app, browser, ...options })
+  // A relay can replace a handshake frame, but cannot authenticate the result.
+  relay.tamper = (payload, from) => (from === "machine" ? new Uint8Array(payload.length) : payload)
+  await expect(connect({})).rejects.toThrow()
+  relay.tamper = (payload) => payload
+  expect(machine.file.read()).toBeUndefined()
   await expect(connect({ app: newKeyPair() })).rejects.toThrow("refused")
   await reconnect()
   const stranger = new TestPasskey()
@@ -97,10 +102,13 @@ test("a shell join that wins the race cannot be overwritten by enrolment", async
   const finished = enrol(machine.file, setup)
   await waiting()
   const joined = await machine.joined()
-  await Promise.all([
-    expect(pairWith(setup.site, setup.secret, { enrol: true, app, browser })).rejects.toThrow(),
-    expect(finished).rejects.toThrow("no longer"),
+  const [server, peer] = await Promise.allSettled([
+    finished,
+    pairWith(setup.site, setup.secret, { enrol: true, app, browser }),
   ])
+  expect(server.status).toBe("rejected")
+  if (server.status === "rejected") expect(server.reason.message).toContain("no longer")
+  expect(peer.status).toBe("rejected")
   expect(machine.file.read()?.machine).toBe(joined.id)
   await expect(enrol(machine.file, setup)).rejects.toThrow("already")
 })
@@ -120,6 +128,7 @@ test("setup needs private input, HTTPS origins, valid keys and a live invitation
     { secret: setup.secret + "=" },
     { browserKey: "short" },
     { passkeys: [] },
+    { passkeys: [{ id: "YQ", publicKey: "oQEC" }] },
     { expiresAt: Date.now() + 2 * 86_400_000 },
   ])
     expect(() => input(invalid)).toThrow()
