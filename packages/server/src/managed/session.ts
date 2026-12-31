@@ -111,7 +111,7 @@ interface Live {
   acceptPart?: (bytes: number) => boolean
   message(message: Message): void
   /** The page let it go. */
-  stop(): void
+  stop(cancel?: boolean): void
 }
 
 /** What this machine decided, as it is now: it may have changed since a channel began. */
@@ -134,6 +134,7 @@ export interface Trust {
   readonly first: (device: Device, ticket: string) => Span | undefined
   /** Lets an assistant in, which the person's passkey has just signed for. */
   readonly assistant: (device: Device) => void
+  readonly grantSignal: (key: string) => AbortSignal
   readonly pending: (key: string) => Device | undefined
   /** Shared by every assistant channel on this machine, from request through reply. */
   readonly reserveAssistant: () =>
@@ -713,7 +714,7 @@ export class ManagedSession {
         const one = this.live.get(id)
         this.live.delete(id)
         this.mux!.drop(id)
-        return one?.stop()
+        return one?.stop(true)
       }
     }
   }
@@ -871,6 +872,7 @@ export class ManagedSession {
     const device = this.device!
     const stop = new AbortController()
     const method = `${String(asked.method).toUpperCase()} ${path}`
+    const cancel = new AbortController()
     const slot = this.trust.reserveAssistant()
     if (!slot) return this.busy(id)
     let working = false
@@ -890,6 +892,7 @@ export class ManagedSession {
         who: this.who!,
         signal: stop.signal,
         admitted: () => this.stands(device),
+        flightSignal: () => AbortSignal.any([this.trust.grantSignal(device.key), cancel.signal]),
       })
     }
     const run = async (body: Message | undefined) => {
@@ -950,7 +953,8 @@ export class ManagedSession {
         mux.drop(id)
         this.follow(run(message))
       },
-      stop: () => {
+      stop: (explicit) => {
+        if (explicit) cancel.abort()
         stop.abort()
         // Non-cancellable work still counts until it actually returns.
         if (!working) done()
