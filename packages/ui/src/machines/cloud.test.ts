@@ -7,8 +7,8 @@ test("a tab left open with nobody signed in any more says so, and leads to the s
   document.body.innerHTML = '<div id="gate"></div><div id="app"></div>'
   // Deleted meanwhile: the site has no machine to tell of, and knows nobody who asks.
   const unlock = vi.fn()
-  const request = vi.fn(async () =>
-    new Response(null, { status: 401, headers: { "throne-site": "signed_out" } }),
+  const request = vi.fn(
+    async () => new Response(null, { status: 401, headers: { "throne-site": "signed_out" } }),
   )
   const site = {
     about: async () => null,
