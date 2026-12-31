@@ -16,6 +16,8 @@ interface Recording {
 
 const bytesPerSecond = 16_000 * 2
 const maxFrame = 64 * 1024
+/** Sound a stalled network may hand over at once, and what the recorder may leave unread. */
+const mostBehind = 10 * bytesPerSecond
 const unavailable = (reason: string) => new Response(reason, { status: 503 })
 
 /** Only attached, interactive viewers participate. A recording never changes hands. */
@@ -91,7 +93,8 @@ export class Microphones {
       if (!output || (output.desiredSize ?? 0) < bytes.length) return stop("recorder too slow")
       output.enqueue(bytes)
     }
-    // Two seconds of credit lets the browser flush its warm microphone. Charge a
+    // Two seconds of credit lets the browser flush its warm microphone, and it grows
+    // with the time a stalled network owes, whose sound then comes at once. Charge a
     // minimum per frame too so tiny packets cannot fill the queue with objects.
     let credit = maxFrame
     let last = this.now()
@@ -107,7 +110,7 @@ export class Microphones {
           return stop("invalid audio frame")
         const now = this.now()
         credit =
-          Math.min(maxFrame, credit + ((now - last) * bytesPerSecond) / 1000) -
+          Math.min(mostBehind, credit + ((now - last) * bytesPerSecond) / 1000) -
           Math.max(128, bytes.length)
         last = now
         if (credit < 0) return stop("audio too fast")
@@ -133,7 +136,7 @@ export class Microphones {
             },
           },
           {
-            highWaterMark: 10 * bytesPerSecond,
+            highWaterMark: mostBehind,
             size: (chunk) => Math.max(128, chunk?.length ?? 0),
           },
         )

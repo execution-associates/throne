@@ -28,10 +28,13 @@ export const voiceSockets: Bun.WebSocketHandler<Voice> = {
     upstream.onerror = () => client.close(1011, "Voice connection failed")
     upstream.onclose = ({ code, reason }) =>
       client.close(
-        (code >= 1000 && code <= 1014 && ![1004, 1005, 1006, 1010].includes(code)) ||
-          (code >= 3000 && code < 5000)
-          ? code
-          : 1011,
+        // 1005: it closed without saying why, which is no failure.
+        code === 1005
+          ? 1000
+          : (code >= 1000 && code <= 1014 && ![1004, 1005, 1006, 1010].includes(code)) ||
+              (code >= 3000 && code < 5000)
+            ? code
+            : 1011,
         reason,
       )
   },
@@ -49,7 +52,10 @@ export const voiceSockets: Bun.WebSocketHandler<Voice> = {
   close(client, code, reason) {
     const { upstream } = client.data
     if (upstream.readyState === WebSocket.OPEN)
-      upstream.close(code === 1000 || (code >= 3000 && code < 5000) ? code : 4000, reason)
+      upstream.close(
+        code === 1005 ? 1000 : code === 1000 || (code >= 3000 && code < 5000) ? code : 4000,
+        reason,
+      )
   },
 }
 

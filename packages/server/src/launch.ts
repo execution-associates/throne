@@ -116,7 +116,7 @@ export function fromLoginShell(
   // shell itself starts as it always does, its PATH the person's own.
   const mic = Boolean(options.env?.THRONE_MIC_URL)
   const shell = mic ? withMic : ""
-  const program = mic && argv[0] !== "bash" ? `PATH=${micPath}; ` : ""
+  const program = mic && argv[0] !== "bash" ? `PATH=${micPath} ` : ""
   // `"$@"` hands over the arguments untouched, so nothing is re-quoted.
   // A shell that stays for an omp agent reads throne's rcfile, which runs the
   // person's own bashrc and then puts throne's omp shim first on PATH (the

@@ -116,6 +116,28 @@ it("keeps at most 1.5 s since the first Space locally and releases after 60 s", 
   expect(track.signal.aborted).toBe(true)
 })
 
+it("lets a waiting microphone go with the pane it recorded for, or once the page is hidden", () => {
+  const p = setup()
+  const other = p.attach()
+  const record = (id: string) => {
+    p.key()
+    p.request(id)
+    p.tracks.at(-1)!.emit(1)
+  }
+  record("first")
+  p.page.hidden()
+  expect(p.tracks[0]!.signal.aborted).toBe(false)
+  p.request("first", false)
+  other.reset()
+  expect(p.tracks[0]!.signal.aborted).toBe(false)
+  p.reset()
+  expect(p.tracks[0]!.signal.aborted).toBe(true)
+  record("second")
+  p.request("second", false)
+  p.page.hidden()
+  expect(p.tracks[1]!.signal.aborted).toBe(true)
+})
+
 it("preopens only after use and a grant, once per hold, then times out", async () => {
   const p = setup()
   p.key(true)

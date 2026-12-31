@@ -246,3 +246,20 @@ test("a login profile resetting PATH still gives the recorder to the agent, its 
     expect(await child.exited).toBe(0)
   }
 })
+
+test("the shell left after an agent keeps a PATH its profile did not touch", async () => {
+  const home = mkdtempSync(join(tmpdir(), "throne-mic-path-"))
+  const bin = join(home, "bin")
+  mkdirSync(bin)
+  writeFileSync(join(bin, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o700 })
+  const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin`, THRONE_MIC_URL: "http://127.0.0.1:1/" }
+  const child = Bun.spawn([...fromLoginShell(["claude"], { stay: true, env })], {
+    env,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+  })
+  child.stdin.write('printf "%s\\n" "$PATH"\nexit\n')
+  child.stdin.end()
+  expect(await new Response(child.stdout).text()).not.toContain(".throne/mic")
+})

@@ -87,6 +87,8 @@ export function microphone(source: Source = browser, now = () => performance.now
   let capture: AbortController | undefined
   let recording: Recording | undefined
   let early: Pane | undefined
+  /** Whose recording left it open: once that pane is gone, so is the microphone. */
+  let warmed: Pane | undefined
   let used = false
   let history: Frame[] = []
   let release: ReturnType<typeof setTimeout> | undefined
@@ -96,7 +98,7 @@ export function microphone(source: Source = browser, now = () => performance.now
   function close() {
     clearTimeout(release)
     capture?.abort()
-    capture = early = undefined
+    capture = early = warmed = undefined
     history = []
   }
   function finish(reason?: string, warm = false) {
@@ -112,8 +114,10 @@ export function microphone(source: Source = browser, now = () => performance.now
       )
       pane.show(reason ?? "")
     }
-    if (warm && active?.live) release = setTimeout(close, 60_000)
-    else close()
+    if (warm && active?.live) {
+      warmed = active.pane
+      release = setTimeout(close, 60_000)
+    } else close()
   }
   function sound(frame: Frame) {
     if (!recording) {
@@ -223,7 +227,7 @@ export function microphone(source: Source = browser, now = () => performance.now
         if (recording?.pane !== pane) pane.show(reason)
         return
       }
-      early = undefined
+      early = warmed = undefined
       clearTimeout(release)
       recording = { pane, id, live: false, since: Math.max(start, now() - 1500) }
       pane.show("Starting microphone")
@@ -240,6 +244,7 @@ export function microphone(source: Source = browser, now = () => performance.now
       last = start = -Infinity
       recent.clear()
       if (recording?.pane === pane || early === pane) finish()
+      else if (warmed === pane) close()
       clearTimeout(clear)
       client.show("")
     }
@@ -247,6 +252,10 @@ export function microphone(source: Source = browser, now = () => performance.now
   }
   return {
     attach,
+    /** Nobody sees the page: a microphone that only waits is let go, a recording goes on. */
+    hidden() {
+      if (!recording) close()
+    },
     pagehide() {
       generation++
       finish()
@@ -255,4 +264,9 @@ export function microphone(source: Source = browser, now = () => performance.now
 }
 
 export const pageMicrophone = microphone()
-if (typeof window !== "undefined") window.addEventListener("pagehide", pageMicrophone.pagehide)
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", pageMicrophone.pagehide)
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) pageMicrophone.hidden()
+  })
+}

@@ -133,3 +133,17 @@ test("a warm burst fits, sustained overrun and a slow reader are bounded", async
     expect((await (await pending).bytes()).length).toBe(48000 * (pace ? 6 : 1))
   }
 })
+
+test("sound held up by a stalled network arrives at once and is kept", async () => {
+  let time = 0
+  const { begin, state, sound, notices } = setup(new Microphones(3000, 60000, () => time))
+  const pending = begin()
+  state("live")
+  const frame = Buffer.alloc(640, 1).toString("base64")
+  sound(frame)
+  time += 8000
+  for (let i = 0; i < 400; i++) sound(frame)
+  expect(notices.at(-1)?.on).toBe(true)
+  state("ended")
+  expect((await (await pending).bytes()).length).toBe(401 * 640)
+})
