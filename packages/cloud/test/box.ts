@@ -223,8 +223,12 @@ class Stand implements Container {
       case "ask": {
         // Asks for it so many times, whatever it is answered.
         let last = 0
-        for (let n = 0; n < Number(second) && this.running; n++)
-          last = (await this.net!.fetch(new Request(first))).status
+        for (let n = 0; n < Number(second) && this.running; n++) {
+          const got = await this.net!.fetch(new Request(first))
+          // Read to its end: what nobody takes may be given back, and then it was not carried.
+          await got.arrayBuffer().catch(() => undefined)
+          last = got.status
+        }
         to.out += last
         await wait(20_000)
         return 0

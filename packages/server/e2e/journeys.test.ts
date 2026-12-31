@@ -1,4 +1,4 @@
-import { beforeAll, describe, test } from "bun:test"
+import { beforeAll, describe, test as bunTest } from "bun:test"
 import { resolve } from "node:path"
 import { buildThrone, journey } from "./system.ts"
 import { run as restart } from "./restart.ts"
@@ -25,6 +25,15 @@ import { run as push } from "./push.ts"
 import { run as formerName } from "./former-name.ts"
 import { run as gatewaySignIn } from "./gateway-signin.ts"
 import { run as tabs } from "./tabs.ts"
+
+// THRONE_TEST_SHARD="1/2" runs every second journey, from the first: CI splits them
+// over runners (infra/verify/jobs.ts). Dealt in turn, as the longest come first.
+const [shard = 0, shards = 0] = (process.env.THRONE_TEST_SHARD || "1/1").split("/").map(Number)
+if (![shard, shards].every(Number.isInteger) || shard < 1 || shard > shards)
+  throw new Error(`THRONE_TEST_SHARD is not like 1/2: ${process.env.THRONE_TEST_SHARD}`)
+let dealt = 0
+const test = (name: string, run: () => Promise<void>, timeout: number) =>
+  (dealt++ % shards === shard - 1 ? bunTest : bunTest.skip)(name, run, timeout)
 
 // Each has a home, database, herdr-core, ports and Chrome of its own (system.ts).
 describe.concurrent("Throne through Chrome and its public listeners", () => {
