@@ -584,6 +584,9 @@ test("at what the person didn't begin an agent only reads, on listed sites, unle
     await popup(async (page) => {
       await page.type("#name", "shop.example.org")
       await page.click(`#add button[value=${reach}]`)
+      await page.waitForFunction(
+        () => document.querySelector<HTMLInputElement>("#name")?.value === "",
+      )
     })
     expect((await settings()).sites["shop.example.org"]).toBe(reach)
     expect((await settings()).alone).toEqual({})
@@ -615,4 +618,34 @@ test("a pending site request closes when another account takes over", async () =
   expect(text(await waiting)).toContain("turned agents off")
   expect(prompt.isClosed()).toBe(true)
   expect(await settings()).toMatchObject({ machine: "m2", sites: {}, alone: {} })
+}, 60_000)
+
+test("an expired choice cannot approve a newer request for the same site", async () => {
+  const first = says({ do: "open", url: "http://expired.example.org", machine: "m2" }, "old")
+  const target = await browser.waitForTarget((one) => one.url().includes("/allow.html"))
+  const prompt = (await target.page())!
+  await prompt.waitForSelector("#act:not([disabled])")
+  const outdated = prompt.url()
+  // Move only this prompt past its deadline, leaving the person’s window open.
+  await prompt.evaluate(async () => {
+    const session = (globalThis as any).chrome.storage.session
+    const { asking } = await session.get("asking")
+    await session.set({ asking: { ...asking, expires: Date.now() - 1 } })
+  })
+  await prompt.click("#act").catch(() => {})
+  expect(text(await first)).toContain("didn't put")
+  const next = says({ do: "open", url: "http://expired.example.org", machine: "m2" }, "new")
+  const current = await browser.waitForTarget(
+    (one) => one.url().includes("/allow.html") && one.url() !== outdated,
+  )
+  const old = await browser.newPage()
+  await old.goto(outdated)
+  await old.waitForSelector("#act:not([disabled])")
+  await old.click("#act").catch(() => {})
+  await Bun.sleep(300)
+  expect((await settings()).sites).toEqual({})
+  const active = (await current.page())!
+  expect(active.isClosed()).toBe(false)
+  await active.click("#no").catch(() => {})
+  expect(text(await next)).toContain("didn't put")
 }, 60_000)

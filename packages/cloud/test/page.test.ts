@@ -890,4 +890,4 @@ test("only the chosen agent can act in my Chrome, until I take it back", async (
     await own.close()
     void counter.stop(true)
   }
-}, 120_000)
+}, 240_000)

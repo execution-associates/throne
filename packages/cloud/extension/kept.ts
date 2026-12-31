@@ -131,6 +131,10 @@ export const own = (): ReadonlyArray<string> => [
 export async function lost(): Promise<void> {
   while (Date.now() - (await forNow("giving", 0)) < ownMs)
     await new Promise((done) => setTimeout(done, 100))
+  return navigator.locks.request("chrome-consent", reconcile)
+}
+
+async function reconcile(): Promise<void> {
   const { limited, sites, alone } = await settings()
   const has = async (origins: string[]) => chrome.permissions.contains({ origins })
   const gone: string[] = []

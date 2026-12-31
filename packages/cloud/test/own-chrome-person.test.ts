@@ -306,3 +306,40 @@ test("what the person takes back in Chrome's own settings is off the list", asyn
   expect(Object.keys(settings.sites)).not.toContain("shop.example.org")
   expect(Object.keys(settings.sites)).toContain("apart.example.org")
 }, 60_000)
+
+test("permission loss and an account switch reconcile in order", async () => {
+  await says({ do: "hello", machine: "m2", account: "next@example.org" })
+  await popup(async (page) => {
+    await page.evaluate(async () => {
+      const { permissions } = (globalThis as any).chrome
+      const held = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      ;(globalThis as any).release = release.resolve
+      void navigator.locks.request("chrome-consent", () => {
+        held.resolve()
+        return release.promise
+      })
+      await held.promise
+      await permissions.remove({
+        origins: ["http://apart.example.org/*", "https://apart.example.org/*"],
+      })
+    })
+    await page.waitForFunction(async () =>
+      (await navigator.locks.query()).pending?.some((one) => one.name === "chrome-consent"),
+    )
+    await page.click("#connect")
+    await page.waitForFunction(
+      async () =>
+        (await navigator.locks.query()).pending?.filter((one) => one.name === "chrome-consent")
+          .length === 2,
+    )
+    await page.evaluate(() => (globalThis as any).release())
+    await page.waitForFunction(() =>
+      document.querySelector("#state")?.textContent?.includes("next@example.org"),
+    )
+  })
+  const after = await inside(
+    async () => (await (globalThis as any).chrome.storage.local.get("settings")).settings,
+  )
+  expect(after).toMatchObject({ machine: "m2", sites: {}, alone: {} })
+}, 60_000)
