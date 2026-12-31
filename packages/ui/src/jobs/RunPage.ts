@@ -204,6 +204,7 @@ export const RunPage = Html.component({
       const pick =
         $.model.step ??
         steps.find((one) => one.last.status === "failed")?.key ??
+        detail.run.waiting_step ??
         steps.find((one) => one.last.status === "waiting")?.key ??
         steps[0]?.key ??
         null

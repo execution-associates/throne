@@ -260,7 +260,8 @@ export class JobStore {
   private get runColumns() {
     return `r.*, j.name AS job,
       CASE WHEN r.status = 'waiting' THEN (SELECT step FROM job_run_steps
-        WHERE run_id = r.id AND status = 'waiting' ORDER BY began_seq LIMIT 1) END AS waiting_step
+        WHERE run_id = r.id AND status = 'waiting'
+        ORDER BY CASE WHEN kind = 'wait' THEN 0 ELSE 1 END, began_seq LIMIT 1) END AS waiting_step
       ${this.limits.cloudFlows ? ", CASE WHEN r.ended_at IS NULL THEN (SELECT held_for FROM job_flows WHERE run = r.id) END AS held_for" : ""}`
   }
 
