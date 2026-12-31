@@ -36,6 +36,10 @@ const signedIn = (request: Request) => ({
 })
 /** How long a page's shell takes to be let in. */
 let late = 0
+/** While set, no shell is let in until a terminal was asked for, and a second after that. */
+let kept: ReturnType<typeof Promise.withResolvers<void>> | undefined
+/** How many shells had been let in as that terminal was asked for. */
+let askedFirst = -1
 /** A reload can drop the page before it answers, with or without the guard hearing of the close. */
 let probing: { phone: string; pause: (peer: WebSocket) => void } | undefined
 /** Whether the site has the machine locked: it lets nobody in, and says why. */
@@ -88,7 +92,11 @@ const site = Bun.serve<Peer>({
     if (pathname === "/api/cloud/touch") return Response.json({ open: true })
     if (pathname.startsWith("/api/link/")) return Response.json({ machines: [] }, { status: 404 })
     if (process.env.SAY && pathname === "/ws/term") console.log("term", search)
-    if (pathname === "/ws/shell") await Bun.sleep(late)
+    if (pathname === "/ws/shell") await (kept?.promise ?? Bun.sleep(late))
+    if (kept && pathname === "/api/terminals" && request.method === "POST") {
+      askedFirst = joined
+      setTimeout(kept.resolve, 1000)
+    }
     if (pathname.startsWith("/ws/"))
       return server.upgrade(request, {
         data: { to: `${base.replace("http", "ws")}${pathname}${search}`, who, early: [] },
@@ -1777,19 +1785,19 @@ test("a terminal asked for before this page has offered its shell waits for it, 
     })
     await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
     await phone.setCookie(cookie)
-    // Longer than the page waits to be let in before it asks, and less than the machine waits for it.
-    late = 8_000
+    kept = Promise.withResolvers<void>()
     before = joined
     await phone.goto(`${at}/open/#/agents`)
     await press(phone, "New terminal")
     await press(phone, "Open terminal")
-    expect(joined).toBe(before)
     await until(async () => (await terminals(hal)).length > 0, startMs)
+    expect(askedFirst).toBe(before)
     expect((await terminals(hal)).map((one: any) => one.address)).toEqual(["browser-iphone/t1"])
     await desk.close()
     await phone.close()
   } finally {
-    late = 0
+    kept?.resolve()
+    kept = undefined
     await other.close()
   }
 }, 240_000)
