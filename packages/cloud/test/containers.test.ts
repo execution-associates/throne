@@ -889,6 +889,35 @@ test("a restart leaves user files alone while a waiting run is cancelled", async
   expect(await file(who, "/files/.throne-keep/half")).toBe("of it")
 }, 60_000)
 
+test("a lost startup reply reuses the running container and its reservation", async () => {
+  const who = as("account-startup-1", true)
+  await stands({ loseOpenReply: true })
+  try {
+    await make(who, "reply", `return (yield* Command.run(["echo","low"])).out`)
+    const run = await begun(who, "reply")
+    expect((await ended(who, run)).output).toBe("low\n")
+    expect(rows(run)).toHaveLength(1)
+    expect(rows(run)[0]!.ended).not.toBeNull()
+  } finally {
+    await stands({ loseOpenReply: false })
+  }
+}, 60000)
+
+test("a rejected charge never refunds bytes used by a previous run", async () => {
+  const who = as("account-refund-1", true)
+  hosts.set("tides.example", () => new Response(new Uint8Array(30000)))
+  const body = `return yield* all(Command.run(["flood-web", "https://tides.example/", "1"]))`
+  await does(who, body)
+  const charged = today("web_bytes")
+  only({ container_mb: 0 })
+  try {
+    await does(who, body)
+    expect(today("web_bytes")).toBeGreaterThanOrEqual(charged)
+  } finally {
+    meter.terms = null
+  }
+}, 60000)
+
 test("without containers a job is told that it runs no programs, and what it is told of itself says so", async () => {
   await stop()
   deploy({ CONTAINERS: "" })

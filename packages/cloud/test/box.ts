@@ -23,6 +23,7 @@ const read = (from: ReadableStream<Uint8Array> | undefined) =>
 /** What a test has them do: how long one takes to begin, how often ending one fails, and one that is gone without a word. */
 export const how = {
   beginMs: 0,
+  loseOpenReply: false,
   failsToEnd: 0,
   vanish: false,
   hollow: false,
@@ -291,6 +292,14 @@ class Stand implements Container {
 /** By the objects' ids: a container goes on when its object is begun anew. */
 const stands = new Map<string, Stand>()
 export class StandBox extends Real {
+  override async open(...args: Parameters<Real["open"]>) {
+    const result = await super.open(...args)
+    if (how.loseOpenReply) {
+      how.loseOpenReply = false
+      throw new Error("the reply was lost after startup")
+    }
+    return result
+  }
   override async start(...args: Parameters<Real["start"]>) {
     if (!how.replacement) return super.start(...args)
     // The transport delivers a replacement but drops its first reply.
