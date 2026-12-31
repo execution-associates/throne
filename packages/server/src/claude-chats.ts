@@ -573,7 +573,7 @@ export function claudeChats(deps: {
             {
               type: "control_response",
               uuid: randomUUID(),
-              session_id: target,
+              // As claude.ai's own answer is made: one without the tool's name is refused.
               response: {
                 subtype: "success",
                 request_id: request,
@@ -582,11 +582,13 @@ export function claudeChats(deps: {
                       behavior: "allow",
                       updatedInput: record(pending.input),
                       toolUseID: pending.tool_use_id,
+                      tool_name: pending.tool_name,
                     }
                   : {
                       behavior: "deny",
                       message: "The person declined it.",
                       toolUseID: pending.tool_use_id,
+                      tool_name: pending.tool_name,
                     },
               },
             },

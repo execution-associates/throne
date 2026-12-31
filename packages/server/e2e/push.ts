@@ -754,6 +754,8 @@ export async function claudeStandIn(s: System) {
   const events = new Map<string, Set<string>>()
   /** What was posted in a chat, as the person. */
   const posted: Array<Record<string, string>> = []
+  /** The answers given to cards. */
+  const answers: Array<Record<string, unknown>> = []
   const state = {
     got,
     posted,
@@ -855,6 +857,15 @@ export async function claudeStandIn(s: System) {
             },
           },
         })
+      if (pathname === "/v1/sessions/session_duet/events" && request.method === "POST") {
+        const sent = (await request.clone().json()) as {
+          events: Array<{ type: string; response?: { response: Record<string, unknown> } }>
+        }
+        if (sent.events[0]?.type === "control_response") {
+          answers.push(sent.events[0].response!.response)
+          return Response.json({})
+        }
+      }
       if (pathname === "/v1/code/channels/chan_doors/timeline")
         return Response.json({
           data: [

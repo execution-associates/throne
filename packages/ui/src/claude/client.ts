@@ -69,7 +69,9 @@ export const Card = Schema.Struct({
   request: Schema.String,
   session: Schema.String,
   title: Schema.String,
-  rows: Schema.Array(Schema.Struct({ label: Schema.String, value: Schema.String })),
+  rows: Schema.Array(
+    Schema.Struct({ label: Schema.String, value: Schema.String, detail: Schema.Boolean }),
+  ),
   answerable: Schema.Boolean,
 })
 export type Card = typeof Card.Type

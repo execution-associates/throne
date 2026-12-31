@@ -626,33 +626,69 @@ export const ClaudePage = Html.component({
             )
     }
 
-    /** A permission waiting on the person, with all of what it would do. */
-    const card = (one: Card) =>
-      h.div
+    /** A short value on one line by its label; a long one, as a message is, in a well. */
+    const field = (row: Card["rows"][number], at: number) =>
+      row.value.length > 80 || row.value.includes("\n")
+        ? h.div
+            .key(String(at))
+            .class(
+              "claude-card-well max-h-96 overflow-auto rounded-control bg-fill px-3 py-2 text-13 whitespace-pre-wrap text-ink wrap-anywhere",
+            )
+            .attr("aria-label", row.label)
+            .attr("tabindex", "0")
+            .children(row.value)
+        : h.div
+            .key(String(at))
+            .class("flex min-w-0 items-baseline gap-3 rounded-control bg-fill px-3 py-2")
+            .children(
+              h.span.class("flex-none text-12 text-muted").children(row.label),
+              h.span
+                .class("min-w-0 text-13 font-medium text-strong wrap-anywhere")
+                .children(row.value),
+            )
+
+    /** A permission waiting on the person: what it would do, with its ids a fold away. */
+    const card = (one: Card) => {
+      const rest = one.rows.filter((row) => row.detail)
+      return h.div
         .key(`ask:${one.request}`)
         .class(
-          "claude-card flex min-w-0 flex-col gap-2 rounded-box border border-line bg-plate p-3",
+          "claude-card flex w-full max-w-prose min-w-0 flex-col gap-3 rounded-box border border-line p-4",
         )
         .children(
           h.p.class("text-14 font-medium text-strong").children(one.title),
-          ...one.rows.map((row, at) =>
-            h.div
-              .key(String(at))
-              .class("flex min-w-0 flex-col gap-1")
+          h.div
+            .class("flex flex-col gap-2")
+            .children(...one.rows.filter((row) => !row.detail).map(field)),
+          rest.length > 0 &&
+            h.details
+              .class("text-12 text-muted")
               .children(
-                h.span.class("text-12 text-muted").children(row.label),
-                h.p.class("text-13 whitespace-pre-wrap text-ink wrap-anywhere").children(row.value),
+                h.summary.class("cursor-pointer hover:text-ink").children("Show full request"),
+                h.dl
+                  .class("flex flex-col gap-1 pt-2")
+                  .children(
+                    ...rest.map((row, at) =>
+                      h.div
+                        .key(String(at))
+                        .class("flex min-w-0 gap-3")
+                        .children(
+                          h.dt.class("flex-none").children(row.label),
+                          h.dd.class("min-w-0 font-mono wrap-anywhere").children(row.value),
+                        ),
+                    ),
+                  ),
               ),
-          ),
           model.unanswered.startsWith(`${one.request}\n`) &&
             Problem(h, model.unanswered.slice(one.request.length + 1)),
           one.answerable
-            ? h.div.class("flex justify-between gap-2").children(
+            ? h.div.class("flex justify-end gap-2").children(
                 Button(h, { label: "Decline", hook: "claude-decline" }).on(
                   "click",
                   M.ClickedAnswer({ card: one, allow: false }),
                 ),
                 Button(h, {
+                  kind: "primary",
                   label: "Allow once",
                   pending: model.answering === one.request,
                   hook: "claude-allow",
@@ -665,6 +701,7 @@ export const ClaudePage = Html.component({
                 .attr("rel", "noreferrer")
                 .children("Answer in claude.ai"),
         )
+    }
 
     /** What passed between sessions, a run of it in one fold, closed until opened. */
     const relayed = (run: ReadonlyArray<Said>) =>

@@ -474,3 +474,9 @@
   height: 18px;
   stroke-width: 1.7;
 }
+
+/* A permission waiting on the person stands off the page as claude.ai's does. */
+.claude-card {
+  background-color: var(--plate);
+  box-shadow: var(--input-depth);
+}
