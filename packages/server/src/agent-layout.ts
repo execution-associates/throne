@@ -172,7 +172,7 @@ WorkingDirectory=/
 ExecStart=/bin/sh -c 'u=${updateFolder}/work/updater; if [ -e ${updateFolder}/journal.json ] && [ -x "$u" ]; then exec "$u" agent-update; fi; exec ${bin}/throne agent-update'
 TimeoutStartSec=14min
 Restart=on-failure
-RestartSec=10s
+RestartSec=60s
 [Install]
 WantedBy=multi-user.target
 `,

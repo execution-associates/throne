@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto"
 import { chmodSync, existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs"
 import { attempt, fail, must, output, root } from "./checkout.ts"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { platformOf } from "./published.ts"
 
 const bin = "/usr/local/bin"
@@ -97,6 +97,13 @@ export async function installAgents() {
         cwd: "/",
         stdin: sql,
       })
+    // The server is throne's alone: it closes TCP, and only throne and itself
+    // may open its socket, so `agents` can't use up its connections.
+    const others = await postgres(`SELECT
+    (SELECT count(*) FROM pg_database WHERE datname NOT IN ('postgres', 'template0', 'template1'))
+    + (SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL)`)
+    if (others !== "0")
+      return fail("This needs a PostgreSQL of its own: no other database or password on it.")
     await postgres("CREATE ROLE throne LOGIN;\nCREATE DATABASE throne OWNER throne;")
     // Nothing may put its own socket in the server's place.
     const [owner = "", mode = ""] = (
@@ -106,22 +113,26 @@ export async function installAgents() {
       return fail(`${socketFolder} must belong to postgres and not be writable by everybody.`)
     if ((await output(["id", "-nG", "agents"])) !== "agents")
       return fail("The agents account must be in no group but its own.")
+    await must(["groupadd", "--system", "throne-db"])
+    for (const user of ["postgres", "throne"]) await must(["usermod", "-aG", "throne-db", user])
+    // In a file of its own beside postgresql.conf, which its updates keep.
+    write(
+      join(dirname(await postgres("SHOW config_file")), "conf.d", "throne.conf"),
+      "listen_addresses = ''\nunix_socket_group = 'throne-db'\nunix_socket_permissions = 0770\n",
+    )
+    await must(["systemctl", "restart", "postgresql"])
+    const closed = () =>
+      postgres(
+        "SELECT current_setting('listen_addresses') || ':' || current_setting('unix_socket_permissions')",
+      ).catch(() => "")
+    for (let i = 0; (await closed()) !== ":0770"; i++) {
+      if (i > 60) return fail("PostgreSQL did not come back closed to everyone but throne.")
+      await Bun.sleep(500)
+    }
     await must(
       ["runuser", "-u", "throne", "--", "psql", "-Xwq", "-d", databaseUrl, "-c", "SELECT 1"],
       { cwd: "/", quiet: true },
     )
-    // TCP is closed unless something else here has a database or a password.
-    const others = await postgres(`SELECT
-    (SELECT count(*) FROM pg_database WHERE datname NOT IN ('postgres', 'template0', 'template1', 'throne'))
-    + (SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL)`)
-    if (others === "0") {
-      await postgres("ALTER SYSTEM SET listen_addresses = '';")
-      await must(["systemctl", "restart", "postgresql"])
-      for (let i = 0; (await postgres("SHOW listen_addresses").catch(() => "-")) !== ""; i++) {
-        if (i > 60) return fail("PostgreSQL did not come back without TCP.")
-        await Bun.sleep(500)
-      }
-    }
     // Test the effective rules as the work account, including Unix sockets
     // which the loopback firewall cannot cover. Never send a password.
     for (const host of [socketFolder, "127.0.0.1", "::1"]) {
@@ -156,7 +167,7 @@ export async function installAgents() {
             `PostgreSQL allows agents to sign in as ${role} on ${host}. Require peer authentication on local sockets and passwords on loopback.`,
           )
         if (
-          !/authentication failed|no password supplied|no pg_hba.conf entry|pg_hba.conf rejects|role .* does not exist|connection refused/i.test(
+          !/permission denied|authentication failed|no password supplied|no pg_hba.conf entry|pg_hba.conf rejects|role .* does not exist|connection refused/i.test(
             login.stderr.toString(),
           )
         )

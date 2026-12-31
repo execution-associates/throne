@@ -167,6 +167,10 @@ if (process.argv.includes("--after-reboot")) {
   for (const role of ["local", "bots", "models", "access"])
     run("systemctl", "is-active", `throne-${role}-proxy.socket`)
   assert.equal(run("ss", "-Hlnt", "sport = :5432"), "", "Postgres listens on TCP")
+  assert.equal(
+    run("stat", "-c", "%U %G %a", "/var/run/postgresql/.s.PGSQL.5432"),
+    "postgres throne-db 770",
+  )
   assert.equal(run("stat", "-L", "-c", "%U %G %a", "/var/run/postgresql"), "postgres postgres 2775")
   console.log("a reboot in the middle of an update put", before.version, "back whole")
   process.exit(0)
@@ -201,6 +205,8 @@ await wait("the agents machine", home)
 asThrone("run", "--bg", "--no-parent", "--on", "home", "--cwd", "/home/agents", "--", "/bin/cat")
 await wait("its terminal", () => catPids() !== "")
 const terminal = catPids()
+const coreVersion = () => run("/usr/local/bin/herdr-core", "--version")
+assert(coreVersion().includes("0.1.21"), coreVersion())
 // As throne makes its own: the copy of the database is throne's to take.
 sql(
   "SET ROLE throne; CREATE TABLE kept_by_the_update (word text); INSERT INTO kept_by_the_update VALUES ('here')",
@@ -218,7 +224,8 @@ assert.notDeepEqual(installed(), start)
 assert.equal(catPids(), terminal, "the agents' terminal ended")
 assert(!now.result?.includes("not connected"), now.result ?? "")
 console.log("the schedule updated", first.current, "to", good, "and left the major")
-console.log("the core was replaced and the agents' terminal went on")
+assert(coreVersion().includes("0.1.22"), coreVersion())
+console.log("herdr-core went from 0.1.21 to 0.1.22 and the agents' program went on")
 
 const before = installed()
 await manual(broken)
@@ -246,13 +253,100 @@ run(
   "-c",
   `printf '#!/bin/sh\\nexit 1\\n' > ${theirs}/herdr-core; chmod 755 ${theirs}/herdr-core`,
 )
+// And a program of theirs stops every restart of their core it sees.
+const stopper = Bun.spawn(
+  [
+    "runuser",
+    "-u",
+    "agents",
+    "--",
+    "bun",
+    "-e",
+    `import { readdirSync, readFileSync } from "node:fs"
+const seen = new Set()
+for (;;) {
+  for (const pid of readdirSync("/proc")) {
+    if (!/^[0-9]+$/.test(pid) || seen.has(pid)) continue
+    try {
+      if (!readFileSync("/proc/" + pid + "/cmdline", "utf8").includes("herdr-core\\0server\\0restart")) continue
+      process.kill(Number(pid), "SIGSTOP")
+      seen.add(pid)
+      console.log(pid)
+    } catch {}
+  }
+  await Bun.sleep(1)
+}`,
+  ],
+  { cwd: "/", stdout: "pipe", stderr: "inherit" },
+)
 await manual(later)
+const active = () =>
+  Bun.spawnSync(["systemctl", "is-active", "throne-update"]).stdout.toString().trim()
+await wait("the journal to go while the updater still looks for agents", () =>
+  Promise.resolve(
+    run("/usr/local/bin/throne", "update-info").startsWith(later) &&
+      !existsSync(journal) &&
+      active() === "activating",
+  ),
+)
+console.log("the journal was gone while the updater still waited for agents' machine")
 now = await finished()
 assert(!now.failed, now.result ?? "")
 assert.equal(now.current, later)
 assert(now.result?.includes("agents machine is not connected"), now.result ?? "")
+const caught = stopper.stdout.getReader()
+const pids = new TextDecoder()
+  .decode((await caught.read()).value)
+  .trim()
+  .split("\n")
+await wait(
+  "systemd to end the stopped restart",
+  () => pids.every((pid) => !existsSync(`/proc/${pid}`)),
+  60,
+)
+stopper.kill()
+console.log("their stopped core restart held nothing and was ended")
 run("rm", `${theirs}/herdr-core`)
 await wait("the agents machine again", home)
 console.log("a broken core of the agents' own left the release in place, with a warning")
+
+// A disk that `agents` filled while a release fails: the program goes back, the
+// database waits, and Throne stays stopped until it can.
+const whole = installed()
+sql("DROP TABLE IF EXISTS broken_release_marker")
+await manual(broken)
+await wait("the broken release to be in place", () => marker() === "t", 120)
+run(
+  "runuser",
+  "-u",
+  "agents",
+  "--",
+  "sh",
+  "-c",
+  "dd if=/dev/zero of=/home/agents/fill bs=1M 2>/dev/null; dd if=/dev/zero of=/home/agents/fill2 bs=1k 2>/dev/null; true",
+)
+const result = () => JSON.parse(readFileSync("/var/lib/throne-update/result.json", "utf8"))
+await wait(
+  "the failed way back",
+  () => String(result().message).includes("database could not be put back"),
+  300,
+)
+assert(existsSync(journal), "the journal stays")
+assert.equal(
+  sha(readFileSync("/usr/local/bin/throne")),
+  whole["/usr/local/bin/throne"]!.split(" ")[2],
+)
+assert.equal(Bun.spawnSync(["systemctl", "is-active", "--quiet", "throne"]).success, false)
+console.log(
+  "with the disk full the program went back, the journal stayed and Throne stayed stopped",
+)
+run("sh", "-c", "rm -f /home/agents/fill /home/agents/fill2")
+Bun.spawnSync(["systemctl", "start", "postgresql@18-main"])
+await wait("the next try", () => !existsSync(journal), 300)
+now = await finished()
+assert(now.failed && now.result?.includes(`Restored ${later}`), now.result ?? "")
+assert.deepEqual(installed(), whole)
+assert.equal(marker(), "f", "the database is the one from before")
+console.log("with room again the next try put the database back, on its own")
 // The stand-in would keep this running.
 process.exit(0)

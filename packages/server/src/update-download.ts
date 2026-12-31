@@ -120,6 +120,8 @@ async function unpack(
 }
 
 export class MissingProof extends Error {}
+/** The release is signed and carries no herdr-core: not for two accounts yet. */
+export class NoCore extends Error {}
 export class DownloadUnavailable extends Error {}
 
 /** Stage a new executable, or a complete release in an existing empty directory.
@@ -190,6 +192,7 @@ export async function downloadUpdate(
       .toString("utf8")
       .split(/\r?\n/)
       .filter((line) => line.slice(64) === `  ${archive}`)
+    if (core && !matches.length) throw new NoCore("This release carries no herdr-core.")
     const digest = matches[0]?.slice(0, 64)
     if (matches.length !== 1 || !digest || !/^[a-f0-9]{64}$/.test(digest)) {
       throw new Error("Missing or invalid release checksum.")

@@ -200,6 +200,27 @@ console.log("listening")`,
 )
 const heard = squatter.stdout.getReader()
 assert.equal(new TextDecoder().decode((await heard.read()).value), "listening\n")
+// Nor can it open the socket, to sign in or to use up its connections.
+const socket = `${socketFolder}/.s.PGSQL.5432`
+const closed = () => {
+  assert.equal(run("stat", "-c", "%U %G %a", socket), "postgres throne-db 770")
+  const tried = Bun.spawnSync(
+    [
+      "runuser",
+      "-u",
+      "agents",
+      "--",
+      "bun",
+      "-e",
+      `try { await Bun.connect({ unix: "${socket}", socket: { data() {} } }); console.log("open") }
+catch (error) { console.log(error.code) }
+process.exit(0)`,
+    ],
+    { cwd: "/" },
+  )
+  assert.match(tried.stdout.toString(), /EACCES|ENOENT|Failed to connect/)
+}
+closed()
 run("systemctl", "stop", "postgresql")
 await wait("Postgres stopped", () => !existsSync(`${socketFolder}/.s.PGSQL.5432`))
 assert.equal(run("stat", "-L", "-c", "%U %G %a", socketFolder), "postgres postgres 2775")
@@ -211,6 +232,7 @@ assert(
 run("systemctl", "restart", "throne")
 run("systemctl", "start", "postgresql")
 await healthy()
+closed()
 squatter.kill()
 let taken = ""
 for (;;) {

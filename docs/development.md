@@ -2557,9 +2557,9 @@ job builds and runs share the `agents` account. The bots listener on loopback
 not serve the owner API. Administrators with access to the machine or its disk can still read it.
 
 Throne reaches Postgres through its Unix socket, where the server takes the account that asks
-(peer authentication), so there is no password. The installer closes Postgres's TCP listener
-when no other database or password on the machine could need it, and requires the socket's
-folder to belong to `postgres` and not be writable by everybody.
+(peer authentication), so there is no password. The install needs a PostgreSQL of its own:
+TCP is closed and the socket is mode 0770 for the group `throne-db`, which holds only
+`postgres` and `throne` (`conf.d/throne.conf` beside postgresql.conf).
 
 systemd holds the four loopback ports (8290, 8390, 8381 and 8096) and passes each on to a
 socket only `throne` can reach, so `agents` can't listen there while Throne restarts. Access
@@ -2578,6 +2578,9 @@ first, which goes back through a second database, as `throne`. If Throne, its ga
 or a socket does not answer, all of it is put back, also after a reboot in the middle. The
 `agents` machine never decides: when it was connected before and is not after, the result says
 so. Restarting the cores keeps terminals, whose programs are held by processes of their own.
+Nothing waits for the core of `agents`: it restarts in a unit of its own with 30 seconds. What
+is kept to go back stays until every step of going back has worked, and is tried again. While
+the database is not back, Throne stays stopped. A release without herdr-core is passed over.
 Bun is not updated. A two-user install made before this has no updater: install it anew.
 
 The updater on a machine is the old release's, so **every later release must keep**:

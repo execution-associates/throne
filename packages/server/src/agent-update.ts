@@ -11,6 +11,7 @@ import {
   cpSync,
   existsSync,
   fsyncSync,
+  linkSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -32,7 +33,7 @@ import {
   updateState,
 } from "./agent-layout.ts"
 import { releaseBuild, stable, upgrades } from "./throne-updates.ts"
-import { downloadUpdate } from "./update-download.ts"
+import { downloadUpdate, NoCore } from "./update-download.ts"
 import { throneVersion } from "./version.ts"
 
 const unit = "throne-update.service"
@@ -114,7 +115,8 @@ export function requestAgentUpdate(args: string[]) {
     throw new Error("Give one published version.")
   if (!upgrades(version, throneVersion, false))
     throw new Error("Only a newer version can be installed.")
-  if (existsSync(journalFile) || /^activ|^reload/.test(tried(["systemctl", "is-active", unit]).out))
+  // A journal left behind is no bar: this start puts it back first.
+  if (/^activ|^reload/.test(tried(["systemctl", "is-active", unit]).out))
     throw new Error("An update is already running.")
   put(request, version, 0o600)
   systemctl("start", "--no-block", unit)
@@ -142,6 +144,9 @@ interface Journal {
   to: string
   /** The database was dumped, and a rollback restores it. */
   database: boolean
+  /** Why it is being put back, for a later try to say the same. */
+  why?: string
+  bad?: boolean
   files: { path: string; mode: number; existed: boolean }[]
 }
 // The journal is what a boot trusts: what it names is on the disk before it is.
@@ -176,7 +181,8 @@ function pause(uid: string): () => void {
   const slice = `user-${uid}.slice`
   tried(["systemctl", "freeze", slice])
   const stopped = new Set<number>()
-  for (;;) {
+  // Bounded: a program of theirs can wake the others and have them fork.
+  for (let round = 0; round < 50; round++) {
     let found = 0
     for (const name of readdirSync("/proc")) {
       const pid = Number(name)
@@ -214,7 +220,8 @@ function apply(before: Map<string, string>, after: LayoutFile[]) {
   const gone = [...before.keys()].filter((path) => !after.some((file) => file.path === path))
   for (const path of gone)
     if (path.startsWith("/etc/systemd/")) tried(["systemctl", "disable", "--now", name(path)])
-  for (const file of after) put(file.path, file.content, file.mode)
+  // Only what differs: putting a release back should need no more room than that.
+  for (const file of after) if (changed.has(file.path)) put(file.path, file.content, file.mode)
   for (const path of gone) rmSync(path, { force: true })
   systemctl("daemon-reload")
   run(["nft", "-f", "/etc/throne.nft"])
@@ -304,12 +311,24 @@ async function healthy(version: string) {
   return false
 }
 
-/** Both cores onto the program now installed. Their terminals are kept by
+/** throne's core onto the program now installed. Terminals are kept by
  * processes of their own, which go on. */
-function restartCores() {
-  systemctl("restart", "throne-core.service")
-  // `agents` may have broken theirs: not a reason to stop.
-  tried(["runuser", "-u", "agents", "--", `${bin}/throne-as-agents`, `${core} server restart`])
+const restartThroneCore = () => systemctl("restart", "throne-core.service")
+
+/** The core of `agents`, which is theirs to stop or break: nothing waits for it.
+ * It runs in a unit of its own, which systemd ends with SIGKILL after 30 s. */
+function restartAgentsCore() {
+  tried([
+    "systemd-run",
+    "--collect",
+    "--no-block",
+    "--uid=agents",
+    "--property=KillMode=process",
+    "--property=KillSignal=SIGKILL",
+    "--property=RuntimeMaxSec=30",
+    `${bin}/throne-as-agents`,
+    `exec ${core} server restart`,
+  ])
 }
 
 const dump = () => join(work, "database")
@@ -368,10 +387,11 @@ function restoreDatabase() {
   run(postgres("dropdb", "--force", "throne_old"))
 }
 
-function replaceMod(from: string) {
+function replaceMod(from: string, link = false) {
   const next = `${bin}/.throne-mod`
   rmSync(next, { recursive: true, force: true })
-  cpSync(from, next, { recursive: true, verbatimSymlinks: true })
+  if (link) run(["cp", "-al", from, next])
+  else cpSync(from, next, { recursive: true, verbatimSymlinks: true })
   run(["chown", "-R", "root:root", next])
   run(["chmod", "-R", "u+rwX,go+rX,go-w", next])
   rmSync(`${bin}/mod`, { recursive: true, force: true })
@@ -381,6 +401,14 @@ function replaceProgram(from: string) {
   put(`${bin}/throne`, readFileSync(from), 0o755)
   chownSync(`${bin}/throne`, 0, 0)
 }
+/** A kept program back in place by a link and a rename, which need no room. */
+function putBack(from: string, to: string) {
+  chmodSync(from, 0o755)
+  const next = join(dirname(to), ".throne-next")
+  rmSync(next, { force: true })
+  linkSync(from, next)
+  renameSync(next, to)
+}
 
 function forget() {
   rmSync(journalFile, { force: true })
@@ -389,17 +417,23 @@ function forget() {
 }
 
 /** Back to what the journal kept. Safe to run again from the start at any
- * point. A step that fails does not keep the later ones, or throne, from running. */
+ * point: the journal stays until every step has worked. */
 async function restore(journal: Journal, why: string, bad: boolean, home = false) {
+  journal.why ??= why
+  journal.bad ??= bad
   const failed: string[] = []
   const step = (what: string, work: () => void) => {
     try {
       work()
+      return true
     } catch (error) {
       console.error(error instanceof Error ? error.message : error)
       failed.push(what)
+      return false
     }
   }
+  const note = () => step("the journal", () => writeJournal(journal))
+  note()
   tried(["systemctl", "stop", ...services])
   step("its files", () => {
     const before = new Map<string, string>()
@@ -413,30 +447,58 @@ async function restore(journal: Journal, why: string, bad: boolean, home = false
           content: readFileSync(join(backup, String(i)), "utf8"),
         })
     })
-    replaceProgram(join(work, "updater"))
-    replaceMod(join(backup, "mod"))
-    put(core, readFileSync(join(backup, "herdr-core")), 0o755)
+    putBack(join(work, "updater"), `${bin}/throne`)
+    putBack(join(backup, "herdr-core"), core)
+    replaceMod(join(backup, "mod"), true)
     apply(before, after)
-    restartCores()
+    restartThroneCore()
   })
-  if (journal.database) step("the database", restoreDatabase)
+  // Once the database is back it is noted, so that a later try never puts the
+  // copy over what was written since. While it is not, throne stays stopped:
+  // it must not write to what the copy will replace.
+  if (journal.database && step("the database", restoreDatabase)) {
+    journal.database = false
+    note()
+  }
   run(["sync"])
+  if (journal.database) {
+    report(journal.to, {
+      ok: false,
+      bad: journal.bad,
+      message: `${journal.why} The database could not be put back, so Throne is stopped. Free disk space; it is tried again every minute.`,
+    })
+    throw new Error("The database is not back.")
+  }
   step("its services", () => systemctl("restart", ...services))
   const back = await healthy(journal.from)
-  const left = failed.length ? ` Not put back: ${failed.join(", ")}.` : ""
+  // The journal goes before anything that waits for `agents`: a power cut then
+  // must not undo this again.
+  if (!failed.length) {
+    if (back) forget()
+    else rmSync(journalFile, { force: true })
+  }
+  restartAgentsCore()
   report(journal.to, {
     ok: false,
-    bad,
+    bad: journal.bad,
     message:
       (back
-        ? `${why} Restored ${journal.from}.`
-        : `${why} ${journal.from} is back but does not answer. Check the service log.`) +
-      left +
+        ? `${journal.why} Restored ${journal.from}.`
+        : `${journal.why} ${journal.from} is back but does not answer. Check the service log.`) +
+      (failed.length ? ` Not put back: ${failed.join(", ")}. It will be tried again.` : "") +
       (await homeWarning(home)),
   })
-  // What was kept stays while the old release is not seen to work.
-  if (back && !failed.length) forget()
-  else rmSync(journalFile, { force: true })
+  if (failed.length) throw new Error(`Not put back: ${failed.join(", ")}`)
+}
+
+/** What a release that could not be fetched or read says. */
+export function refusal(error: unknown) {
+  if (error instanceof NoCore)
+    return "This release isn't ready for machines with two accounts yet. Nothing was changed."
+  const why = error instanceof Error ? error.message : "Could not fetch the release."
+  return why.includes("agent-layout")
+    ? "This release can't update a machine with two accounts. Nothing was changed."
+    : `${why.slice(0, 200)} Nothing was changed.`
 }
 
 async function install(version: string) {
@@ -463,27 +525,8 @@ async function install(version: string) {
     }
   } catch (error) {
     rmSync(work, { recursive: true, force: true })
-    const why = error instanceof Error ? error.message : "Could not fetch the release."
-    console.error(why)
-    return report(version, {
-      ok: false,
-      message: why.includes("agent-layout")
-        ? "This release can't update a machine with two accounts. Nothing was changed."
-        : `${why.slice(0, 200)} Nothing was changed.`,
-    })
-  }
-  const ready = (await (
-    await answers(agentPorts.local, "/api/throne-updates?switch=1")
-  )
-    ?.json()
-    .catch(() => undefined)) as { ready?: boolean } | undefined
-  if (!ready?.ready) {
-    rmSync(work, { recursive: true, force: true })
-    return report(version, {
-      ok: false,
-      later: true,
-      message: "Waiting for agents and jobs to finish.",
-    })
+    console.error(error instanceof Error ? error.message : error)
+    return report(version, { ok: false, message: refusal(error) })
   }
   // A release that may change the database's tables keeps a copy of it, so
   // that the old one can be put back with it.
@@ -504,6 +547,7 @@ async function install(version: string) {
   writeJournal(journal)
   // A release is held against only once it was in place: not for a copy that failed.
   let switched = false
+  let cores = false
   try {
     systemctl("stop", ...services)
     if (schema) {
@@ -512,13 +556,13 @@ async function install(version: string) {
       writeJournal(journal)
     }
     const next = readFileSync(join(work, "core", "herdr-core"))
-    const cores = !next.equals(readFileSync(core))
+    cores = !next.equals(readFileSync(core))
     switched = true
     replaceProgram(join(release, "throne"))
     replaceMod(join(release, "mod"))
     if (cores) put(core, next, 0o755)
     apply(current, layout.files)
-    if (cores) restartCores()
+    if (cores) restartThroneCore()
     run(["sync"])
     systemctl("start", ...services)
     if (!(await healthy(version)))
@@ -527,19 +571,29 @@ async function install(version: string) {
     console.error(error instanceof Error ? error.message : error)
     return restore(journal, `Throne ${version} could not be installed.`, switched, home)
   }
+  // The journal goes first: nothing from here on may undo a release that works.
+  forget()
+  if (cores) restartAgentsCore()
   report(version, {
     ok: true,
     message: `Updated to Throne ${version}.${await homeWarning(home)}`,
   })
-  forget()
 }
 
 export async function runAgentUpdate() {
   if (process.getuid?.() !== 0) throw new Error("The updater runs as root.")
   if (existsSync(journalFile)) {
+    const asked = existsSync(request) ? readFileSync(request, "utf8").trim() : ""
     rmSync(request, { force: true })
     const journal = JSON.parse(readFileSync(journalFile, "utf8")) as Journal
-    return restore(journal, "The update was interrupted.", false)
+    await restore(journal, "The update was interrupted.", false)
+    if (asked)
+      report(asked, {
+        ok: false,
+        later: true,
+        message: "An earlier update was put back first. Try again.",
+      })
+    return
   }
   if (!existsSync(request)) return
   const version = readFileSync(request, "utf8").trim()

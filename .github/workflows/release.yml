@@ -137,7 +137,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir out
-          cp install.sh archives/throne-host-* archives/throne-"${GITHUB_REF_NAME#v}"-{linux-x64,linux-arm64,darwin-arm64}.tar.gz archives/throne-core-"${GITHUB_REF_NAME#v}"-{linux-x64,linux-arm64}.tar.gz out/
+          cp install.sh archives/throne-host-* archives/throne-"${GITHUB_REF_NAME#v}"-{linux-x64,linux-arm64,darwin-arm64}.tar.gz out/
+          # Absent when herdr-core could not be had (scripts/core-asset.ts).
+          for core in archives/throne-core-*.tar.gz; do if [ -e "$core" ]; then cp "$core" out/; fi; done
           (cd out && sha256sum *.tar.gz > checksums.txt)
           if [[ -n "$PROOF" && "$(sha256sum out/checksums.txt | cut -d' ' -f1)" == "$DIGEST" ]] &&
             base64 -d <<<"$PROOF" > "$RUNNER_TEMP/proof.json"; then

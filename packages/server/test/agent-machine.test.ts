@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs"
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { llmHealth } from "../src/llm-service.ts"
-import { coreArchive } from "../../../scripts/core-asset.ts"
+import { coreArchive, packCores } from "../../../scripts/core-asset.ts"
 import { accessListenerWant } from "../src/access-listener.ts"
 import {
   agentLayout,
@@ -10,7 +11,8 @@ import {
   updateFolder,
   updateState,
 } from "../src/agent-layout.ts"
-import { checkedLayout, owned } from "../src/agent-update.ts"
+import { checkedLayout, owned, refusal } from "../src/agent-update.ts"
+import { NoCore } from "../src/update-download.ts"
 import { join } from "node:path"
 import { expect, test } from "bun:test"
 import { agentLauncher, localWrite, supervisedWork, workParams } from "../src/agent-machine.ts"
@@ -144,5 +146,29 @@ test("a later release keeps what the installed updater relies on", () => {
   expect(coreArchive("1.2.3", "linux-x64")).toBe("throne-core-1.2.3-linux-x64")
   const workflow = readFileSync(join(root, ".github/workflows/release.yml"), "utf8")
   expect(workflow).toContain('bun scripts/core-asset.ts "$version" out')
-  expect(workflow).toContain('archives/throne-core-"${GITHUB_REF_NAME#v}"-{linux-x64,linux-arm64}')
+  expect(workflow).toContain("for core in archives/throne-core-*.tar.gz; do")
+})
+
+test("a herdr-core that can't be had leaves the release without both, after three tries", async () => {
+  let asked = 0
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => {
+      asked++
+      return new Response("gone", { status: 502 })
+    },
+  })
+  const out = mkdtempSync(join(tmpdir(), "throne-cores-"))
+  try {
+    const base = server.url.origin
+    expect(await packCores("1.2.3", out, { base, waitMs: 1 })).toBe(false)
+    expect(asked).toBe(3)
+    expect(readdirSync(out)).toEqual([])
+  } finally {
+    rmSync(out, { recursive: true, force: true })
+    await server.stop(true)
+  }
+  expect(refusal(new NoCore())).toContain("isn't ready for machines with two accounts yet")
+  expect(refusal(new Error("x/throne agent-layout 1 2: unknown"))).toContain("can't update")
 })
