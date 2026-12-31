@@ -16,6 +16,9 @@ const box = (x: number, y: number, width: number, height: number, rx: number): D
   { x: `${x}`, y: `${y}`, width: `${width}`, height: `${height}`, rx: `${rx}` },
 ]
 
+/** A shape filled in the text colour, its corners kept soft by a thin line of its own. */
+const solid = (d: string): Drawn => ["path", { d, fill: "currentColor", "stroke-width": ".6" }]
+
 // Shapes several icons are made from.
 const screen = box(2.8, 3.8, 14.4, 12.4, 3)
 const bubble = line(
@@ -69,6 +72,8 @@ const icons = {
   onward: [line("M4 10h12M11.2 5.2 16 10l-4.8 4.8")],
   prompt: [line("m4.6 5.6 4.4 4.4-4.4 4.4M10.8 14.4h5")],
   chat: [bubble],
+  // A crown in the bubble.
+  feedback: [bubble, solid("M7.3 12.1 6.2 7.5l2.3 1.7L10 6.2l1.5 3 2.3-1.7-1.1 4.6Z")],
   terminal: shell,
   inbox: [
     line(

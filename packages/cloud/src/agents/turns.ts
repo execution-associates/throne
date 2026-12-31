@@ -774,7 +774,9 @@ export class Turns {
       // Looked at just before it is shown: a turn that was stopped asks nothing.
       if (signal.aborted) return false
       if (!yes) {
-        const dialog = question(call.name, input, tool.everyTime)
+        // It is read on a lock screen too: what of the person's secrets is in it goes by their names.
+        const masked = JSON.parse(maskText(JSON.stringify(input), await this.deps.masks()))
+        const dialog = question(call.name, masked, tool.everyTime)
         if (!dialog) {
           await set("done", tooLong, true)
           return true

@@ -4,7 +4,16 @@
 // look, as the site's own pages do, so that nothing changes on the way from there into throne.
 import type { AssistantLevel, InviteTold, PasskeyProof, SessionProve } from "@throne/link/talk"
 import { inFours } from "@throne/link"
-import type { Asking, Chosen, Host, Machine, Seen, Told, Why } from "./host.ts"
+import {
+  type Asking,
+  type Chosen,
+  type Host,
+  type Machine,
+  passkeyKey,
+  type Seen,
+  type Told,
+  type Why,
+} from "./host.ts"
 import { whyFrom } from "./why.ts"
 import type { Link, LinkState } from "./wire.ts"
 import { FIELD_GRAIN } from "../domain/character.ts"
@@ -597,7 +606,8 @@ export const nameIt = (given: string): Promise<string> =>
 
 /** What stands over the machine's page for a state of the link. */
 export const cover = (
-  state: LinkState,
+  /** Also: the site knows nobody here any more, as it says of a cloud machine. */
+  state: LinkState | { readonly at: "signed_out" },
   machine: Machine,
   app: Host,
   { opened, unlock, leave }: { opened: boolean; unlock: () => void; leave: () => void },
@@ -684,6 +694,13 @@ export const cover = (
           button("Unlock", unlock, true),
           button("Your machines", leave),
         ),
+      )
+    case "signed_out":
+      return show(
+        "page",
+        title("Signed out"),
+        words(`You are no longer signed in, so ${machine.name} is closed here.`),
+        element("div", { className: "row" }, button("Sign in", unlock, true)),
       )
     case "passkey":
       // Drawn by `tapToOpen`, which has what a press does.
@@ -891,6 +908,16 @@ export const letAssistantIn = async (host: Host, request: string) => {
         "It can use what is there: your docs, files, agents, jobs, connected apps and secrets. It can't answer what waits for you, or allow what an agent asks you for. You may be asked for your passkey first.",
       ),
       wrong,
+      // Whoever went to the passkey is back at the very same page, or gave it up there: which of the
+      // two it can't tell.
+      ...(sessionStorage.getItem(passkeyKey) === request
+        ? [
+            element("p", {
+              role: "alert",
+              textContent: "Press Allow once more to connect it.",
+            }),
+          ]
+        : []),
       element("div", { className: "row" }, allow, refuse),
     )
   }

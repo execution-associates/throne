@@ -228,6 +228,8 @@ export const AppModel = Schema.Struct({
   promptOutOfView: Schema.Record(Schema.String, Schema.Boolean),
   /** The chat image open full size, by its URL; null when none is. */
   chatImage: Schema.NullOr(Schema.String),
+  /** The feedback dialog (shell/Feedback.ts). */
+  feedback: Schema.Boolean,
   /** The files whose diffs are unfolded in each agent's Changes, by agent. */
   diffsOpen: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   /** Picks in a dialog of several questions, by `<agent>:<question>`. */

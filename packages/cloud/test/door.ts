@@ -75,6 +75,9 @@ interface Env {
 }
 /** One whose machine falls over as it stands, as where it is moved or has no memory left. */
 export class Guard extends RealGuard {
+  crash(): void {
+    this.ctx.abort("begun anew")
+  }
   fall(): void {
     this.ctx.facets.abort("throne", new Error("the test had it fall"))
   }
@@ -106,6 +109,12 @@ export default {
     if (whose && request.headers.has("x-test-sign-out")) {
       await env.DOOR.endStreams(whose)
       return new Response("out")
+    }
+    if (whose && request.headers.get("x-test-does") === "crash") {
+      await env.GUARDS.getByName(whose)
+        .crash()
+        .catch(() => undefined)
+      return new Response("begun anew")
     }
     const what = does[request.headers.get("x-test-does") ?? ""]
     if (whose && what) return what(env.DOOR, whose)

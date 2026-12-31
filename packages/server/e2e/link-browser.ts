@@ -7,6 +7,7 @@ import { join, resolve } from "node:path"
 import type { Terminal } from "@throne/protocol"
 import type { CDPSession, Page } from "puppeteer-core"
 import { fromBase64url, publicKeyOf } from "@throne/link"
+import pkg from "../../../package.json"
 import { TestApp } from "../test/managed/app.ts"
 import { TestRelay } from "../test/managed/relay.ts"
 import { shell } from "./link.ts"
@@ -35,6 +36,8 @@ function siteFor(
   const known: Array<{ id: string; publicKey: string }> = []
   const machines = new Map<string, string>()
   const tokens = new Set<string>()
+  /** The session and payload of each accepted submission, and the status to return. */
+  const feedback = { status: 200, got: [] as Array<{ said: unknown; cookie: string | null }> }
   /** What the site says of why nothing opens through it, and that it lets no machine in. */
   const closed: { why?: { title: string; text: string; path?: string; label?: string } } = {}
   const relay = new TestRelay(async (request, url) => {
@@ -63,6 +66,11 @@ function siteFor(
     if (url.pathname === "/api/assistant/allow") {
       allowed.push((await request.json()) as Allowed)
       return Response.json({ url: "/blank?code=1" })
+    }
+    if (url.pathname === "/api/feedback" && request.method === "POST") {
+      if (feedback.status !== 200) return new Response("down", { status: feedback.status })
+      feedback.got.push({ said: await request.json(), cookie: request.headers.get("cookie") })
+      return Response.json({ kept: true })
     }
     if (url.pathname === "/api/link/passkeys") return Response.json(known)
     if (url.pathname === "/api/link/browser") {
@@ -93,7 +101,15 @@ function siteFor(
     }
     return undefined
   })
-  return { relay, known, allowed, closed, out, site: `http://localhost:${relay.server.port}` }
+  return {
+    relay,
+    known,
+    allowed,
+    closed,
+    out,
+    feedback,
+    site: `http://localhost:${relay.server.port}`,
+  }
 }
 
 export const authenticator = async (page: Page) => {
@@ -154,7 +170,7 @@ export async function openInBrowser(
   /** The one other origin that the site lets its page frame. */
   frames: () => string = () => "'none'",
 ) {
-  const { relay, known, allowed, closed, out, site } = siteFor(more, frames)
+  const { relay, known, allowed, closed, out, feedback, site } = siteFor(more, frames)
   const mistakes: string[] = []
   const watch = (page: Page) => {
     page.on("pageerror", (error) => mistakes.push(String(error)))
@@ -220,13 +236,67 @@ export async function openInBrowser(
   assert.equal(own.taps(), 1, "one tap lets a new browser in and opens it")
   /** One of throne's own pages, by the address it has there. */
   const go = (hash: string) => page.evaluate((to) => void (location.hash = to), hash)
-  return { relay, site, page, own, code, mistakes, watch, go, allowed, closed, out }
+  return { relay, site, page, own, code, mistakes, watch, go, allowed, closed, out, feedback }
+}
+
+/** Writes to the site from the page's footer: what is typed stays until it got there. */
+export async function sayToSite(
+  page: Page,
+  feedback: Awaited<ReturnType<typeof openInBrowser>>["feedback"],
+) {
+  await page.evaluate(() => void (document.cookie = "session=ada; path=/"))
+  const open = '.usage-feedback[aria-label="Send feedback"][title="Send feedback"]'
+  const button = await page.waitForSelector(open, { visible: true })
+  assert.equal(await button!.evaluate((node) => getComputedStyle(node).cursor), "pointer")
+  const field = ".feedback textarea"
+  const typed = () => page.$eval(field, (node) => (node as HTMLTextAreaElement).value)
+  const shut = () => page.waitForFunction(() => !document.querySelector(".feedback"))
+  await button!.focus()
+  await page.keyboard.press("Enter")
+  await page.waitForSelector(field, { visible: true })
+  await shows(page, "Nothing from your machine goes along.")
+  await page.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA")
+  await page.keyboard.type("The tide table is off")
+  await page.keyboard.press("Escape")
+  await shut()
+  await button!.click()
+  await page.waitForSelector(field, { visible: true })
+  assert.equal(await typed(), "The tide table is off", "closing keeps what was typed")
+  for (const [status, why] of [
+    [503, "It didn't reach us."],
+    [401, "You are signed out."],
+    [409, "Your account changed."],
+    [429, "That is a lot at once."],
+  ] as const) {
+    feedback.status = status
+    await page.click(".feedback button[type=submit]")
+    await shows(page, why)
+    assert.equal(await typed(), "The tide table is off", "a failed send keeps it too")
+  }
+  feedback.status = 200
+  const before = feedback.got.length
+  await page.click(`.feedback button[type=submit]`)
+  await shows(page, "Thank you. It reached us.")
+  assert.equal(feedback.got.length, before + 1)
+  const { said, cookie } = feedback.got.at(-1)!
+  const { page: kind, ...rest } = said as { page: string }
+  assert.deepEqual(rest, { text: "The tide table is off", version: pkg.version })
+  // The kind of page, and nothing that was on it.
+  assert.match(kind, /^[a-zA-Z]+$/)
+  assert.match(cookie ?? "", /session=ada/, "by the site's own session")
+  await page.click(".feedback .sheet-foot button")
+  await shut()
+  await button!.click()
+  await page.waitForSelector(field, { visible: true })
+  assert.equal(await typed(), "", "what was sent is not there again")
+  await page.click(".feedback .sheet-foot button")
+  await shut()
 }
 
 export async function run(s: System) {
   await installCli(s.home, "agent")
   await installThrone(s.home)
-  const { relay, site, page, own, code, mistakes, watch, go, allowed, closed } =
+  const { relay, site, page, own, code, mistakes, watch, go, allowed, closed, feedback } =
     await openInBrowser(s)
   try {
     // The day's work, by the page's own screens.
@@ -273,6 +343,9 @@ export async function run(s: System) {
       })),
       { frames: 0, ran: false },
     )
+
+    // Open feedback from the footer using the keyboard.
+    await sayToSite(page, feedback)
 
     // A phone loses its network all day: the page comes back by itself, with no tap for it.
     relay.cut()
@@ -329,6 +402,33 @@ export async function run(s: System) {
     assert.equal(synced.taps(), 1)
     await phone.evaluate(() => void (location.hash = "#/agents"))
     await shows(phone, "scratch")
+
+    // A phone has no footer: the same is a row of its Settings.
+    await phone.evaluate(() => void (location.hash = "#/settings"))
+    assert.equal(await (await phone.$(".usage-feedback"))!.isVisible(), false)
+    await press(phone, "Send feedback")
+    const box = await phone.waitForSelector(".feedback textarea", { visible: true })
+    await box!.type("From the phone")
+    // With the keyboard up, what is left of the screen holds the field and its Send.
+    await phone.setViewport({ width: 390, height: 430, isMobile: true, hasTouch: true })
+    assert.ok(
+      await phone.evaluate(() =>
+        [".feedback textarea", ".feedback button[type=submit]"].every((one) => {
+          const at = document.querySelector(one)!.getBoundingClientRect()
+          return at.top >= 0 && at.bottom <= innerHeight && at.height > 0
+        }),
+      ),
+      "the field and Send are on the screen",
+    )
+    await phone.click(".feedback button[type=submit]")
+    await shows(phone, "Thank you. It reached us.")
+    await phone.click(".feedback .sheet-foot button")
+    await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    assert.deepEqual(feedback.got.at(-1)!.said, {
+      text: "From the phone",
+      page: "settings",
+      version: pkg.version,
+    })
 
     // An assistant is let in from here with one tap, and works on the machine by its own key.
     await page.goto(`${site}/open/connect?request=r1`)

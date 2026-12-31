@@ -1378,3 +1378,34 @@ test("a socket that a script has open ends with its way out, and so does what is
   await Bun.sleep(1000)
   expect(wire.words).toBe(words)
 }, 60_000)
+
+test("a guard that is begun anew ends nothing that is open, and the cut that comes right after does", async () => {
+  await again({})
+  const sam = as("account-sam-108", true)
+  // A script with a socket goes on though its machine is begun anew, so what ends it is a cut alone.
+  const wire = { words: 0, open: false }
+  sockets.set("vat.example", wire)
+  await make(
+    sam,
+    "sip",
+    `return yield* Effect.promise(async () => {
+      const got: any = await fetch("https://vat.example/", { headers: { upgrade: "websocket" } })
+      got.webSocket.accept()
+      for (let n = 0; n < 300; n++) {
+        got.webSocket.send("word")
+        await new Promise((done) => setTimeout(done, 100))
+      }
+    })`,
+  )
+  await run(sam, "sip")
+  await until(async () => wire.words > 5)
+  expect((await does("account-sam-108", "crash")).status).toBe(200)
+  const then = wire.words
+  await Bun.sleep(2000)
+  expect(wire.open).toBe(true)
+  expect(wire.words).toBeGreaterThan(then + 5)
+  const began = Date.now()
+  expect((await does("account-sam-108", "net-off")).status).toBe(200)
+  await until(async () => !wire.open, 3000)
+  console.log(`the cut arrived after ${Date.now() - began} ms`)
+}, 60_000)

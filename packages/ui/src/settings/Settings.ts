@@ -169,7 +169,10 @@ export const SettingsView = (
             "settings-body grid grid-settings gap-6 px-page pt-4 pb-8 max-md:block max-md:pt-3",
           )
           .children(
-            SettingsNav(h, { props: { section, waiting: model.appsWaiting } }),
+            SettingsNav(h, {
+              props: { section, waiting: model.appsWaiting },
+              onEmit: { Feedback: () => AppMessage.OpenedFeedback() },
+            }),
             h.div
               .class("settings-section min-w-0 max-w-page", section === null && "max-md:hidden")
               .children(
