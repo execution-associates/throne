@@ -80,6 +80,8 @@ export function drainLlmOnTerm(server: Bun.Server<undefined>, timeoutMs = 30_000
     if (draining) return
     draining = true
     setTimeout(() => process.exit(0), timeoutMs)
+    // Idle keep-alive sockets have no reply to finish.
+    server.closeIdleConnections()
     void server.stop(false).then(() => process.exit(0))
   })
 }

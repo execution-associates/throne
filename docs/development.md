@@ -2943,9 +2943,14 @@ exact start command. Systemd runs the root-owned script as the service account w
 use that account. The worker takes the same nonblocking file lock as a deploy. It
 exchanges the whole install directory with a staged sibling in one filesystem operation.
 The command links still point into that directory. Throne restarts under systemd.
+A rollback first commits the failed version and the processes it must stop together.
+A replacement worker can resume on either side of the directory exchange.
 The gateway restarts only when its bundle digest changes. It allows up to 30 seconds
 for replies already streaming to finish. The worker checks each unit’s PID and process
 start time before force-stopping a hung process. The tap and herdr-core continue.
+A local model request waits up to 45 seconds through a restart. The mod can retry
+a refused connection. After a reset it repeats only a token count, since generation
+may already have reached the model.
 A program-only installation takes effect on the next start and has no health check or automatic rollback. Source deployments
 only report updates. The host updates cloud machines.
 
