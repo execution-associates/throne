@@ -14,6 +14,7 @@ import {
   type InviteTold,
   type KeyPair,
   type Message,
+  messageLimit,
   Mux,
   newChallenge,
   type PasskeyProof,
@@ -323,6 +324,7 @@ export class ManagedSession {
       t: "prove",
       challenge,
       passkey: device.passkey.id,
+      fullAssistant: true,
     } satisfies SessionProve)
   }
 
@@ -425,7 +427,7 @@ export class ManagedSession {
     if (
       typeof key !== "string" ||
       !/^[\w-]{43}$/.test(key) ||
-      (level !== "read" && level !== "act") ||
+      (level !== "read" && level !== "act" && level !== "full") ||
       this.trust.devices().some((one) => one.key === key)
     )
       return this.close(closed.refused)
@@ -812,8 +814,19 @@ export class ManagedSession {
       }))
       this.live.delete(id)
       if (stop.signal.aborted) return
+      let json = JSON.stringify(answer)
+      if (Buffer.byteLength(json) > messageLimit)
+        json = JSON.stringify({
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "The answer exceeds the link’s 64 MiB limit. Ask for a smaller result.",
+            },
+          ],
+        })
       mux.control({ t: "answer", id, status, headers: [["content-type", "application/json"]] })
-      mux.send(id, JSON.stringify(answer))
+      mux.send(id, json)
       mux.finish(id)
     }
     this.live.set(id, {

@@ -471,6 +471,10 @@ const letIn = async (machine: Machine, key: KeyPair, name: string, level: Assist
         return end.reject(new Error(message.why === "unproved" ? "passkey" : String(message.why)))
       if (message.t !== "prove") return
       if (first) {
+        if (level === "full" && message.fullAssistant !== true)
+          return end.reject(
+            new Error("Update Throne on this machine before connecting an assistant."),
+          )
         first = false
         return mux!.control({ t: "assistant", key: toBase64url(key.public), name, level })
       }

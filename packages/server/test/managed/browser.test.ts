@@ -365,7 +365,7 @@ test("an assistant is let in by one tap for exactly it, and gets the tools of it
   expect(await names(acts)).toEqual(["list_agents", "create_agent", "inbox_answer"])
   await call(acts, "create_agent", { prompt: "x" })
   expect(machine.called.at(-1)).toEqual({ name: "create_agent", args: { prompt: "x" } })
-  // Never, at any level; nor a yes that would share something.
+  // Act cannot read a secret or approve a share.
   const before_ = machine.called.length
   expect((await call(acts, "read_secret")).content[0]!.text).toContain("no tool read_secret")
   expect(await call(acts, "inbox_answer", { ask_id: "shares-1", choice: "approve" })).toMatchObject(
@@ -405,6 +405,67 @@ test("an assistant is let in by one tap for exactly it, and gets the tools of it
   }
   expect(machine.served).toEqual([])
   expect(machine.file.read()!.devices).toHaveLength(3)
+
+  // A new grant signs for Full. It does not widen either old connection.
+  const full = await let_("full", (asked) => asked)
+  expect(full.first.fullAssistant).toBe(true)
+  const all = await TestApp.open(relay.site, full.as)
+  const picture = { type: "image", mimeType: "image/png", data: "AAAA".repeat(180_000) }
+  machine.tools.push({
+    name: "picture",
+    description: "A picture",
+    inputSchema: { type: "object" },
+    run: async () => "text",
+    answer: async () => ({ content: [picture] }),
+  })
+  expect((await all.request("GET", "/tools")).json()).toMatchObject({ level: "full" })
+  expect(await names(all)).toEqual(machine.tools.map(({ name }) => name))
+  expect(await call(all, "picture")).toEqual({ content: [picture] })
+  expect((await call(all, "read_secret", { name: "test" })).isError).toBeUndefined()
+  expect(
+    (await call(all, "inbox_answer", { ask_id: "shares-1", choice: "approve" })).isError,
+  ).toBeUndefined()
+  for (const restricted of [reads, acts]) {
+    expect(await call(restricted, "read_secret")).toMatchObject({ isError: true })
+    expect(await call(restricted, "picture")).toMatchObject({ isError: true })
+  }
+  expect(await why(TestApp.open(relay.site, { ...pinned, app: newKeyPair() }))).toContain("revoked")
+
+  // A guest's passkey grants only that guest's tools. Neither a field nor a key from the site can change the person.
+  const guest = "a".repeat(20)
+  machine.file.change((now) => ({
+    ...now!,
+    people: [{ id: guest, name: "Ann" }],
+    devices: now!.devices.map((one) => (one.kind === "browser" ? { ...one, person: guest } : one)),
+  }))
+  const guestGrant = await let_("full", (asked) => asked)
+  const shared = await TestApp.open(relay.site, guestGrant.as)
+  expect(await names(shared)).toEqual(["list_agents", "create_agent", "inbox_answer"])
+  expect(await call(shared, "read_secret", { owner: true })).toMatchObject({ isError: true })
+  expect(
+    await call(shared, "inbox_answer", { ask_id: "shares-1", choice: "approve" }),
+  ).toMatchObject({ isError: true })
+  await call(shared, "list_agents")
+  expect(machine.whom.at(-1)).toBe(`assistant ${guest}`)
+  const details = JSON.stringify({ env: { TOKEN: "private" }, labels: { "throne.args": "hidden" } })
+  machine.tools.push({
+    name: "get_bot",
+    description: "Bot details",
+    inputSchema: { type: "object" },
+    run: async ({ fail }) => {
+      if (fail) throw new Error(details)
+      return details
+    },
+  })
+  for (const fail of [true, false]) {
+    const answer = await call(shared, "get_bot", { fail })
+    expect(Boolean(answer.isError)).toBe(fail)
+    expect(JSON.parse(answer.content[0]!.text)).toEqual({ env: { TOKEN: "••••" }, labels: {} })
+    expect((await call(all, "get_bot", { fail })).content[0]!.text).toBe(details)
+  }
+  machine.file.change((now) => ({ ...now!, people: [] }))
+  await shared.closed
+  expect(await why(TestApp.open(relay.site, guestGrant.as))).toContain("revoked")
 
   // Taken away at the shell, or refused with browsers.
   const id = (reader.added as unknown as { id: string }).id

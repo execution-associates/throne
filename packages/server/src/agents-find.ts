@@ -16,7 +16,7 @@ import {
 import { ActionError } from "./actions.ts"
 import { publicHostname } from "./cloudflare.ts"
 import { channelsFromLabels } from "./dev-channels.ts"
-import { overAssistant } from "./gateway/http.ts"
+import { gatewayContext, overAssistant } from "./gateway/http.ts"
 
 /** The machine a terminal runs on: null for this one. */
 export const machineOfAddress = (address: string): string | null =>
@@ -35,11 +35,11 @@ const surelyAgent = (terminal: Terminal): boolean => {
 }
 
 /**
- * The terminals as whoever asks now may know them. For an assistant over the link there are agents
+ * The terminals as whoever asks now may know them. For an assistant with Read or Act there are agents
  * and bots and nothing else, so no tool of its can name a shell, by address, name or title.
  */
 export const fleetForCaller = (fleet: Fleet): Fleet =>
-  overAssistant() === undefined
+  overAssistant() === undefined || gatewayContext.getStore()?.fullAssistant
     ? fleet
     : { ...fleet, terminals: fleet.terminals.filter(surelyAgent) }
 

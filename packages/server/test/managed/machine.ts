@@ -201,6 +201,7 @@ export function machineAt(relay: TestRelay, name = "home") {
       link = new ManagedLink(dir, deps)
     },
     called,
+    tools,
     /** From now on its list of tools cannot be made. */
     fail: (now: boolean) => void (failing = now),
     /** Each list of who is let in that throne was told. */

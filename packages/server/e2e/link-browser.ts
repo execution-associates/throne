@@ -4,11 +4,12 @@
 import assert from "node:assert/strict"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
-import type { Terminal } from "@throne/protocol"
+import { mcpHeaders, modernParams, type Terminal } from "@throne/protocol"
 import puppeteer, { type Browser, type CDPSession, type Page } from "puppeteer-core"
-import { fromBase64url, publicKeyOf } from "@throne/link"
+import { fromBase64url, publicKeyOf, newKeyPair, toBase64url } from "@throne/link"
 import pkg from "../../../package.json"
-import { TestApp } from "../test/managed/app.ts"
+import { TestPasskey } from "../test/managed/passkey.ts"
+import { pairWith, TestApp } from "../test/managed/app.ts"
 import { TestRelay } from "../test/managed/relay.ts"
 import { shell } from "./link.ts"
 import { installCli, installThrone, type System, throne } from "./system.ts"
@@ -295,6 +296,57 @@ export async function sayToSite(
   await shut()
 }
 
+/** The browser protocol of a client that connected with Read. */
+async function connectReader(s: System, site: string) {
+  const joining = shell(s, "join")
+  joining.type("yes")
+  const code = await s.until(
+    async () => /^ {4}((?:[0-9A-Z]{4}-){6}[0-9A-Z]{2})$/m.exec(joining.said())?.[1],
+    "the older browser's pairing code",
+  )
+  const passkey = new TestPasskey()
+  const sign = (challenge: string) => passkey.prove({ challenge, origin: site })
+  const browser = await pairWith(site, code.replaceAll("-", ""), {
+    browser: (challenge) => ({ passkey: passkey.passkey, proof: sign(challenge) }),
+    compare: async () => {
+      await s.until(async () => joining.said().includes("[y/N]"), "the pairing question")
+      joining.type("y")
+      return true
+    },
+  })
+  assert.equal(await joining.ended, 0, joining.said())
+  const app = newKeyPair()
+  let asked = false
+  let added = false
+  await assert.rejects(
+    TestApp.open(site, browser, {
+      prove: ({ challenge }) => {
+        if (asked) return { t: "proof", proof: sign(challenge) }
+        asked = true
+        return { t: "assistant", key: toBase64url(app.public), name: "Reader", level: "read" }
+      },
+      told: (message, channel) => {
+        if (message.t === "assistant-in") {
+          added = true
+          channel.close()
+        }
+      },
+    }),
+    /refused/,
+  )
+  assert.ok(added)
+  return TestApp.open(site, { ...browser, app })
+}
+
+function connectAssistant(site: string, { key, machine, machineKey }: Allowed) {
+  const secret = fromBase64url(key)
+  return TestApp.open(site, {
+    id: machine,
+    key: fromBase64url(machineKey),
+    app: { secret, public: publicKeyOf(secret) },
+  })
+}
+
 export async function run(s: System) {
   await installCli(s.home, "agent")
   await installThrone(s.home)
@@ -432,28 +484,35 @@ export async function run(s: System) {
       version: pkg.version,
     })
 
+    const reader = await connectReader(s, site)
     // An assistant is let in from here with one tap, and works on the machine by its own key.
     await page.goto(`${site}/open/connect?request=r1`)
     await shows(page, "Let Claude into your machine?")
     await shows(page, "You go back to claude.example")
-    await page.click('input[name="level"][value="act"]')
+    assert.equal(await page.$('input[name="level"]'), null)
     await press(page, "Allow with your passkey")
     await page.waitForFunction(() => location.pathname === "/blank")
     assert.equal(own.taps(), 3)
-    const { level, machine, machineKey, key } = allowed[0]!
-    assert.equal(level, "act")
-    const secret = fromBase64url(key)
-    const assistant = await TestApp.open(site, {
-      id: machine,
-      key: fromBase64url(machineKey),
-      app: { secret, public: publicKeyOf(secret) },
-    } as never)
-    const { tools } = (await assistant.request("GET", "/tools")).json<{
-      tools: Array<{ name: string }>
+    assert.equal(allowed[0]!.level, "full")
+    const assistant = await connectAssistant(site, allowed[0]!)
+    const catalog = (await assistant.request("GET", "/tools")).json<{
+      level: string
+      tools: unknown[]
     }>()
-    const names = tools.map((one) => one.name)
-    for (const name of ["list_agents", "create_agent", "send_agent", "get_replies", "read_doc"])
-      assert.ok(names.includes(name), name)
+    assert.equal(catalog.level, "full")
+    const params = modernParams({}, { name: "throne-e2e", version: "1" })
+    const local = await fetch(`${s.base}/mcp`, {
+      method: "POST",
+      headers: mcpHeaders("tools/list", params),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params }),
+    })
+    const { result } = (await local.json()) as { result: { tools: unknown[] } }
+    assert.deepEqual(
+      catalog.tools,
+      result.tools,
+      "the same tools, descriptions and schemas as local MCP",
+    )
+    await Bun.$`bun ${join(import.meta.dir, "../../cloud/test/compare-mcp.ts")} ${s.base}`
     const call = async (name: string, args: Record<string, unknown>) =>
       (await assistant.request("POST", "/call", { name, arguments: args })).json<{
         content: Array<{ text: string }>
@@ -467,7 +526,7 @@ export async function run(s: System) {
         (await call("read_agent", { agent: address })).content[0]!.text.includes("Count the gulls"),
       "the assistant reads its agent",
     )
-    // A message, and its answer: this assistant's to read, and no other message's.
+    // Full can collect by message id, including a message sent through the local listener.
     const sent = await call("send_agent", { agent: address, message: "And the terns?" })
     assert.ok(!sent.isError, sent.content[0]!.text)
     const mine = JSON.parse(sent.content[0]!.text) as { message_id: string }
@@ -476,7 +535,7 @@ export async function run(s: System) {
       agent: address,
       message: "Mine",
     })
-    assert.equal((await call("get_replies", { message_id: persons.message_id })).isError, true)
+    assert.ok(!(await call("get_replies", { message_id: persons.message_id })).isError)
     // A permission that its agent waits for is this one's to give.
     await call("send_agent", {
       agent: address,
@@ -501,24 +560,41 @@ export async function run(s: System) {
         ),
       "the agent went on",
     )
-    // A shell is nothing to it, by address or by name.
-    const shellAt = await s.tool<{ address: string }>("start_terminal", {})
-    for (const [name, more] of [
-      ["get_agent", {}],
-      ["read_agent", {}],
-      ["wait_agent", {}],
-      ["send_agent", { message: "touch /tmp/no" }],
-      ["archive_agent", {}],
-      ["resume_agent", {}],
-    ] as const)
-      for (const agent of [shellAt.address, ` ${shellAt.address} `])
-        assert.equal((await call(name, { agent, ...more })).isError, true, `${name} ${agent}`)
-    assert.equal((await call("interrupt_terminal", { address: shellAt.address })).isError, true)
-    assert.ok(!(await call("list_agents", {})).content[0]!.text.includes(`"${shellAt.address}"`))
-    for (const name of ["read_secret", "update_access", "send_terminal", "write_file"])
-      assert.equal((await call(name, {})).isError, true, name)
+    const started = await call("start_terminal", {})
+    assert.ok(!started.isError, started.content[0]!.text)
+    const shellAt = JSON.parse(started.content[0]!.text) as { address: string }
+    await s.until(
+      async () =>
+        (await call("list_terminals", {})).content[0]!.text.includes(`"${shellAt.address}"`),
+      "the assistant sees the shell",
+    )
+    assert.ok(!(await call("read_terminal", { address: shellAt.address })).isError)
+    const name = "RELAY_TEST"
+    await s.tool("set_secret", { name, value: "gulls" })
+    const readOnly = (await reader.request("GET", "/tools")).json<{
+      level: string
+      tools: Array<{ name: string }>
+    }>()
+    assert.equal(readOnly.level, "read")
+    assert.ok(readOnly.tools.some((tool) => tool.name === "list_agents"))
+    assert.ok(!readOnly.tools.some((tool) => tool.name === "read_secret"))
+    const denied = await reader.request("POST", "/call", {
+      name: "read_secret",
+      arguments: { name, reveal: true },
+      level: "full",
+    })
+    assert.equal(denied.json<{ isError: boolean }>().isError, true)
+    reader.close()
+    const revealed = await call("read_secret", { name, reveal: true })
+    assert.equal(JSON.parse(revealed.content[0]!.text).value, "gulls")
+    const path = join(s.home, "harbor.txt")
+    const text = "low tide\n".repeat(70_000)
+    const written = await call("write_file", { path, text, base: "" })
+    assert.ok(!written.isError, written.content[0]!.text)
+    const file = await call("read_file", { path })
+    assert.equal(JSON.parse(file.content[0]!.text).text, text)
     const shown = await throne(s, ["throne", "devices"])
-    const [, id] = /^(\S+) {2}Claude {2}assistant \(act\)/m.exec(shown.out) ?? []
+    const [, id] = /^(\S+) {2}Claude {2}assistant \(full\)/m.exec(shown.out) ?? []
     assert.ok(id, shown.out)
     assert.equal((await throne(s, ["throne", "devices", "remove", id])).code, 0)
     await assistant.closed
@@ -551,7 +627,7 @@ export async function run(s: System) {
 
     // At the shell: which are browsers, and apps only.
     const listed = await throne(s, ["throne", "devices"])
-    assert.equal(listed.out.match(/ {2}browser {2}since/g)?.length, 2, listed.out)
+    assert.equal(listed.out.match(/ {2}browser {2}since/g)?.length, 3, listed.out)
     assert.equal((await throne(s, ["throne", "devices", "apps-only", "on"])).code, 0)
     await shows(phone, "takes the throne app only")
     await phone.reload()
@@ -611,7 +687,7 @@ export async function sharedMachine(s: System) {
   let guestBrowser: Browser | undefined
   let guestKey: Awaited<ReturnType<typeof register>> | undefined
   const snapshots: Array<{ guests: Array<{ email: string; until: number | null }> }> = []
-  const { relay, page, site, own, go } = await openInBrowser(s, async (request, url) => {
+  const { relay, page, site, own, go, allowed } = await openInBrowser(s, async (request, url) => {
     if (url.pathname === "/api/link/machine/guests") {
       snapshots.push((await request.json()) as (typeof snapshots)[number])
       return Response.json({ ok: true })
@@ -682,6 +758,24 @@ export async function sharedMachine(s: System) {
     })
     await shows(guest, "This browser")
     assert.equal(await guest.$(button("People")), null)
+    await guest.goto(`${site}/open/connect?request=guest`)
+    await press(guest, "Allow with your passkey")
+    await guest.waitForFunction(() => location.pathname === "/blank")
+    const client = await connectAssistant(site, allowed[0]!)
+    const catalog = (await client.request("GET", "/tools")).json<{
+      level: string
+      tools: Array<{ name: string }>
+    }>()
+    assert.equal(catalog.level, "full")
+    const offered = catalog.tools.map((tool) => tool.name)
+    assert.ok(offered.includes("list_terminals"))
+    for (const name of ["read_secret", "set_access_settings", "chat_me"]) {
+      assert.ok(!offered.includes(name), name)
+      const refused = await client.request("POST", "/call", { name, arguments: {}, owner: true })
+      assert.equal(refused.json<{ isError: boolean }>().isError, true)
+    }
+    await guest.goto(`${site}/open/#/settings/server`)
+    await isOpen(guest)
     // A shell on a shared machine could be anybody's, including a guest's.
     assert.equal((await s.api<{ owner: boolean }>("throne-updates")).owner, false)
     const denied = await fetch(`${s.base}/api/throne-updates`, {
@@ -766,6 +860,8 @@ export async function sharedMachine(s: System) {
     assert.match(terminal.out, /Saved/)
     await press(page, "Remove")
     await shows(guest, "no longer lets this browser in", 5000)
+    await client.closed
+    await assert.rejects(connectAssistant(site, allowed[0]!), /revoked/)
     assert.equal(own.taps(), before + 4)
     assert.equal(await page.evaluate(async () => (await fetch("/api/docs")).status), 200)
     await guest.reload()
