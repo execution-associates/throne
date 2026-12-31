@@ -3,7 +3,7 @@ import { Html } from "effect/ui/html"
 import { Bot, BotSpec, Terminal } from "@throne/protocol"
 import { Effect, Schema, Stream } from "effect"
 import { inClaude } from "../embed/marker.ts"
-import { loadHarnesses } from "../client.ts"
+import { Harness, loadHarnesses } from "../client.ts"
 import { agentsInTerminals, offers } from "../machines/machines.ts"
 import { BotInfo } from "../domain/chat.ts"
 import { forkable } from "../domain/fleet.ts"
@@ -33,7 +33,7 @@ export type BotState = typeof BotState.Type
 export const BotPageMessage = UiSchema.TaggedEnum({
   SucceededLoadChatBots: { bots: Schema.Array(BotInfo) },
   FailedLoadChatBots: { absent: Schema.Boolean },
-  LoadedModels: { models: Schema.Array(Schema.String) },
+  LoadedModels: { own: Schema.NullOr(Harness) },
   ChangedPresence: { connected: Schema.Boolean, lastSeen: Schema.NullOr(Schema.String) },
   ClickedConnect: {},
   SucceededConnectBot: { chat: Schema.Boolean },
@@ -95,7 +95,7 @@ export const LoadModels = Command.make("bot/LoadModels", {}, () =>
   Effect.promise(async () => {
     const read = await loadHarnesses("")
     const own = read.ok ? read.value.find((one) => one.id === "claude-sdk") : undefined
-    return BotPageMessage.LoadedModels({ models: own?.models ?? [] })
+    return BotPageMessage.LoadedModels({ own: own ?? null })
   }),
 )
 
@@ -187,7 +187,7 @@ const BotPageModel = Schema.Struct({
   /** The settings on their way to the server, shown meanwhile. */
   saving: Schema.NullOr(BotSpec),
   /** The models of throne's own agents: what a bot may run where it is one. */
-  models: Schema.Array(Schema.String),
+  own: Schema.NullOr(Harness),
   error: Schema.NullOr(Schema.String),
 })
 type BotPageModel = typeof BotPageModel.Type
@@ -225,7 +225,7 @@ export const BotPage = Html.component({
       starting: false,
       running: null,
       saving: null,
-      models: [],
+      own: null,
       error: null,
     })
       .run(LoadChatBots.make({}))
@@ -237,7 +237,7 @@ export const BotPage = Html.component({
         chat: "present",
         inbox: bots.find((one) => one.name === $.props.bot.name) ?? null,
       }),
-    LoadedModels: ($, { models }) => $.evolve({ models }),
+    LoadedModels: ($, { own }) => $.evolve({ own }),
     // One that doesn't answer says nothing of an inbox: what shows stays, and it is asked again.
     FailedLoadChatBots: ($, { absent }) =>
       absent
@@ -439,7 +439,7 @@ export const BotPage = Html.component({
           where,
           reach: reach ?? null,
           profiles: h.props.profiles,
-          models: model.models,
+          own: model.own,
           now,
           chat: model.chat,
           connected: hasInbox,

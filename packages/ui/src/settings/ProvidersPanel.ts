@@ -1,5 +1,6 @@
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { effortName } from "../domain/effort.ts"
 import { Provider } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import { request } from "../api.ts"
@@ -241,9 +242,7 @@ const isKept = ({ key }: Provider): boolean => /^secret:KEPT(-|$)/.test(key)
 
 /** Where a provider's models come from, in words. */
 const sourceOf = (provider: Provider): string =>
-  isIncluded(provider)
-    ? "part of your plan"
-    : provider.api === "subscription"
+  provider.api === "subscription"
       ? "this machine's Claude Code sign-in"
       : provider.api === "codex"
         ? "the ChatGPT login in ~/.codex/auth.json"
@@ -494,7 +493,8 @@ export const ProvidersPanel = Html.component({
       ),
   },
   view: (h, model) => {
-    const providers = h.props.providers
+    const included = h.props.providers.find(isIncluded)
+    const providers = h.props.providers.filter((one) => !isIncluded(one))
     // Only for "new" and "read 5m ago": a stale minute in a render is harmless.
     const now = Date.now()
     const open = providers.find((one) => one.name === model.open)
@@ -528,13 +528,15 @@ export const ProvidersPanel = Html.component({
         row: "providers",
         open: h.props.open,
         summary:
-          h.props.loaded === false && providers.length === 0
+          included
+            ? included.models.map((one) => one.name ?? one.id).join(", ")
+            : h.props.loaded === false && providers.length === 0
             ? null
             : `${count(providers.length, "provider")}, ${count(poolOf(providers).length, "model")} on`,
         title: "Providers",
         hook: "providers",
         description: noMachine()
-          ? "Where models come from: those that come with Throne, and accounts of your own that you add. What runs on your own account is not counted against your plan."
+          ? "You can also add your own accounts. Their usage does not count against your plan."
           : "Where models come from: sign-ins found on this machine, and endpoints you add. Every model but the subscription's is served through throne's gateway.",
         actions:
           model.editing === null
@@ -542,9 +544,20 @@ export const ProvidersPanel = Html.component({
             : [],
       },
       model.error !== null && ErrorLine(h, model.error),
-      h.props.loaded === false && providers.length === 0
+      included !== undefined && h.div.class("flex flex-col gap-2").children(
+        h.h3.class("text-13 font-medium text-strong").children("Comes with Throne"),
+        included.models.map((one) =>
+          h.div.key(one.id).class("flex flex-wrap items-baseline gap-x-3 gap-y-1").children(
+            h.span.class("text-13").children(one.name ?? one.id),
+            one.reasoningEfforts?.length ? h.span.class("text-12 text-muted").children(
+              `Thinking effort · ${one.reasoningEfforts.map(effortName).join(" · ")}`,
+            ) : false,
+          ),
+        ),
+      ),
+      h.props.loaded === false && h.props.providers.length === 0
         ? Skeleton(h, { label: "Loading the providers…", rows: 3 })
-        : Table(h, {
+        : (!included || providers.length > 0) && Table(h, {
             hook: "providers-table",
             label: "Providers",
             stack: true,
@@ -579,9 +592,7 @@ export const ProvidersPanel = Html.component({
                   h.span
                     .class("text-13 font-medium text-strong")
                     .children(
-                      isIncluded(provider)
-                        ? "Comes with Throne"
-                        : provider.api === "subscription"
+                      provider.api === "subscription"
                           ? "Claude Code subscription"
                           : provider.api === "codex"
                             ? "ChatGPT / Codex"
@@ -593,9 +604,7 @@ export const ProvidersPanel = Html.component({
                       h.span
                         .class("text-13")
                         .children(
-                          isIncluded(provider)
-                            ? "Included"
-                            : found
+                          found
                               ? "Detected on this machine"
                               : "Added",
                         ),
@@ -672,7 +681,7 @@ export const ProvidersPanel = Html.component({
                         ? Tag(h, "not offered anymore", { hook: "model-gone" })
                         : isNew(one, now) && Tag(h, "new", { tone: "accent", hook: "model-new" }),
                     ),
-                  h.span.class("font-mono text-12").children(isIncluded(open) ? one.id : id),
+                  h.span.class("font-mono text-12").children(id),
                   h.input
                     .attr("type", "checkbox")
                     .attr("aria-label", `${id} available`)

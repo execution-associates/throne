@@ -6,6 +6,8 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { Icon } from "../icons.ts"
 import { ModelProfile, Project, Provider } from "@throne/protocol"
 import { request } from "../api.ts"
+import { EffortSelect } from "../ui/EffortSelect.ts"
+import { effortName, effortsFor, modelName as ownModelName } from "../domain/effort.ts"
 import * as client from "../client.ts"
 import { Switch } from "../ui.ts"
 import { unopened, unreadable } from "../linux/says.ts"
@@ -66,7 +68,7 @@ import {
   ScrollsWithField,
   Words,
 } from "../ui/Mentions.ts"
-import { linked } from "../linked/marker.ts"
+import { inCloud, linked } from "../linked/marker.ts"
 
 // Machine overrides belong to one launch. Only Settings changes the saved machine.
 // An agent's prompt says where it works: a repository named in it with "@" makes a
@@ -149,10 +151,7 @@ export const LoadHarnesses = Command.make(
       const read = await client.loadHarnesses(machine)
       const own = read.ok ? read.value.find((one) => one.id === "claude-sdk") : undefined
       if (own)
-        return CreatorMessage.LoadedOwn({
-          models: [...own.models],
-          efforts: [...own.effortLevels],
-        })
+        return CreatorMessage.LoadedOwn({ own })
       const omp = read.ok ? read.value.find((one) => one.id === "omp") : undefined
       return omp
         ? CreatorMessage.LoadedHarnesses({
@@ -423,9 +422,7 @@ const CreatorModel = Schema.Struct({
   /** omp's models on the picked machine (its role aliases first) and its thinking levels. */
   ompModels: Schema.Array(Schema.String),
   /** Set where throne runs agents of its own alone: what they can be. */
-  own: Schema.optionalKey(
-    Schema.Struct({ models: Schema.Array(Schema.String), efforts: Schema.Array(Schema.String) }),
-  ),
+  own: Schema.optionalKey(client.Harness),
   /** What each of that machine's omp roles (@slow) resolves to. */
   ompAliases: Schema.Record(Schema.String, Schema.String),
   ompEfforts: Schema.Array(Schema.String),
@@ -532,7 +529,7 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   PickedOmpEffort: { value: Schema.String },
   PickedOmpPreset: { value: Schema.String },
   /** Throne runs agents of its own alone (packages/cloud): these are their models. */
-  LoadedOwn: { models: Schema.Array(Schema.String), efforts: Schema.Array(Schema.String) },
+  LoadedOwn: { own: client.Harness },
   LoadedHarnesses: {
     machine: Schema.String,
     models: Schema.Array(Schema.String),
@@ -1023,10 +1020,13 @@ const placed = (model: CreatorModel, again = false): CreatorModel => runOn(place
 
 const effortsOf = (model: CreatorModel): ReadonlyArray<string> =>
   model.harness === "claude-sdk"
-    ? (model.own?.efforts ?? sdkEfforts)
+    ? model.own ? effortsFor(model.own, model.ompModel) : sdkEfforts
     : model.harness === "claude"
       ? effortLevels
       : model.ompEfforts
+
+const pickedEffort = (model: CreatorModel) =>
+  model.own && !effortsOf(model).includes(model.ompEffort) ? "" : model.ompEffort
 
 /** The level a harness has for the one the prompt asks for: that one, or the nearest above, else below. */
 const effortFor = (asked: string, offered: ReadonlyArray<string>): string | undefined => {
@@ -1200,7 +1200,7 @@ const agentCreated = (
     harness: model.harness,
     keepArgs: keepsArgs(model),
     model: model.ompModel.trim(),
-    effort: model.ompEffort,
+    effort: pickedEffort(model),
     preset:
       model.harness === "omp" && model.ompPresets.includes(model.ompPreset) ? model.ompPreset : "",
     planMode: model.harness !== "claude-sdk" && model.planMode,
@@ -1551,7 +1551,7 @@ export const Creator = Html.component({
           : model.harness
       // The model and effort set as defaults for the harness it starts on (by hand: picks are never kept).
       const remembered =
-        harness === "claude"
+        harness === "claude" || (harness === "claude-sdk" && (model.own || inCloud()))
           ? { model: defaults.claudeModel, effort: defaults.claudeEffort }
           : { model: defaults.ompModel, effort: defaults.ompEffort }
       const ompModel =
@@ -2006,10 +2006,10 @@ export const Creator = Html.component({
       }),
     PickedOmpPreset: ($, { value }) =>
       $.evolve({ ompPreset: value, touched: touch($.model, "ompPreset") }),
-    LoadedOwn: ($, own) =>
+    LoadedOwn: ($, { own }) =>
       $.set({
         ...$.model,
-        own: { models: own.models, efforts: own.efforts },
+        own,
         harness: "claude-sdk",
         defaultHarness: "claude-sdk",
       }),
@@ -2441,6 +2441,7 @@ export const Creator = Html.component({
     const sdk = model.harness === "claude-sdk"
     const claude = model.harness === "claude"
     const effortChoices = effortsOf(model)
+    const effort = pickedEffort(model)
     const claudeScope = gatewayProfile ? "gateway" : local && !model.profile ? "local" : "claude"
     // The harness and its model are one choice, as they are in the prompt.
     const claudeSource = {
@@ -2478,7 +2479,7 @@ export const Creator = Html.component({
               ? {
                   ...claudeSource,
                   scope: "sdk",
-                  ...(model.own ? { models: model.own.models } : {}),
+                  ...(model.own ? { own: model.own } : {}),
                 }
               : null,
           },
@@ -2505,25 +2506,29 @@ export const Creator = Html.component({
     const ompEffortRow = row(
       "ompEffort",
       "Thinking effort",
-      h.select
-        .id(h.id("ompEffort"))
-        .class(fieldClass())
-        .value(model.ompEffort)
-        .on("change", ({ value }) => CreatorMessage.PickedOmpEffort({ value }))
-        .children(
-          h.option
-            .key("")
-            .attr("value", "")
-            .selected(model.ompEffort === "")
-            .children("default"),
-          effortChoices.map((one) =>
-            h.option
-              .key(one)
-              .attr("value", one)
-              .selected(model.ompEffort === one)
-              .children(one),
-          ),
-        ),
+      model.own
+        ? EffortSelect(h, effortChoices, effort, (value) =>
+            CreatorMessage.PickedOmpEffort({ value }),
+          ).id(h.id("ompEffort"))
+        : h.select
+            .id(h.id("ompEffort"))
+            .class(fieldClass())
+            .value(effort)
+            .on("change", ({ value }) => CreatorMessage.PickedOmpEffort({ value }))
+            .children(
+              h.option
+                .key("")
+                .attr("value", "")
+                .selected(effort === "")
+                .children("default"),
+              effortChoices.map((one) =>
+                h.option
+                  .key(one)
+                  .attr("value", one)
+                  .selected(effort === one)
+                  .children(one),
+              ),
+            ),
     )
     // omp's model presets on the picked machine: a whole role setup (default,
     // slow, task, …) plus its thinking level, for this agent's run only. Shown
@@ -2771,8 +2776,8 @@ export const Creator = Html.component({
           ]
     const words = (all: ReadonlyArray<string | false>) => all.filter(Boolean).join(", ")
     const summary = `Works in ${words(place)}. Runs on ${words([
-      `${model.own ? ownName : harnessName[model.harness]} (${model.ompModel || "default model"})`,
-      model.ompEffort !== "" && `${model.ompEffort} effort`,
+      `${model.own ? ownName : harnessName[model.harness]} (${model.own ? ownModelName(model.own, model.ompModel) : model.ompModel || "default model"})`,
+      effort !== "" && (model.own ? effortName(effort) : `${effort} effort`),
       model.planMode && !sdk && "planning first",
       model.archiveWhenFinished && archivable(model, machines) && "archiving itself when done",
       helpers.length > 0 && `with ${list([...new Set(helpers.map((one) => one.label))])} to help`,
@@ -2787,7 +2792,7 @@ export const Creator = Html.component({
               several &&
               git &&
               `most of the work is in ${homeLabel}`,
-            model.ompEffort !== set.ompEffort && `${model.ompEffort} effort`,
+            effort !== pickedEffort(set) && (model.own ? effortName(effort) : `${effort} effort`),
             model.planMode !== set.planMode && "a plan first",
             model.archiveWhenFinished !== set.archiveWhenFinished && "archive when done",
             model.worktree !== set.worktree && git && "no new worktree",
@@ -2832,7 +2837,7 @@ export const Creator = Html.component({
           )
           .children(
             h.div.key("runner").class("col-span-2 min-w-0 max-md:col-span-1").children(runnerRow),
-            ompEffortRow,
+            (!model.own || effortChoices.length > 0) && ompEffortRow,
           ),
         gatewayModel &&
           h.p
