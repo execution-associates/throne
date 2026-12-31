@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { as, base, begin, over } from "../../cloud/test/running.ts"
 import { isOpen, openInBrowser, press, sayToSite, shows } from "./link-browser.ts"
-import { installCli, installThrone, type System } from "./system.ts"
+import { chooseMenu, installCli, installThrone, type System } from "./system.ts"
 
 const whose = "account-ada-1"
 const times = { idle: 12 * 3_600_000, longest: 30 * 86_400_000 }
@@ -211,9 +211,7 @@ export async function run(s: System) {
     )
     script("Check the tide", ["The tide is in."])
     script("Check again", ["The tide is out."])
-    await page.click(".rail .new-menu")
-    await shows(page, "New agent on Cloud")
-    await page.click("::-p-text(New agent on Cloud)")
+    await chooseMenu(page, ".rail .new-menu", "New agent on Cloud")
     await (await page.waitForSelector(".creator-disclosure", { visible: true }))!.click()
     await page.waitForFunction(
       (selector) => document.querySelector<HTMLSelectElement>(selector)?.value === "low",
