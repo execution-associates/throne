@@ -244,10 +244,13 @@ export async function run(s: System) {
     const said = async () =>
       JSON.stringify(await s.api(`terminals/${address}/transcript`)).split("Survey the reef").length
     const before = await said()
-    await say(".dock-talk", ".xterm-note")
-    await Bun.sleep(1600)
+    // Pressed as it listens, it ends the talk and sends its last words; one tap talks again.
+    await phone.tap(".dock-talk")
+    await drawnNote(phone, "Recording")
+    await Bun.sleep(600)
     await key("enter")
     await s.until(async () => (await said()) > before, "what was said, sent by Enter")
+    assert.equal(await talking(), "false")
     await say(".dock-talk", ".xterm-note")
 
     // The phone's stream dropped and rejoined: the desk keeps its size.

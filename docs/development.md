@@ -2047,7 +2047,8 @@ A Chat and a phone's dock have a microphone button for it, held while speaking o
 start and stop (`ui/src/terminal/talk.ts`). It types Space into the terminal as a held key
 does, or once where `voice.mode` is `tap`, so Claude Code records and transcribes. The dock
 has it beside its Enter key and does it on the terminal on screen: the words stay at Claude
-Code's prompt until Enter sends them, or the person goes to the Chat, which takes them in after
+Code's prompt until Enter sends them (pressed as it listens, it ends the talk and waits for the
+last words), or the person goes to the Chat, which takes them in after
 what its field holds, or sends from the dock's field, which puts them first in the same message. The Chat's button
 (`agent/ChatVoice.ts`) opens a stream of its own at the size the terminal has. It reads the
 prompt as Claude Code writes there and shows the words in its field, which takes no typing

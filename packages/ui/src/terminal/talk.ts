@@ -21,6 +21,8 @@ export const joined = (first: string, then: string): string =>
   first.trim() === "" ? then : then.trim() === "" ? first : `${first.trimEnd()} ${then.trimStart()}`
 
 let ended = -Infinity
+/** What was last said is likely still being written. */
+export const writing = (): boolean => performance.now() < ended + writingMs
 /** Once what was last said is likely at its prompt: true when that was only just now. */
 export const written = async (): Promise<boolean> => {
   const left = ended + writingMs - performance.now()

@@ -10,7 +10,8 @@ import { Button, buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { Modal } from "../ui/Modal.ts"
 import { writeClipboard } from "./clipboard.ts"
-import { showLevel, talkPresses } from "./talk.ts"
+import { promptOnceWritten } from "./spoken.ts"
+import { showLevel, talkPresses, writing } from "./talk.ts"
 import {
   afterKey,
   type DockKeyId,
@@ -38,6 +39,7 @@ export const TouchDockMessage = UiSchema.TaggedEnum({
   ToggledFull: {},
   ChangedTyping: { on: Schema.Boolean },
   ChangedTalking: { on: Schema.Boolean },
+  ChangedSending: { on: Schema.Boolean },
   Typed: { value: Schema.String },
   Submitted: {},
   TookText: {},
@@ -61,6 +63,7 @@ type DockReport =
   | { readonly spent: true }
   | { readonly typing: boolean }
   | { readonly talking: boolean }
+  | { readonly sending: boolean }
   | { readonly key: DockKeyId }
 
 /**
@@ -94,7 +97,30 @@ export const DockPresses = Mount.makeStream(
                 node.dataset["mode"] === "tap" ? "tap" : "hold",
                 () => node.dataset["blocked"] !== "true",
               )
-            const unpress = talkPresses(node, { on: () => talking, turn: talk })
+            let sending = false
+            let gone = false
+            const unpress = talkPresses(node, {
+              on: () => talking,
+              // What is said next is for the next message, once this one went.
+              turn: (on) => (on && sending ? undefined : talk(on)),
+            })
+            /**
+             * Enter as it listens, or just after: Claude Code would send what it has so far and
+             * hear no more, though Space is still held. So the talk ends here, and Enter comes
+             * after its last words.
+             */
+            const enter = async () => {
+              if (sending) return
+              if (!talking && !writing()) return report({ key: "enter" })
+              sending = true
+              report({ sending: true })
+              await promptOnceWritten(address).catch(() => undefined)
+              sending = false
+              if (gone) return
+              report({ sending: false })
+              // A dialog that came meanwhile is not answered by it.
+              if (node.dataset["blocked"] !== "true") report({ key: "enter" })
+            }
             let timer: ReturnType<typeof setTimeout> | undefined
             const stop = () => {
               clearTimeout(timer)
@@ -129,6 +155,7 @@ export const DockPresses = Mount.makeStream(
               const id = keyOf(event)
               // One that repeats was pressed as the finger came down, unless no finger did (a
               // screen reader's press, the keyboard's).
+              if (id === "enter") return void enter()
               if (id !== undefined && (!repeats(id) || event.detail === 0)) report({ key: id })
             }
             const onMouseDown = (event: MouseEvent) => {
@@ -147,6 +174,7 @@ export const DockPresses = Mount.makeStream(
             node.addEventListener("contextmenu", onMenu)
             for (const kind of ends) window.addEventListener(kind, stop)
             return () => {
+              gone = true
               stop()
               if (talking) talk(false)
               unpress()
@@ -229,6 +257,8 @@ const TouchDockModel = Schema.Struct({
   typing: Schema.Boolean,
   /** The microphone's button holds Space. */
   talking: Schema.Boolean,
+  /** Enter was pressed, and waits for the last words said. */
+  sending: Schema.Boolean,
   /** The terminal's stream was not there to take the text. */
   /** Why the last text did not go; empty when it did. */
   missed: Schema.String,
@@ -293,6 +323,7 @@ export const TouchDock = Html.component({
     full: false,
     typing: false,
     talking: false,
+    sending: false,
     missed: "",
     text: null,
     copied: false,
@@ -332,6 +363,7 @@ export const TouchDock = Html.component({
     ToggledFull: ($) => $.evolve({ full: !$.model.full }),
     ChangedTyping: ($, { on }) => $.evolve({ typing: on }),
     ChangedTalking: ($, { on }) => $.evolve({ talking: on }),
+    ChangedSending: ($, { on }) => $.evolve({ sending: on }),
     Typed: ($, { value }) => $.evolve({ missed: "" }).emit(TouchDockEvents.Edited({ value })),
     Submitted: ($) => {
       const { address, text, blocked, ownSend, files } = $.props
@@ -415,11 +447,13 @@ export const TouchDock = Html.component({
         ? waitingLine
         : model.missed !== ""
           ? model.missed
-          : files === "uploading"
-            ? "A file attached in Chat is still uploading."
-            : files > 0
-              ? `${files === 1 ? "1 file" : `${files} files`} attached in Chat will go too.`
-              : ""
+          : model.sending
+            ? "Sending once your last words are in."
+            : files === "uploading"
+              ? "A file attached in Chat is still uploading."
+              : files > 0
+                ? `${files === 1 ? "1 file" : `${files} files`} attached in Chat will go too.`
+                : ""
     return h.div
       .class("touch-dock relative flex flex-none flex-col gap-1 border-t border-line bg-plate p-2")
       .attr("role", "group")
@@ -436,7 +470,9 @@ export const TouchDock = Html.component({
                 ? M.ChangedTyping({ on: report.typing })
                 : "talking" in report
                   ? M.ChangedTalking({ on: report.talking })
-                  : M.SpentModifiers(),
+                  : "sending" in report
+                    ? M.ChangedSending({ on: report.sending })
+                    : M.SpentModifiers(),
           ),
         ),
       )

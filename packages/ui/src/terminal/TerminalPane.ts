@@ -759,6 +759,8 @@ export const AttachTerminal = Mount.makeStream(
                 reach.press(data, held)
                 return
               }
+              // Claude Code listens no longer once Enter is typed, whatever the dock's button says.
+              if (!pressing && data === "\r") talk.stop()
               if (!watching && socket?.readyState === WebSocket.OPEN) {
                 const cell = term.dimensions?.css.cell
                 socket.send(encoder.encode(inPixels && cell ? toToldPixels(data, cell) : data))

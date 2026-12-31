@@ -24,8 +24,8 @@ import {
 import { request } from "./api.ts"
 import * as client from "./client.ts"
 import { remember } from "./storage.ts"
-import { joined, written } from "./terminal/talk.ts"
-import { terminalAt } from "./terminal/touchKeys.ts"
+import { promptOnceWritten } from "./terminal/spoken.ts"
+import { joined } from "./terminal/talk.ts"
 import { liveStream } from "./shell/live.ts"
 import { Saver } from "./domain/saver.ts"
 import { drawGrain } from "./domain/character.ts"
@@ -451,25 +451,9 @@ const queueChat = async (
   return done.ok ? accepted(from, by) : refused(from, restore, `Not queued: ${done.reason}`, by)
 }
 
-/** What is at Claude Code's prompt, once what was last said is written there whole. */
-const readPrompt = async (terminal: string) => {
-  // Said to it until now: it is not still listening as its words are taken.
-  terminalAt(terminal)?.talk(false, "hold", () => false)
-  const spoken = await written()
-  let read = await client.editorDraft(terminal)
-  for (let tries = 0; spoken && tries < 5 && read.ok; tries++) {
-    await new Promise((done) => setTimeout(done, 400))
-    const again = await client.editorDraft(terminal)
-    const same = again.ok && again.value.text === read.value.text
-    read = again
-    if (same) break
-  }
-  return read
-}
-
 /** Takes what was said to Claude Code from its prompt, where it would hold up what is sent after it. */
 const takePrompt = async (terminal: string): Promise<string> => {
-  const read = await readPrompt(terminal)
+  const read = await promptOnceWritten(terminal)
   if (!read.ok || read.value.status !== "ok") return ""
   const { text } = read.value
   const cleared = await client.editorDraft(terminal, { expected: text, text: "", cursor: 0 })
@@ -1488,7 +1472,7 @@ export const ExchangeDraft = Command.make(
       const field = () => inFront<HTMLTextAreaElement>(`[data-chat-draft="${CSS.escape(id)}"]`)
       const result =
         action === "read"
-          ? await readPrompt(terminal)
+          ? await promptOnceWritten(terminal)
           : await client.editorDraft(
               terminal,
               action === "clear"
