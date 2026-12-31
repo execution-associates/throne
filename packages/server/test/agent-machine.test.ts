@@ -95,6 +95,8 @@ test("a split install's sockets are all systemd ones, the Access port's among th
   // The tap passes agents' connections on: the kernel keeps it off this machine.
   const tap = files.get("/etc/systemd/system/throne-tap.service")!
   expect(tap).toContain("User=throne\n")
+  expect(tap).toContain("StartLimitIntervalSec=0\n")
+  expect(tap).toContain("MemoryMax=40%\n")
   expect(tap).toContain("IPAddressDeny=localhost link-local\n")
   expect(tap).toContain("Environment=THRONE_TAP_TRUST_DIR=/var/lib/throne-tap\n")
   expect(tap).toContain("StateDirectory=throne-tap\n")

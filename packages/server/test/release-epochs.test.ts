@@ -62,6 +62,17 @@ test("release history separates host changes from rollback boundaries and reject
       const schema = commit({ [path]: contents })
       expect(releaseEpochs(cwd)).toEqual({ host, schema })
     }
+    // A change that may wait keeps the epoch it is listed for, by its bytes alone.
+    const tap = "packages/server/src/tap-proxy.ts"
+    const before = releaseEpochs(cwd)
+    const later = commit({ [tap]: "bounded" })
+    const waits = { since: before.host, blobs: { [tap]: git("rev-parse", `HEAD:${tap}`) } }
+    expect(releaseEpochs(cwd, waits)).toEqual(before)
+    expect(releaseEpochs(cwd)).toEqual({ ...before, host: later })
+    for (const files of [{ [tap]: "edited again" }, { [tap]: "bounded", "install.sh": "more" }]) {
+      const next = commit(files)
+      expect(releaseEpochs(cwd, waits)).toEqual({ ...before, host: next })
+    }
     // A release is a merge into main, so its own merge is the change that is found.
     git("checkout", "-q", "-b", "feature")
     commit({ "install.sh": "merged", "packages/server/src/schema.ts": "merged" })

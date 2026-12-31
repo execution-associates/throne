@@ -4,10 +4,10 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Socket } from "bun"
-import { MaskBook } from "../src/mask-book.ts"
+import { MaskBook, unpacked } from "../src/mask-book.ts"
 import { Tap } from "../src/tap.ts"
 import { ensureCertificates, routeOf, startTap } from "../src/tap-proxy.ts"
-import { remoteAddresses } from "../src/tap-split.ts"
+import { connectInTurn, remoteAddresses } from "../src/tap-split.ts"
 
 test("a CONNECT names where its tunnel goes", () => {
   expect(routeOf("CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: x\r\n\r\n")).toEqual({
@@ -407,3 +407,120 @@ test.if(hasOpenssl)(
     }
   },
 )
+
+test("an address that does not answer is given up for the next, and one that answers late is dropped", async () => {
+  const dropped: string[] = []
+  const slow = Promise.withResolvers<string>()
+  const got = await connectInTurn(
+    ["203.0.113.1", "203.0.113.2"],
+    (address) => (address.endsWith(".1") ? slow.promise : Promise.resolve(address)),
+    (late) => void dropped.push(late),
+    () => false,
+    20,
+  )
+  expect(got).toBe("203.0.113.2")
+  slow.resolve("203.0.113.1")
+  await Bun.sleep(0)
+  expect(dropped).toEqual(["203.0.113.1"])
+  // Nothing is tried for a client that is gone.
+  const tried: string[] = []
+  await expect(
+    connectInTurn(
+      ["203.0.113.1", "203.0.113.2"],
+      (address) => (tried.push(address), new Promise<string>(() => {})),
+      () => {},
+      () => tried.length > 0,
+      20,
+    ),
+  ).rejects.toThrow("no answer from 203.0.113.1")
+  expect(tried).toEqual(["203.0.113.1"])
+})
+
+test.if(hasOpenssl)(
+  "the far side of a client that is gone ends, and what one side will not take stops being read",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "throne-tap-"))
+    let opened = 0
+    let closed = 0
+    let taken = 0
+    let held: Socket<unknown> | undefined
+    const far = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: {
+        open: (socket) => {
+          opened++
+          held = socket
+          socket.pause()
+        },
+        data: (_socket, chunk) => void (taken += chunk.length),
+        close: () => void closed++,
+      },
+    })
+    const free = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } })
+    const port = free.port
+    free.stop(true)
+    const tap = startTap({ dir, port, tap: new Tap() })
+    const head = `CONNECT 127.0.0.1:${far.port} HTTP/1.1\r\n\r\n`
+    const until = async (ready: () => boolean) => {
+      for (let i = 0; i < 500 && !ready(); i++) await Bun.sleep(10)
+      expect(ready()).toBe(true)
+    }
+    try {
+      // Gone at once, while its connection is still being opened.
+      for (let i = 0; i < 20; i++) {
+        await Bun.connect({
+          hostname: "127.0.0.1",
+          port,
+          socket: { open: (socket) => void (socket.write(head), socket.end()), data() {} },
+        })
+      }
+      await Bun.sleep(100)
+      // A far side reads nothing until it is resumed, and so learns of an end only then.
+      const resumed = setInterval(() => held?.resume(), 10)
+      await until(() => opened > 0 && closed === opened).finally(() => clearInterval(resumed))
+      // Far more than any queue of the tap's: it stops reading the client instead.
+      const chunk = new Uint8Array(1 << 20)
+      const all = 128 * chunk.length
+      let sent = 0
+      const push = (socket: Socket<unknown>) => {
+        while (sent < all) {
+          const wrote = socket.write(chunk.subarray(0, Math.min(chunk.length, all - sent)))
+          if (wrote <= 0) return
+          sent += wrote
+        }
+      }
+      const client = await Bun.connect({
+        hostname: "127.0.0.1",
+        port,
+        socket: {
+          data: (socket) => push(socket),
+          open: (socket) => void socket.write(head),
+          drain: push,
+        },
+      })
+      await Bun.sleep(1000)
+      expect(sent).toBeLessThan(all / 2)
+      // Read again, all of it arrives.
+      held!.resume()
+      await until(() => taken === all)
+      client.end()
+    } finally {
+      tap.stop()
+      far.stop(true)
+      await rm(dir, { recursive: true, force: true })
+    }
+  },
+)
+
+test("a small body that unpacks to more than the limit is refused", () => {
+  const bomb = Bun.gzipSync(new Uint8Array(1 << 20))
+  const body = bomb.buffer as ArrayBuffer
+  for (const [encoding, packed] of [
+    ["gzip", body],
+    ["zstd", Bun.zstdCompressSync(new Uint8Array(1 << 20)).buffer as ArrayBuffer],
+  ] as const) {
+    expect(unpacked(packed, encoding, 1 << 20)?.length).toBe(1 << 20)
+    expect(unpacked(packed, encoding, (1 << 20) - 1)).toBeUndefined()
+  }
+})

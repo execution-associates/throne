@@ -163,13 +163,15 @@ WantedBy=multi-user.target
     const own = {
       throne: "Wants=throne-tap.service\n",
       "throne-llm": "",
-      "throne-tap": "",
+      // A full disk at its start must not leave it down for good.
+      "throne-tap": "StartLimitIntervalSec=0\n",
     }[name]
+    // Agents reach it: what they can make it hold ends it, not the machine.
     // The tap passes agents' connections on: the kernel keeps it off this
     // machine's own addresses, where the owner API is, but for name lookups.
     const tap =
       name === "throne-tap"
-        ? `\nEnvironmentFile=/etc/throne.env\nEnvironment=THRONE_TAP_TRUST_DIR=${tapTrust}\nStateDirectory=throne-tap\nStateDirectoryMode=0755\nUMask=0022\nNoNewPrivileges=yes\nIPAddressDeny=localhost link-local\nIPAddressAllow=127.0.0.53 127.0.0.54`
+        ? `\nEnvironmentFile=/etc/throne.env\nEnvironment=THRONE_TAP_TRUST_DIR=${tapTrust}\nStateDirectory=throne-tap\nStateDirectoryMode=0755\nUMask=0022\nNoNewPrivileges=yes\nMemoryMax=40%\nIPAddressDeny=localhost link-local\nIPAddressAllow=127.0.0.53 127.0.0.54`
         : ""
     service(
       name,

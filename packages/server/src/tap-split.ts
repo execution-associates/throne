@@ -51,3 +51,39 @@ export async function remoteAddresses(
   })
   return local || found.length === 0 ? undefined : found
 }
+
+/** How long one address has to answer before the next is tried. */
+export const connectMs = 3000
+
+/**
+ * The first of `addresses` that `connect` reaches, each given `ms`. One that answers after its
+ * time is `drop`ped, and none is tried once whoever asked is `gone`.
+ */
+export async function connectInTurn<S>(
+  addresses: ReadonlyArray<string>,
+  connect: (address: string) => Promise<S>,
+  drop: (late: S) => void,
+  gone: () => boolean,
+  ms: number = connectMs,
+): Promise<S> {
+  let failed: unknown = new Error("nothing to connect to")
+  for (const address of addresses) {
+    if (gone()) break
+    const tried = connect(address)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        tried.then(drop, () => {})
+        reject(new Error(`no answer from ${address}`))
+      }, ms)
+    })
+    try {
+      return await Promise.race([tried, late])
+    } catch (error) {
+      failed = error
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  throw failed
+}

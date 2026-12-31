@@ -10,7 +10,7 @@
 // request is refused, never sent as it is.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { brotliDecompressSync, inflateSync } from "node:zlib"
+import { brotliDecompressSync, gunzipSync, inflateSync, zstdDecompressSync } from "node:zlib"
 import { type Mask, maskText, type Unmasked } from "./mask.ts"
 import type { Sealer } from "./sealer.ts"
 import { fileSealer } from "./sealer-file.ts"
@@ -100,23 +100,37 @@ export class MaskBook {
 export const unknownMasks =
   "Throne does not know yet which secrets to hide, so it did not send this. It goes on once Throne runs: on this machine, sudo systemctl restart throne. This is tried again by itself."
 
-/** A request's body as text whatever it was packed with; undefined when it is packed some other way. */
-export function unpacked(body: ArrayBuffer, encoding: string | null): Uint8Array | undefined {
+/**
+ * The most a request's body may be, unpacked: a long conversation with pictures is tens of MB.
+ * A small one that unpacks to more is refused before it fills the memory.
+ */
+export const unpackedLimit = 128 * 1024 * 1024
+
+/**
+ * A request's body as text whatever it was packed with; undefined when it is packed some other way,
+ * or is more than the limit unpacked.
+ */
+export function unpacked(
+  body: ArrayBuffer,
+  encoding: string | null,
+  limit: number = unpackedLimit,
+): Uint8Array | undefined {
   const bytes = new Uint8Array(body)
+  const most = { maxOutputLength: limit }
   try {
     switch ((encoding ?? "identity").trim().toLowerCase()) {
       case "":
       case "identity":
-        return bytes
+        return bytes.length > limit ? undefined : bytes
       case "gzip":
       case "x-gzip":
-        return Bun.gunzipSync(bytes)
+        return gunzipSync(bytes, most)
       case "zstd":
-        return Bun.zstdDecompressSync(bytes)
+        return zstdDecompressSync(bytes, most)
       case "br":
-        return brotliDecompressSync(bytes)
+        return brotliDecompressSync(bytes, most)
       case "deflate":
-        return inflateSync(bytes)
+        return inflateSync(bytes, most)
       default:
         return undefined
     }

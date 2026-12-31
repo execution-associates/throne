@@ -118,7 +118,7 @@ export class Tap {
       if (!known || !plain)
         return refused(
           known
-            ? "throne's tap cannot read how this request is packed, so it cannot hide secrets in it"
+            ? "throne's tap cannot unpack this request (packed in a way it cannot read, or too large unpacked), so it cannot hide secrets in it"
             : unknownMasks,
         )
       const text = new TextDecoder().decode(plain)

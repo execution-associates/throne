@@ -2620,6 +2620,9 @@ bots alike, goes out through, as on any install. Since those sessions are anothe
 than it is, it differs here (`tap-split.ts`):
 
 - systemd holds 8380 and passes it on to `state/tap.sock`;
+- what any one connection can make it hold is bounded, its unit's memory too (40% of the
+  machine's), and it is started again however often it fails;
+- an address that does not answer in 3 s is given up for the next;
 - it tunnels and passes on nothing to this machine itself, by any name or address, so it
   is no way to the owner API; its unit refuses it loopback in the kernel too, but for name
   lookups, and its own TLS servers listen on sockets in its folder;
@@ -3086,6 +3089,10 @@ installer. It refreshes the source checkout, then Alchemy reconciles the actual 
 `infra/host.ts` asks the installed binary for its version before allowing a deploy.
 The checkout and Alchemy state record the last full deploy. They are never edited by
 the updater. Add new host inputs to `hostInputs` alongside their deploy rules.
+A change to the tap that the running one can go without is listed in `tapMayWait`, by each
+file's blob: installs of the epoch it names update themselves over it and keep the old tap
+until `throne-tap` next starts (a reboot, the installer or a deploy). Any further edit of
+those files starts an epoch.
 
 Every download must match `checksums.txt`. The separate signing job uses `id-token: write` and
 `attestations: write` to sign that manifest with GitHub Actions OIDC. The built-in

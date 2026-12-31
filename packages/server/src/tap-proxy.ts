@@ -41,10 +41,10 @@ import {
 import { join } from "node:path"
 import type { Socket } from "bun"
 import { agentMachine } from "./agent-machine.ts"
-import { remoteAddresses, type TapSplit } from "./tap-split.ts"
+import { connectInTurn, remoteAddresses, type TapSplit } from "./tap-split.ts"
 import { throneVersion } from "./version.ts"
 import { stateDir } from "./store.ts"
-import { MaskBook, maskFile, maskSealer } from "./mask-book.ts"
+import { MaskBook, maskFile, maskSealer, unpackedLimit } from "./mask-book.ts"
 import { Tap } from "./tap.ts"
 import { upgradeVoice, voiceSockets } from "./tap-voice.ts"
 import { anthropicHost, forwardInjected, rulesByHost, type TapRule } from "./tap-inject.ts"
@@ -237,38 +237,75 @@ export function writeTrust(
   return hosts.length > 0 && existsSync(bundle) ? { ca, bundle } : { ca }
 }
 
+/** Past this much waiting for one side, the other is not read from until that is taken. */
+const queueLimit = 1024 * 1024
+/** How long the far side of a client that is gone has to take what is left and close. */
+const leftMs = 10_000
+
 /** One side of a piped pair: what it could not take yet waits for its drain. */
 class Side {
-  private readonly queue: Array<Uint8Array> = []
+  private queue: Array<Uint8Array> = []
+  private queued = 0
+  private ending = false
   private ended = false
+  /** What is written to this side comes from here. */
+  source?: Socket<unknown>
   constructor(private readonly socket: Socket<unknown>) {}
 
   write(data: Uint8Array) {
-    if (this.ended) return
-    if (this.queue.length > 0) {
-      this.queue.push(new Uint8Array(data))
-      return
+    if (this.ended || this.ending) return
+    let rest = data
+    if (this.queue.length === 0) {
+      const wrote = this.socket.write(data)
+      if (wrote >= data.length) return
+      rest = data.subarray(Math.max(0, wrote))
     }
-    const wrote = this.socket.write(data)
-    if (wrote < data.length) this.queue.push(new Uint8Array(data.subarray(Math.max(0, wrote))))
+    this.queue.push(new Uint8Array(rest))
+    this.queued += rest.length
+    if (this.queued > queueLimit) this.source?.pause()
   }
 
   drain() {
     while (this.queue.length > 0 && !this.ended) {
       const next = this.queue[0]!
-      const wrote = this.socket.write(next)
+      const wrote = Math.max(0, this.socket.write(next))
+      this.queued -= wrote
       if (wrote < next.length) {
-        this.queue[0] = next.subarray(Math.max(0, wrote))
+        this.queue[0] = next.subarray(wrote)
         return
       }
       this.queue.shift()
     }
+    if (this.ending) this.finish()
+    else this.source?.resume()
   }
 
+  /** Ends it, once what waits for it is written. */
   end() {
+    this.ending = true
+    if (this.queue.length === 0) this.finish()
+  }
+
+  /** Ends the far side of a client that is gone, and cuts it off should it not close. */
+  abandon() {
+    this.end()
+    setTimeout(() => this.socket.terminate(), leftMs).unref()
+  }
+
+  private finish() {
     if (this.ended) return
     this.ended = true
+    // Read again, should it be waiting on the other side, or its end is never seen.
+    this.socket.resume()
     this.socket.end()
+  }
+
+  /** Its connection is gone: nothing waits for it, and nothing waits on it. */
+  gone() {
+    this.ended = true
+    this.queue = []
+    this.queued = 0
+    this.source?.resume()
   }
 }
 
@@ -278,9 +315,16 @@ interface Client {
   head: Uint8Array
   /** What arrived before the far side was open. */
   early: Array<Uint8Array>
+  waiting: number
   self?: Side
   peer?: Side
   state: "head" | "opening" | "piped" | "closed"
+}
+
+/** One connection the tap made: what it says goes to its client, unless it was given up on. */
+interface Far {
+  client: Socket<Client>
+  dropped: boolean
 }
 
 const concat = (a: Uint8Array, b: Uint8Array) => {
@@ -539,6 +583,7 @@ export function startTap({
   const inner = Bun.serve({
     ...innerAt.listen,
     idleTimeout: 0,
+    maxRequestBodySize: unpackedLimit,
     tls: { cert: readFileSync(certs.cert), key: readFileSync(certs.key) },
     websocket: voiceSockets,
     fetch: (request, server) =>
@@ -591,16 +636,18 @@ export function startTap({
     client: Socket<Client>,
     to: { hostname: string; port: number } | { unix: string },
   ) =>
-    Bun.connect<{ client: Socket<Client> }>({
+    Bun.connect<Far>({
       ...(to as { hostname: string; port: number }),
+      data: { client, dropped: false },
       socket: {
-        open: (socket) => {
-          socket.data = { client }
+        data: ({ data: far }, chunk) => void (far.dropped || far.client.data.self?.write(chunk)),
+        drain: ({ data: far }) => void (far.dropped || far.client.data.peer?.drain()),
+        close: ({ data: far }) => {
+          if (far.dropped) return
+          far.client.data.peer?.gone()
+          far.client.data.self?.end()
         },
-        data: (_socket, chunk) => client.data.self?.write(chunk),
-        drain: () => client.data.peer?.drain(),
-        close: () => client.data.self?.end(),
-        error: () => client.data.self?.end(),
+        error: ({ data: far }) => void (far.dropped || far.client.data.self?.end()),
       },
     })
   const open = async (client: Socket<Client>, host: string, port: number, decrypt?: Listener) => {
@@ -609,15 +656,15 @@ export function startTap({
     if (!split) return connect(client, { hostname: host, port })
     const addresses = await remoteAddresses(host)
     if (!addresses) throw new LocalRefused()
-    let failed: unknown
-    for (const hostname of addresses) {
-      try {
-        return await connect(client, { hostname, port })
-      } catch (error) {
-        failed = error
-      }
-    }
-    throw failed
+    return connectInTurn(
+      addresses,
+      (hostname) => connect(client, { hostname, port }),
+      (late) => {
+        late.data.dropped = true
+        late.end()
+      },
+      () => client.data.state === "closed",
+    )
   }
 
   if (split) rmSync(split.socket, { force: true })
@@ -626,13 +673,18 @@ export function startTap({
     ...(at as { hostname: string; port: number }),
     socket: {
       open(socket) {
-        socket.data = { head: new Uint8Array(0), early: [], state: "head" }
+        socket.data = { head: new Uint8Array(0), early: [], waiting: 0, state: "head" }
         socket.data.self = new Side(socket as Socket<unknown>)
       },
       async data(socket, chunk) {
         const client = socket.data
         if (client.state === "piped") return client.peer?.write(chunk)
-        if (client.state === "opening") return void client.early.push(new Uint8Array(chunk))
+        const early = (bytes: Uint8Array) => {
+          client.early.push(new Uint8Array(bytes))
+          client.waiting += bytes.length
+          if (client.waiting > queueLimit) socket.pause()
+        }
+        if (client.state === "opening") return early(chunk)
         if (client.state === "closed") return
         client.head = concat(client.head, chunk)
         const end = headEnd(client.head)
@@ -659,7 +711,7 @@ export function startTap({
           return
         }
         client.state = "opening"
-        if (after.length > 0) client.early.push(new Uint8Array(after))
+        if (after.length > 0) early(after)
         const tls = route.kind === "connect" && route.port === 443
         try {
           const decrypt = !tls
@@ -668,17 +720,23 @@ export function startTap({
               ? innerAt.of(inner)
               : network.portOf(route.host)
           const far = await open(socket, route.host, route.port, decrypt)
+          // Gone while it was opening: nothing would ever end the far side.
+          if ((client.state as Client["state"]) === "closed") return void far.terminate()
           client.peer = new Side(far as Socket<unknown>)
+          client.peer.source = socket as Socket<unknown>
+          client.self!.source = far as Socket<unknown>
+          socket.resume()
           if (route.kind === "connect")
             client.self?.write(
               new TextEncoder().encode("HTTP/1.1 200 Connection Established\r\n\r\n"),
             )
           else client.peer.write(new TextEncoder().encode(route.head))
-          for (const early of client.early) client.peer.write(early)
+          for (const bytes of client.early) client.peer.write(bytes)
           client.early = []
           client.state = "piped"
         } catch (error) {
           client.state = "closed"
+          socket.resume()
           socket.end(
             error instanceof LocalRefused
               ? "HTTP/1.1 403 Forbidden\r\n\r\nthrone's tap passes nothing on to this machine itself\r\n"
@@ -689,11 +747,13 @@ export function startTap({
       drain: (socket) => socket.data.self?.drain(),
       close: (socket) => {
         socket.data.state = "closed"
-        socket.data.peer?.end()
+        socket.data.self?.gone()
+        socket.data.peer?.abandon()
       },
       error: (socket) => {
         socket.data.state = "closed"
-        socket.data.peer?.end()
+        socket.data.self?.gone()
+        socket.data.peer?.abandon()
       },
     },
   })
