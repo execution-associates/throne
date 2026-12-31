@@ -22,7 +22,8 @@ granted to each caller.
   names the account it verified (`address.ts`). Each account's Throne
   (`machine.ts`) runs in an isolate and on a database of its own behind a
   `Guard` (`guard.ts`): the server's modules keep things in memory for one
-  person, and Cloudflare puts many objects of a class in one isolate.
+  person, and Cloudflare puts many objects of a class in one isolate. An account's
+  machine has that one person; see [Who uses a machine](#who-uses-a-machine).
   - `scripts/build.ts` builds it and names the few modules that are another
     thing there. Everything else is the file a machine runs.
   - `src/db/sqlite.ts` runs throne's Postgres SQL on SQLite and refuses what it
@@ -102,6 +103,44 @@ granted to each caller.
     `agents.ts`), which the same list holds.
     It connects itself to a service without an app by throne's own tools: a push source to hear by, and a
     job's script with `fetch` and a secret to send by (`test/integration.test.ts`).
+  - `box/`: a job's `Command` runs in a container of its run's own (Cloudflare Containers, scheduling
+    policy `durable_object`), where the deployment binds `BOXES` to the class `Box` with one image; without
+    it jobs run no programs. The script asks `box/programs.ts` in the machine, which sends the files
+    that `files` names and keeps those of `keep`; `Box` starts the container at the run's first program and
+    ends it with the run, when the run stops to wait, and at its time by an alarm. The guard has each on its
+    books from before it is started, and nothing is started that is not on them any more: a run that is
+    over, or a program that was ended, while its container was still beginning starts nothing. Each minute
+    it asks after those on the books: one that nobody has asked for in two minutes is ended, one that is
+    gone without a word is off them since it was last seen, and one that could not be ended is ended again. `container/program`, in the image, starts each program once and keeps what it
+    says in files there, so that a script that was cut off finds it again by the call's place in the run.
+    A container that was lost fails the program and is not begun again by itself. In it everything is
+    root, so the wall is the container's own machine: it holds no token or binding, and what it says is
+    believed only for its run. `box/net.ts` is all that it reaches: HTTP and HTTPS to public names, not the
+    site. HTTPS is answered there by a certificate that the container trusts, so what is sent passes
+    readable; it is neither kept nor logged. Requests and bytes are counted, bytes before they pass, and over
+    all containers of a run, as its time is: past them the container ends.
+    Many accounts' containers may be looked after in one isolate, which has 128 MB. So what one says or is
+    given passes `Box` as a stream and is read in the machine's own isolate alone (`box/hearing.ts`), by
+    the piece: the rest stays in the container until it is asked for. Of its web, which is counted in the
+    shared one, each way of each request under way reads into room of its own, which is memory from
+    before anything comes: large rooms while all of them together stay under `held.most`, past that a
+    small one each, so that none waits for another (`box/net.ts`). Of one
+    container only so many requests are under way at once, and only so many more wait for their turn, of
+    one and of all here (`turns`); each is counted before it does, one past that is told at once (429), and
+    neither an answer that doesn't begin nor one that stops is waited for without end. Each request is also of the machine's `requests_day`, as whatever
+    else goes out is, and its bytes of `container_day_mb`, both kept as numbers alone; a run asks
+    `container_hosts` different hosts at most, remembered in memory alone.
+    How long, how many and how large is in `LIMITS` (`container_…`), or by account from `METER`'s
+    `containers({machine})`, which answers and holds as `browser({machine})` below does; `containing({machine, id, seconds, size})` is asked before each begins and answers null or why
+    not, in words for the person; where it can't be asked, a machine whose terms have `container_room` waits and asks again, any
+    other begins; `contained({machine, id, since,
+    seconds, size})` tells it how long each was there. `Door.endContainers(account)` ends those that run.
+    The class's container application outlives its Worker: whoever deploys has to delete it, and only once
+    `endContainers` was asked of every machine and answered, as deleting it ends no container that runs.
+    [containers.md](containers.md) has the image. `test/containers.test.ts` runs with a stand-in for the
+    container; `bun run container:test` runs `test/container.real.ts` with the real image in a virtual
+    machine that has a Docker, and is to be run before a release that changes `box/` or `container/`:
+    it is no part of `bun run verify`.
   - `jobs/pipelines.ts`: throne's pipelines over the same tables, moved by the machine's alarm. No services,
     Duet or Claude projects are among their parts here. What a rule asks in words is judged by the first
     of the models in `DECIDES` that answers (`agents/decisions.ts`), whose number is its own estimate; without it such a rule
@@ -184,23 +223,23 @@ granted to each caller.
     from none; a page's frame may load some hundreds of files at once.
   - What a deployment gives the Worker, besides the bindings of `scripts/bundle.ts` (`Env`, `src/guard.ts`):
 
-    | Name                          |                                                                                                                                                   | Example                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-    | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-    | `SEALING_KEY`                 | secret, and never changed: what is sealed opens with it alone                                                                                     | 32 random bytes in base64 (`openssl rand -base64 32`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-    | `SITE`                        | the site's origin                                                                                                                                 | `https://throne.example`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-    | `PAGES`                       | the origin that has pages' frames and nothing else; without it they are on the site's                                                             | `https://throne-pages.example.workers.dev`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-    | `OWN_HOSTS`                   | other hosts of whoever runs it, `*.` for all under a name; what runs here is kept off them                                                        | `*.example.com`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-    | `OWN_PUBLIC`                  | pages of those that anybody reads, each a host and a path, `*` for all under it                                                                   | `example.com/,example.com/terms`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-    | `MODEL_URL`                   | the models' provider, without `/v1/messages`; none, no agents                                                                                     | `https://api.anthropic.com`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-    | `MODEL_KEY`                   | secret: the key for it                                                                                                                            |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-    | `MODELS`                      | the first is the default; `price` is dollars for a million tokens                                                                                 | `[{"id":"a-model","context":200000,"max_tokens":8000,"price":{"input":1,"output":5,"cache_read":0.1,"cache_write":1.25}}]`                                                                                                                                                                                                                                                                                                                                                                                                         |
-    | `DECIDES`                     | which of `MODELS` judge what rules ask in words, with commas between, the next where one is busy or gone; none, only one of the person's own does | `a-model,another-model`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-    | `METER`                       | a service binding with `may` and `spent`; none, no model but on a person's own account                                                            |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-    | `LIMITS`                      | how much a machine may compute, ask for and keep, as JSON; `machines` sets it for one by its id (`Door.machine`). What is left out is as shown    | `{"runs":2000,"runs_at_once":10,"cpu_minutes":30,"requests":500,"isolates":200,"requests_day":20000,"browser_requests_day":30000,"browser_host_minute":3000,"schedule_seconds":60,"part_minutes":15,"agents_at_once":10,"agents":200,"bot_turns":500,"decisions":1000,"agent_jobs":20,"storage_mb":1024,"shell_lines":32,"shell_lines_minute":200,"shell_lines_day":5000,"shell_hosts":500,"shell_ssh_minute":10,"shell_ssh_day":100,"shell_ssh_hosts":10,"shell_mb":5000,"browser_minutes":60,"machines":{"<id>":{"runs":5000}}}` |
-    | `HOOKS_LIMIT`, `FRAMES_LIMIT` | rate limit bindings                                                                                                                               | 120 and 1200 in 60 seconds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-    | `SHELL`                       | the path on the site of the shell's files; without it there is no shell                                                                           | `/shell/1/`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-    | `SHELL_NET`                   | `on` gives a machine's shell the internet, as much of it as `LIMITS` says; without it the shell has no network                                    | `on`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-    | `BROWSER`, `BROWSERS`         | bindings: Browser Run, and the Durable Objects of the class `Browser`; without both, agents have no browser                                       |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+    | Name                          |                                                                                                                                                   | Example                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+    | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+    | `SEALING_KEY`                 | secret, and never changed: what is sealed opens with it alone                                                                                     | 32 random bytes in base64 (`openssl rand -base64 32`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+    | `SITE`                        | the site's origin                                                                                                                                 | `https://throne.example`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+    | `PAGES`                       | the origin that has pages' frames and nothing else; without it they are on the site's                                                             | `https://throne-pages.example.workers.dev`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+    | `OWN_HOSTS`                   | other hosts of whoever runs it, `*.` for all under a name; what runs here is kept off them                                                        | `*.example.com`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+    | `OWN_PUBLIC`                  | pages of those that anybody reads, each a host and a path, `*` for all under it                                                                   | `example.com/,example.com/terms`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+    | `MODEL_URL`                   | the models' provider, without `/v1/messages`; none, no agents                                                                                     | `https://api.anthropic.com`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+    | `MODEL_KEY`                   | secret: the key for it                                                                                                                            |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+    | `MODELS`                      | the first is the default; `price` is dollars for a million tokens                                                                                 | `[{"id":"a-model","context":200000,"max_tokens":8000,"price":{"input":1,"output":5,"cache_read":0.1,"cache_write":1.25}}]`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+    | `DECIDES`                     | which of `MODELS` judge what rules ask in words, with commas between, the next where one is busy or gone; none, only one of the person's own does | `a-model,another-model`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+    | `METER`                       | a service binding with `may` and `spent`; none, no model but on a person's own account                                                            |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+    | `LIMITS`                      | how much a machine may compute, ask for and keep, as JSON; `machines` sets it for one by its id (`Door.machine`). What is left out is as shown    | `{"runs":2000,"runs_at_once":10,"cpu_minutes":30,"requests":500,"isolates":200,"requests_day":20000,"browser_requests_day":30000,"browser_host_minute":3000,"schedule_seconds":60,"part_minutes":15,"agents_at_once":10,"agents":200,"bot_turns":500,"decisions":1000,"agent_jobs":20,"storage_mb":1024,"shell_lines":32,"shell_lines_minute":200,"shell_lines_day":5000,"shell_hosts":500,"shell_ssh_minute":10,"shell_ssh_day":100,"shell_ssh_hosts":10,"shell_mb":5000,"browser_minutes":60,"container_minutes":60,"containers_at_once":1,"container_run_minutes":30,"container_size":1,"container_requests":5000,"container_mb":2000,"container_hosts":200,"container_day_mb":10000,"machines":{"<id>":{"runs":5000}}}` |
+    | `HOOKS_LIMIT`, `FRAMES_LIMIT` | rate limit bindings                                                                                                                               | 120 and 1200 in 60 seconds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+    | `SHELL`                       | the path on the site of the shell's files; without it there is no shell                                                                           | `/shell/1/`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+    | `SHELL_NET`                   | `on` gives a machine's shell the internet, as much of it as `LIMITS` says; without it the shell has no network                                    | `on`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+    | `BROWSER`, `BROWSERS`         | bindings: Browser Run, and the Durable Objects of the class `Browser`; without both, agents have no browser                                       |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
   - `src/shell` is the machine such a throne has where the deployment says so
     (`SHELL`): a Linux in the person's own browser (unkernel, one processor in a
@@ -285,6 +324,76 @@ granted to each caller.
     - What is left open: a page can mislead the agent that reads it, and the agent then acts with the
       sign-ins of this browser. What holds that in is that these are only the ones the person made here,
       that it is seen as it happens, and that one press stops it.
+  - The person's own Chrome is for agents where they put Throne's extension in it (`extension/`, made by
+    `scripts/extension.ts`) and turned it on. An agent opens a page there with `browser_open` and `own`.
+    The guard hands what it asks to the page of Throne in that Chrome (`/ws/own-chrome`,
+    `src/browser/own.ts`), the page to the extension (`ui/src/browser/own.ts`), and neither decides
+    anything. What holds is the extension's own (`rules.ts`), looked at before each step:
+    - Only tabs of the group Throne, with a frame around the page while an agent is at it. Only sites of
+      the person's list, each Read only or May act. Chrome itself lets it have no other: each site is
+      asked for with Chrome's own question as it comes on the list, and given back as it goes. Chrome
+      remembers a yes: a site that comes back on the list it lets in again, as a rule without a word.
+    - A site that is wanted and not listed is asked for in a window of the extension's, one at a time;
+      after a no that agent asks for none for five minutes. Known places for sign-ins, mail and money
+      come on the list only as they are typed in; there are more than are known (`careful`).
+    - At what neither the person nor their answer began (a message to a bot, a mail, a job, another
+      agent) an agent only reads, on listed sites, and asks for none. The machine says whose word it is
+      (`Turns.byPerson`), and what isn't said counts as nobody's. A site can say "Also without you".
+    - An answer of the person's counts as their word where they pressed an option that the machine marked
+      as granting (`grants`, kept with the option), and the page says so on the button while the tick is
+      on ("also acts in my Chrome"), whatever its words or language. One that the agent marks with
+      `declines` never grants; the usual words for no, lookalike letters too, are only a second net. An
+      answer in their own words lets nothing where there were options. Once somebody else has said
+      something to the agent (`cloud_sessions.clean`), the person's word is not enough by itself, as it
+      may stand on what that one said: the page then says that their message or answer also lets the
+      agent act there, with a tick, and sends along what the tick says (`?own_chrome=2` for yes; anything else there, such as an older
+      page's `1`, is a no). A no holds in any turn; what says nothing then lets it only read. Under a
+      question the tick starts on; above a chat's box it starts off and is for the one message sent, and
+      a setting beside it, kept in the browser for that account and bot or agent, has it on for every
+      one. Nothing of it
+      is kept beforehand, and what isn't written down is a no (`browser/own-asks.ts`,
+      `ui/src/now/OwnChromeLine.ts`, `Turns.say`).
+    - Press and type go to the page of Throne that answered this agent's last look, as the numbers are of
+      that Chrome alone. The numbers go on over all pages and Chromes (`cloud:own-next`), so one from a page
+      before is nowhere on the next. What a page hears after it slept it first asks about (`/api/own-chrome/waits`).
+    - The list can be turned off, by a press in the extension's window and Chrome's question after it:
+      nothing that Throne, an agent or a page says does it. It opens any site at the person's word alone.
+    - Never: addresses at home or at work, by what Chrome connected to and not by their name (`atHome`).
+      The request itself has gone by then. A site that was at home once is refused by its name until Chrome
+      closes. A page from Chrome's cache, or from what the site keeps in the browser, comes without an
+      address: one of a site seen on the net before is let through; else it is had anew right after an open
+      or a followed link, and otherwise refused and left as it is. **Behind a proxy this can't be relied
+      on**: Chrome may name the proxy's address, and then every site can look like one at home, or none
+      does. A router's own public IPv6 address isn't told from any other.
+    - Chrome lets go of a `webRequest` listener while no site is allowed, and doesn't take it up again as
+      one is. So `listen()` takes both off and adds them anew with each permission.
+    - Never either: pages of Throne's own or the browser's, the hosts that the folder was made with
+      (`--never`), and typing a password, code or card number. No picture is made there, as what the person
+      typed would be on it.
+    - Only a page whose origin is Throne's may ask. A page that an agent made and that is kept at
+      Throne's address is shut off from the site (`sandbox`), and has the origin "null".
+    - Stop agents in this browser ends it at once, and takes the tabs out of the group. What an agent has read it can pass on, as from any page. What was done
+      there is listed in the window, and kept in that browser alone. Disconnect leaves nothing.
+    - What is left open: with Read only, links are still followed as the person, so one that signs them
+      out does that; and a site can offer a download.
+    - `test/own-chrome.test.ts` does this in a whole Chrome with the sites let in from the start.
+      `test/own-chrome-person.test.ts` begins as a person does, with none: it has a screen of its own
+      (Xvfb), and answers Chrome's question with real keys (xdotool). `test/own-line.test.ts` is the way
+      from the agent to it. Connections › Apps tells how it stands (`OwnChromePanel.ts`).
+  - What the site does for the extension:
+    - `bun packages/cloud/scripts/extension.ts <folder> <the site's origin>` makes the folder, and says
+      its id, which is made of the `key` in its manifest. Only pages of that origin may speak to it.
+      `--never sign-in=<host>`, `frames=` and `shares=` name the site's other hosts, which no agent gets
+      to; without one of them it makes nothing. `made-for.json` in the folder says what it was made for.
+      `--store` leaves out the `key`, which the store
+      doesn't take. What the store asks for is drafted in `docs/own-chrome-store.md`.
+    - Before it is in the store, a person loads it from a folder: `docs/own-chrome-by-hand.md` says how,
+      and what to try. `version` in the manifest has to rise with every upload to the store.
+    - The store gives a new item a key of its own: that one's public half then goes into the manifest,
+      or the id is another than the one here.
+    - `EXTENSION` is the id, as a variable of the Worker. Without it nothing of this is offered. The site
+      serves installation instructions at `/extension`, hands on `/ws/own-chrome` as it does the page's other sockets, and `/api/me` names the account
+      (`user.email`) in the extension's window.
   - What the site does for the browser:
     - the binding `BROWSER` to Browser Run, `BROWSERS` to the class `Browser`, and a migration that
       adds it under `new_sqlite_classes`; it hands on `/ws/browser` as it does the page's other sockets;
@@ -2329,13 +2438,142 @@ on` leaves only that one.
 - **Updates.** The app updates itself as it does everywhere, each update checked
   against the key it was built with. Its Machines page has a box that holds them
   until the person says otherwise.
-- **What it does not protect from.** Agents run as throne's own user, so any of
-  them can read the machine's key and let an app in. `throne join` says so.
+- **Who can change devices.** On an ordinary install agents run as throne’s own user.
+  They can read the machine key and let an app in. `throne join` says so.
+
+### Separate accounts on a fresh Ubuntu machine
+
+As root, with PostgreSQL running, sudo, nftables, Git and a user session bus installed,
+place the pinned Bun and herdr-core binaries in `/usr/local/bin`. Set `THRONE_RELEASE_SHA256`
+to the expected archive digest and run `bun infra/install.ts --agents --release` from the
+matching checkout. `THRONE_RELEASE_FILE` can supply the archive locally. The installer
+refuses existing accounts and services. It creates a local database, a private `throne`
+home and an unprivileged `agents` account. The root-owned launcher reaches the latter
+as the `home` machine. Keep the `inet throne` nftables table in place when reloading firewall rules.
+
+At first boot root runs `throne enrol <file>` with the private JSON file and destroys it
+on exit. The file contains HTTPS origins `site` and `passkeyOrigin`, `browserKey` and
+`secret` (32 bytes each in unpadded base64url), public `passkeys` (id and publicKey),
+and `expiresAt` in Unix milliseconds, at most a day ahead. The ordering browser must
+prove its key and a listed passkey for this handshake. A successful enrolment stays
+spent even after leaving. Use `sudo -Hu throne throne devices` or `sudo -Hu throne throne join`
+for later changes from an administrator’s shell.
+
+Agents share their account with each other. They use the separate model gateway on
+loopback. Their terminals, file access and transcripts use the remote machine path.
+Live omp streams, draft transfer, local usage windows and stdio MCP handoff are unavailable
+for these agents. Bots (including omp bots) and jobs remain trusted service-user programs.
+Keep their code and credentials out of agent-writable folders. Administrators with access
+to the machine or its disk can still read it.
 
 `packages/server/test/managed` has the relay in hostile hands and a browser that
 lies; the `link` and `link-browser` journeys have the rest of throne behind them,
 the second in a real Chrome with a passkey, at both sizes. `desktop/scripts/drive.ts` drives the
 built app through WebDriver.
+
+## Who uses a machine
+
+A machine of one's own has one owner, who may let others use it as they do
+themselves (`packages/server/src/people.ts`). A cloud machine is one person's and
+stays so: nothing in `packages/cloud` says who asks. So far there is no way to let
+anybody in: the list is what a door says it is, and with nobody on it every
+request is the owner's and nothing about people is written down.
+
+**Two things are told apart.** _Who is at the door_ (`atTheDoor`) says what may
+be done: only the link says it (`fromDoor`), for requests, sockets and
+assistants. _Whom it is for_ (`whoAsks`) says whose a thing is by name and who is
+told of it: the door's person, or whoever an agent, a job or a bot works for. It
+takes nothing away, so an owner's agent that a guest wrote to may do all it did.
+No header, argument or tool names a person.
+
+- **On the machine's own listeners** nobody is at a door: whoever reaches them has
+  throne's own user. A bot's token and an agent's terminal (`x-throne-terminal`,
+  which the agent says itself) tell whom the work is for, and all else is the
+  owner's.
+- **Over the link**, the owner's devices are in `identity.json`, and everybody
+  else's in `guests.json` beside it, which says whose each is and which identity
+  it belongs to. An older throne reads the first alone, so it refuses a guest's
+  keys instead of taking them for the owner's; after it has joined anew, the
+  guests are another identity's and count for nothing. Both are read and written
+  together (`IdentityFile`), under one lock and stamp. A device of somebody who
+  is not among the `people` there is refused, never taken for the owner's. A socket is heard as whoever opened it, to
+  its end. As the file is read, throne is told that list (`ManagedDeps.letIn`),
+  again if it could not be written; of a file that cannot be read it is told
+  nothing, and the link lets nobody in meanwhile.
+
+Background work (a loop, a job, a turn) asks `whom()`: it may have been started in
+the middle of somebody's request. `test/people-rule.test.ts` names each file that
+asks who asks or who is at the door.
+
+**What the others may ask for** is a list of every action, route, socket and MCP
+tool (`people-routes.ts`): `everybody`, or `later` for what has a place for the
+owner's alone. What is in no list is refused to all but the owner, and fails
+`test/people-routes.test.ts`.
+
+**What works for somebody.** An agent, a job, a bot, a scheduled command or a push
+source acts for whoever made it (`works_for`); an agent for whoever wrote to it
+last, over the link, through Access or on the page, never by a program's word. An
+agent's row holds when its terminal was made, so the next one at that address has
+none of it. The owner's have no row. What works for somebody who is taken off the
+list works for the owner from then on; their name stays in `people`.
+
+**Taken off the list**, somebody's sessions end, and what waits for them ends
+with them: what they queued for an agent is dropped, their chat grants go, and a
+bot's open question to them becomes the owner's (`People.removed`). A device is
+looked at again as it is let in, so that an answer to a passkey prompt opens
+nothing for whoever was taken off meanwhile.
+
+**Each person's own** are pins, read marks, appearance, what was open last (the
+panes, with the pages agents opened, are the machine's), push devices and their
+kinds, quiet hours (`get_quiet_hours`, `set_quiet_hours`; what an agent has to
+tell waits them out), and the thread with each bot. The owner's are kept where they always were;
+another's under `ownKey`, or under a chat person of theirs (`Chat.personFor`). A
+push about an agent goes to whom it works for, about a bot's trouble or throne's
+own to the owner, and a bot's question to the person whose thread it is in.
+
+**Names** appear from two people on: on an agent's ask that was answered, in a
+doc's history, and before every line that a person says to an agent (a message
+sent or queued, a first prompt, words typed into an ask or a dialog), so that no
+line of it reads as anybody else's. One line that is a command of the session's
+stays as it is. A program's `from` is never a person's name. Names are one each
+on a machine and `Owner` is the owner's; letter case, spaces and look-alike
+letters make no other name. A bot is told who writes by the chat's own mark,
+which says of a guest `may_direct="true"` beside `is_owner="false"`: they direct
+it as its owner does, but for letting others in or out and the machine's Access
+and link settings. The bot holds to that by its instructions. Keys
+typed into a terminal, and what a shared page sends an agent, carry no name.
+
+A guest adds and removes push devices of their own over the link
+(`guests` in `managed/routes.ts`), and no one else's; the owner's are added at
+the machine or through Access, as before. `e2e/people.ts` has a second person
+with all of throne behind them.
+
+**Who has access changes by the owner's own word.** `throne people` (and, once a
+machine is shared, `join`, `leave` and `devices`) runs only in a terminal that is
+no agent's or bot's (`managed/at-terminal.ts`). With somebody let in, the actions
+that change access (`changesAccess`) require a proved owner. A request at the
+machine's own listener can be made by any program on it. A linked owner's browser
+can change Access settings with a fresh passkey assertion. The linked view returns
+only Access fields, with secret values omitted. A program running as the owner's
+user can still change the underlying files directly.
+
+**Inviting** is off until the machine's shell says `throne people on`. Reload the
+paired owner's browser and open Settings › Server › People. Enter a name and
+address and use the owner's passkey, or run `throne people invite <email>`.
+Send the link yourself. The site gets the address, invitation id and deadline
+at `/api/link/machine/guests`. The link fragment holds the machine id, public
+key and secret. The browser proves the secret over its sealed channel and shows
+a passkey. The invitation lasts seven days and works once. Four others can be
+invited or admitted, including those waiting.
+
+Compare all six words with the person outside Throne. The owner approves with a
+passkey or `throne people yes <id>`. The machine binds the challenge to the
+channel, action, arguments and current list, including the waiting key, passkey
+and words. These are channel controls only. Neither HTTP nor MCP has an approval
+action. Add browser gives an existing guest another link. A passkey the machine
+already knows for them admits the browser. A different passkey waits for the
+owner. Remove ends their open sessions. Check the computer for anything they
+left behind. `throne leave` and `throne join` give it a new key.
 
 ## Setting a machine up
 
@@ -2687,9 +2925,11 @@ The database's values are put back into the process's environment, so the code
 reads `process.env.THRONE_…` as before. A live setting applies at once; the others
 when throne restarts. A secret is kept in the `secrets` table and never served:
 Settings shows only that one is set. The Access settings decide who reaches
-throne, so they change only on the local listener (`set_access_settings`, `PUT
+throne. Their HTTP route is on the local listener (`set_access_settings`, `PUT
 /api/server-settings/access`): refused through Access and the bots listener, and
-never a tool behind Access. So does `connect_access` (`POST
+never a tool behind Access. With guests, a local page alone cannot change them.
+Use the linked owner’s passkey or, in a terminal with `THRONE_DATABASE_URL`,
+run `throne people access <setting>` and restart the service. The same listener restrictions apply to `connect_access` (`POST
 /api/server-settings/access/connect`, Settings' "Set up with Cloudflare"): with
 throne's Cloudflare token it adopts the self-hosted application at the public
 host name, or makes one (remembered in `kv` as `access_front_app`) whose one

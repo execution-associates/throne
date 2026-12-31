@@ -218,7 +218,12 @@ export function newAskOf(raw: Record<string, unknown>): NewAsk {
     options: ((options as unknown[] | undefined) ?? []).map((one) => {
       if (typeof one === "string") return { label: one }
       if (typeof one !== "object" || one === null) throw new AskError("an option is {id, label}")
-      const { id, label, url } = one as { id?: unknown; label?: unknown; url?: unknown }
+      const { id, label, url, grants } = one as {
+        id?: unknown
+        label?: unknown
+        url?: unknown
+        grants?: unknown
+      }
       if (url !== undefined && url !== null && typeof url !== "string") {
         throw new AskError("an option's url is text")
       }
@@ -226,6 +231,7 @@ export function newAskOf(raw: Record<string, unknown>): NewAsk {
         ...(id === undefined || id === null ? {} : { id: String(id) }),
         label: String(label ?? ""),
         ...(typeof url === "string" && url !== "" ? { url } : {}),
+        ...(typeof grants === "boolean" ? { grants } : {}),
       }
     }),
     allow_other: bool(raw.allow_other, "allow_other"),

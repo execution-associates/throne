@@ -416,6 +416,53 @@ test("an assistant is let in by one tap for exactly it, and gets the tools of it
   expect(await why(TestApp.open(relay.site, actor.as))).toBe("refused: apps-only")
 }, 25_000)
 
+test("each device asks for whose it is, by the machine's own file and nothing it says", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const { pinned, browser } = await letIn(machine, relay.site)
+  const hers = await letIn(machine, relay.site)
+  const ann = "a".repeat(20)
+  const [own, other] = machine.file.read()!.devices
+  machine.file.change(
+    (now) =>
+      now && {
+        ...now,
+        people: [{ id: ann, name: "Ann" }],
+        devices: [own!, { ...other!, person: ann }],
+      },
+  )
+  // What she had open was asked for as the owner's.
+  const [page, herPage] = [await browser.open(pinned), await hers.browser.open(hers.pinned)]
+  for (const app of [page, herPage]) {
+    expect((await app.request("GET", "/api/docs?who=owner&person=owner")).status).toBe(200)
+    app.control({
+      t: "open",
+      id: 999,
+      path: "/ws/term?t=t1&who=owner",
+      who: "owner",
+      person: "owner",
+    })
+  }
+  await until(() => machine.whom.length === 4)
+  expect(machine.whom.toSorted()).toEqual(
+    ["owner", ann].flatMap((id) => [`/api/docs ${id}`, `/ws/term ${id}`]).toSorted(),
+  )
+  // Whom to let in and for how long is not hers.
+  herPage.control({ t: "invite" })
+  herPage.control({ t: "times", idle: 5 * 60_000, longest: 3_600_000 })
+  const told = (t: string) => until(() => herPage.said.find((one) => one.t === t))
+  expect(await told("invite-over")).toMatchObject({ why: "owner" })
+  expect(await told("times-refused")).toMatchObject({ why: "owner" })
+  expect(machine.file.read()!.times).toBeUndefined()
+
+  // Taken away: what is open ends, and her browser is nobody's, never the owner's.
+  machine.file.change((now) => now && { ...now, people: [] })
+  await until(() => herPage.said.some((one) => one.t === "ended" && one.why === "revoked"), 2000)
+  expect(await why(hers.browser.open(hers.pinned))).toContain("revoked")
+  expect((await page.request("GET", "/api/docs")).status).toBe(200)
+  page.close()
+})
+
 test("nothing that comes over the link ends throne", async () => {
   const child = Bun.spawn(["bun", join(import.meta.dir, "outlives.ts")], {
     stdout: "pipe",
@@ -798,3 +845,100 @@ test("the tap that lets a browser in opens it too: once, for that browser, withi
   const joining = machine.join()
   expect((await pairWith(relay.site, await joining.code)).ticket).toBeUndefined()
 }, 20_000)
+
+test("whoever is taken away while their passkey is asked for is not let in by the answer", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const hers = await letIn(machine, relay.site)
+  const ann = "a".repeat(20)
+  machine.file.change(
+    (now) =>
+      now && {
+        ...now,
+        people: [{ id: ann, name: "Ann" }],
+        devices: now.devices.map((one) => ({ ...one, person: ann })),
+      },
+  )
+  const opening = TestApp.open(relay.site, hers.pinned, {
+    prove: (asked, app) => {
+      machine.file.change((now) => now && { ...now, people: [] })
+      app.control({ t: "proof", proof: hers.browser.signs(asked) })
+      return undefined
+    },
+  })
+  expect(await why(opening)).toContain("revoked")
+  expect(machine.link.status().sessions).toEqual([])
+})
+
+test("whoever is taken away while their passkey is asked for lets no assistant in either", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const hers = await letIn(machine, relay.site)
+  const ann = "a".repeat(20)
+  machine.file.change(
+    (now) =>
+      now && {
+        ...now,
+        people: [{ id: ann, name: "Ann" }],
+        devices: now.devices.map((one) => ({ ...one, person: ann })),
+      },
+  )
+  let asked = false
+  let app: TestApp | undefined
+  const opening = TestApp.open(relay.site, hers.pinned, {
+    prove: (challenge, one) => {
+      app = one
+      if (!asked) {
+        asked = true
+        const key = toBase64url(newKeyPair().public)
+        return { t: "assistant", key, name: "Claude", level: "act" } as never
+      }
+      machine.file.change((now) => now && { ...now, people: [] })
+      return { t: "proof", proof: hers.browser.signs(challenge) }
+    },
+  })
+  opening.catch(() => undefined)
+  const told = await until(() =>
+    app?.said.find((one) => one.t === "assistant-in" || one.t === "ended"),
+  )
+  expect(told).toMatchObject({ t: "ended", why: "revoked" })
+  expect(machine.file.read()!.devices.filter((one) => one.kind === "assistant")).toEqual([])
+})
+
+test("the owner's decision is single-use, bound to this session and the current roster", async () => {
+  const relay = relayFor(),
+    machine = machineAt(relay)
+  const { pinned, browser } = await letIn(machine, relay.site)
+  machine.file.change((now) => now && { ...now, sharing: true })
+  const first = await browser.open(pinned),
+    second = await browser.open(pinned)
+  const ask = async (app: TestApp, email: string) => {
+    const n = app.said.length
+    app.control({ t: "owner", action: "invite_person", args: { email } })
+    await until(() => app.said.length > n)
+    const told = app.said.at(-1)!
+    expect(told.t).toBe("owner-prove")
+    return { t: "owner-proof", proof: browser.signs({ challenge: String(told.challenge) }) }
+  }
+  const send = async (
+    app: TestApp,
+    proof: Awaited<ReturnType<typeof ask>>,
+    result = "owner-error",
+  ) => {
+    const n = app.said.length
+    app.control(proof)
+    await until(() => app.said.length > n)
+    expect(app.said.at(-1)!.t).toBe(result)
+  }
+  const email = "ann@example.test"
+  const one = await ask(first, email)
+  await ask(second, email)
+  await send(second, one)
+  const stale = await ask(second, "bo@example.test")
+  await send(first, one, "owner-result")
+  await send(first, one)
+  await send(second, stale)
+  expect(machine.file.read()!.invitations?.map((one) => one.email)).toEqual([email])
+  first.close()
+  second.close()
+})

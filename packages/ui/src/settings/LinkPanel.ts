@@ -7,7 +7,7 @@ import { linkControls } from "../linked/marker.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 
-const Act = Schema.Literals(["invite", "lock", "leave"])
+const Act = Schema.Literals(["people", "invite", "lock", "leave"])
 const Message = UiSchema.TaggedEnum({
   Pressed: { act: Act },
   Picked: { which: Schema.Literals(["idle", "longest"]), value: Schema.String },
@@ -25,6 +25,7 @@ const words: Record<string, string> = {
   fresh:
     "Longer times take a passkey that was just used. Choose Lock now, unlock with your passkey, and choose again.",
   "browsers-only": "Longer times are set at the machine's terminal: throne devices times 24h 90d.",
+  owner: "How long this machine stays open is its owner's to choose.",
 }
 const SetTimes = Command.make(
   "link/SetTimes",
@@ -148,6 +149,7 @@ export const LinkPanel = Html.component({
         h.div
           .class("flex flex-wrap gap-2")
           .children(
+            linkControls()?.people && act("People", "people"),
             linkControls()?.invite && act("Connect another browser or phone", "invite"),
             act("Lock now", "lock"),
             !cloud && act("Your machines", "leave"),

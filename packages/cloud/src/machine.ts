@@ -23,9 +23,11 @@ import { Sealer } from "../../server/src/sealer.ts"
 import type { AgentHost } from "./agents/host.ts"
 import { asClient, asPage, asProgram } from "./apps/secrets.ts"
 import type { Offer } from "./shell/link.ts"
+import { Own } from "./browser/own.ts"
 import { Shell } from "./shell/shell.ts"
 import { askerOf, type Here } from "./address.ts"
 import { asked } from "./ask.ts"
+import { letsMark, letsYes } from "./agents/who.ts"
 import { beyond, type Room, writing } from "./db/room.ts"
 import { opened } from "./db/sqlite.ts"
 import { asFile, everythingOf } from "./export.ts"
@@ -47,8 +49,12 @@ export interface Env {
   readonly SHELL: string
   /** Whether it reaches the internet. */
   readonly SHELL_NET: boolean
+  /** Whether jobs run programs, in containers of their own. */
+  readonly BOXES: boolean
   /** Whether its agents have a browser. */
   readonly BROWSER: boolean
+  /** The extension for the person's own Chrome, by its id; "" where there is none. */
+  readonly EXTENSION: string
   /** Where its pages' frames are loaded from; SITE where they have no place of their own. */
   readonly PAGES: string
   /** What it cannot do itself: its alarm, and the isolates its jobs run in. */
@@ -131,6 +137,7 @@ export class Machine extends DurableObject<Env> {
       .concat(this.parts.bots.offers)
       .concat(this.env.SHELL ? ["GET shell"] : [], this.env.SHELL_NET ? ["GET shell/net"] : [])
       .concat(this.env.BROWSER ? ["GET browser"] : [])
+      .concat(this.env.EXTENSION ? ["GET own-chrome"] : [])
     const app = httpHandler([
       route("/api/offers", () => Response.json({ offers })),
       // Where its files are, and whose it is: the page has a disk for each machine, and ends its Linux
@@ -142,6 +149,17 @@ export class Machine extends DurableObject<Env> {
                 files: this.env.SHELL,
                 machine: this.env.MACHINE,
               }),
+            ),
+          ]
+        : []),
+      ...(this.env.EXTENSION
+        ? [
+            route("/api/own-chrome", () =>
+              Response.json({ id: this.env.EXTENSION, machine: this.env.MACHINE }),
+            ),
+            // Whether what it was asked is still waited for: a page that slept may have it only now.
+            route("/api/own-chrome/waits/:id", (_, { id }) =>
+              Response.json({ waits: this.own?.waits(id ?? "") === true }),
             ),
           ]
         : []),
@@ -166,7 +184,10 @@ export class Machine extends DurableObject<Env> {
         return new Response(got.body, { status: got.status, headers })
       }),
       route("/api/agent-asks/*", async ({ request, url }) => {
-        const answer = async () => (await serveAgentAsks(request, url, asks)) ?? missing()
+        const answer = async () => {
+          await agents.answering(request, url)
+          return (await serveAgentAsks(request, url, asks)) ?? missing()
+        }
         return request.method === "GET" ? answer() : this.parts.answering(answer)
       }),
       route("/*", missing),
@@ -198,9 +219,11 @@ export class Machine extends DurableObject<Env> {
         const no = method !== "GET" && brings.test(entry.url.pathname) && this.full()
         if (no) return Response.json({ error: no }, { status: 507 })
         // Whose word it is decides what it allows: a token's request, a page's and /mcp's are not theirs.
+        const lets = entry.url.searchParams.get(letsMark)
         const answer = await agents.said(
           entry.person === true && entry.url.pathname.startsWith("/api/"),
           () => answered(entry),
+          lets === null ? undefined : lets === letsYes,
         )
         if (entry.request.method !== "GET" && !silent.test(entry.url.pathname)) agents.moved()
         return answer
@@ -231,6 +254,22 @@ export class Machine extends DurableObject<Env> {
     await this.shell?.left(page)
   }
 
+  /** The person's own Chrome (browser/own.ts). */
+  private readonly own = this.env.EXTENSION
+    ? new Own({
+        page: (wanted) => this.env.AGENTS.ownPage(wanted),
+        say: (page, text) => this.env.AGENTS.tellOwn(page, text),
+        next: () => this.env.AGENTS.pageNumber(),
+        take: (next) => this.env.AGENTS.tookNumbers(next),
+      })
+    : undefined
+  async ownSaid(page: string, said: string): Promise<void> {
+    this.own?.heard(page, said)
+  }
+  /** What it was asked is not answered any more. */
+  async ownLeft(page: string): Promise<void> {
+    this.own?.left(page)
+  }
   /** The person gave the browser back (browser/browser.ts). */
   async browserBack(agent: string): Promise<void> {
     await (await this.ready()).agents.browserBack(agent)
@@ -303,6 +342,7 @@ export class Machine extends DurableObject<Env> {
       jobs: () => this.jobs!,
       net: this.env.AGENTS,
       browser: this.env.BROWSER,
+      ...(this.own ? { own: this.own } : {}),
       ...(this.env.SHELL ? { shell: await this.shellOver(db) } : {}),
       most: this.most,
       full: () => this.full(),
@@ -317,6 +357,8 @@ export class Machine extends DurableObject<Env> {
       log,
       beside: this.parts.beside,
       host: this.env.HOST,
+      programs: this.env.BOXES,
+      files: () => this.parts.files,
       site: this.env.SITE,
       most: this.most,
       full: () => this.full(),

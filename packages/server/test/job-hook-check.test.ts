@@ -310,16 +310,21 @@ test("one that throws keeps its engine, and one webhook's callers hold up no oth
   const began = performance.now()
   for (let n = 0; n < 40; n++) await call("empty", "a").catch(() => undefined)
   expect(performance.now() - began).toBeLessThan(1500)
-  // Many at one, each as long as it may: another waits for one of them, and not for all.
+  // Many at one, each as long as it may: another waits for its turn, and not for all of them.
+  let ran = 0
   const slow = Array.from({ length: 14 }, () =>
     call("loops", "a").then(
       () => "",
-      (error: Error) => error.message,
+      (error: Error) => {
+        // One that was turned away never had a turn.
+        if (error.message !== "too many callers at once") ran++
+        return error.message
+      },
     ),
   )
-  const since = performance.now()
   await call("seen", "b")
-  expect(performance.now() - since).toBeLessThan(2 * checkMs + 1000)
+  // The one that was at it, and one more: counted, as each takes as long as this computer is busy.
+  expect(ran).toBeLessThanOrEqual(2)
   const all = await Promise.all(slow)
   expect(all.filter((one) => one === "too many callers at once").length).toBeGreaterThanOrEqual(3)
 }, 30_000)

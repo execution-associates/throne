@@ -167,7 +167,9 @@ test("the checked-in decisions name every route by method, and none that throne 
     lines.length,
   )
   for (const line of lines)
-    expect(line).toMatch(/^\/\S* (?:GET|HEAD|POST|PUT|PATCH|DELETE) (?:open|refused: [a-z]+)$/)
+    expect(line).toMatch(
+      /^\/\S* (?:GET|HEAD|POST|PUT|PATCH|DELETE) (?:open|refused: [a-z]+(?:, open to guests)?)$/,
+    )
   // Nobody has yet to decide on an action, and nothing outside /api is ever open.
   expect(lines.filter((line) => line.endsWith("undecided"))).toEqual([])
   expect(lines.filter((line) => line.endsWith("open") && !line.startsWith("/api/"))).toEqual([])

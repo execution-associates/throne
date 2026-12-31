@@ -158,6 +158,8 @@ export const QueuedMessage = Schema.Struct({
   id: Schema.String,
   text: Schema.String,
   at: Schema.Number,
+  /** Who wrote it, where that was somebody else than the machine's owner. */
+  person: Schema.optionalKey(Schema.String),
 })
 export type QueuedMessage = typeof QueuedMessage.Type
 

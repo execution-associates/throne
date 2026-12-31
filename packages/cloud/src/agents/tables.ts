@@ -28,6 +28,7 @@ export const agentTables = [
   "ratio" REAL NOT NULL DEFAULT 0,
   "links" INTEGER NOT NULL DEFAULT 0,
   "since" INTEGER NOT NULL DEFAULT 0,
+  "clean" INTEGER NOT NULL DEFAULT 0,
   "summary" TEXT
 )`,
   // Each line of it, as Claude Code writes a transcript's.
@@ -43,7 +44,8 @@ export const agentTables = [
   "session" TEXT NOT NULL,
   "text" TEXT NOT NULL,
   "by" TEXT NOT NULL DEFAULT ('other'),
-  "depth" INTEGER NOT NULL DEFAULT 0
+  "depth" INTEGER NOT NULL DEFAULT 0,
+  "lets" INTEGER NOT NULL DEFAULT 0
 )`,
   // Which conversation is a bot's own (bots/bots.ts).
   `CREATE TABLE cloud_bots (

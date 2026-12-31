@@ -7,8 +7,12 @@
 // the link, whoever asks.
 import { apiSegments, matchAction, type Method, type ThroneAction } from "../actions.ts"
 
-/** A refusal's reason, or `open`. */
-export type LinkAccess = "open" | Refusal
+/**
+ * A refusal's reason, `open`, or `guests`: open to somebody else than the owner alone, and refused
+ * to the owner as deciding where throne's data goes. It is for their own devices, which the action
+ * holds them to.
+ */
+export type LinkAccess = "open" | "guests" | Refusal
 export type Refusal =
   /** It answers with a secret's value, or sets one. */
   | "secret"
@@ -271,9 +275,11 @@ export const linkAccess: Readonly<Record<string, LinkAccess>> = {
   share: "trust",
   unshare: "trust",
   list_shares: "trust",
-  add_push_device: "trust",
-  add_push_iphone: "trust",
-  remove_push_device: "trust",
+  get_quiet_hours: open,
+  set_quiet_hours: open,
+  add_push_device: "guests",
+  add_push_iphone: "guests",
+  remove_push_device: "guests",
   test_push_device: "trust",
   update_push_source: "trust",
   delete_push_source: "trust",
@@ -461,6 +467,8 @@ export const decide = (
   method: string,
   address: string,
   actions: ReadonlyArray<ThroneAction>,
+  /** Whether it is somebody else than the owner who asks. */
+  guest = false,
 ): Decision => {
   let given: URL
   try {
@@ -482,7 +490,9 @@ export const decide = (
   const found = matchAction(actions, method, segments)
   if (!found) return refused("unknown")
   const access = linkAccess[found.action.name] ?? "undecided"
-  return access === open ? { ok: true, url, action: found.action.name } : refused(access)
+  if (access === open || (access === "guests" && guest))
+    return { ok: true, url, action: found.action.name }
+  return refused(access === "guests" ? "trust" : access)
 }
 
 /** Throne's actions that nobody has decided on. */

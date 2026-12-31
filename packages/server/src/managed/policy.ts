@@ -19,7 +19,10 @@ export const policyLines = (
   const lines = new Set<string>()
   const add = (method: string, pattern: string) => {
     const decision = decide(method, example(pattern), actions)
-    lines.add(`${pattern} ${method} ${decision.ok ? "open" : `refused: ${decision.why}`}`)
+    const guests = !decision.ok && decide(method, example(pattern), actions, true).ok
+    lines.add(
+      `${pattern} ${method} ${decision.ok ? "open" : `refused: ${decision.why}${guests ? ", open to guests" : ""}`}`,
+    )
   }
   for (const { method, path } of registered)
     for (const one of method === "*" ? methods : [method]) add(one, path)

@@ -284,6 +284,8 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   set_bot_mcp_server: "admin",
   set_profile: "admin",
   set_push_kinds: "admin",
+  get_quiet_hours: "admin",
+  set_quiet_hours: "admin",
   start_bot: "admin",
   start_terminal: "admin",
   list_terminals: "admin",

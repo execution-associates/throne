@@ -6,6 +6,7 @@
 // (agents-find.ts, fleetForCaller).
 import type { AssistantLevel } from "@throne/link"
 import type { Tool } from "../mcp.ts"
+import type { Person } from "../people.ts"
 import type { AskAct } from "./asks.ts"
 import { withoutLaunchFlags } from "./masks.ts"
 
@@ -42,7 +43,7 @@ export interface AssistantDeps {
   /** Throne's MCP tools, as somebody who is not at this machine has them. */
   readonly tools: () => Promise<ReadonlyArray<Tool>>
   /** Runs one as the owner's assistant, over the link: which one, by its device's id. */
-  readonly run: <A>(assistant: string, work: () => Promise<A>) => Promise<A>
+  readonly run: <A>(assistant: string, work: () => Promise<A>, who: Person) => Promise<A>
 }
 
 const allows = (level: AssistantLevel, name: string) => {
@@ -104,11 +105,13 @@ export const serveAssistant = async (
     assistant,
     acts,
     device,
+    who,
   }: {
     readonly assistant: AssistantDeps
     readonly acts: ReadonlyArray<AskAct>
-    /** Which assistant it is. */
+    /** Which assistant it is, and whose. */
     readonly device: string
+    readonly who: Person
   },
 ): Promise<{ readonly status: number; readonly answer: unknown }> => {
   const own = async () => (await assistant.tools()).filter((one) => allows(level, one.name))
@@ -147,7 +150,7 @@ export const serveAssistant = async (
       if (args.choice !== act.no && (await act.holds(ask)))
         return { status: 200, answer: failed("This can only be approved at the machine itself.") }
   try {
-    const text = await assistant.run(device, () => tool.run(args))
+    const text = await assistant.run(device, () => tool.run(args), who)
     return { status: 200, answer: { content: [{ type: "text", text: plain(text) }] } }
   } catch (error) {
     return { status: 200, answer: failed(error instanceof Error ? error.message : "It failed.") }

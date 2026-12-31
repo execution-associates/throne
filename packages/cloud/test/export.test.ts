@@ -29,9 +29,8 @@ const looked = new Set(
   plan_milestones plan_projects plan_reminder_runs plan_rhythm_hits plan_rhythms plan_task_after
   plan_task_events plan_tasks plan_updates plan_version push_deliveries push_routes push_seen
   push_sources said schema_migrations scheduled_commands secret_callers secret_reads secrets
-  sequences share_failures share_hosts share_people share_redirects share_requests shares`.split(
-    /\s+/,
-  ),
+  sequences share_failures share_hosts share_people share_redirects share_requests shares
+  people works_for`.split(/\s+/),
 )
 /** What sounds like it opens something and is a name, or says which thing is meant. */
 const names = new Set(

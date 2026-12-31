@@ -12,7 +12,16 @@ export async function run(s: System) {
   await installCli(s.home, "agent")
   await installThrone(s.home)
   /** How the site has it. */
-  const cloud = { on: false, open: true, away: false, locks: 0, touches: 0, times }
+  const cloud = {
+    off: false,
+    signedOut: false,
+    on: false,
+    open: true,
+    away: false,
+    locks: 0,
+    touches: 0,
+    times,
+  }
   /** What the cloud machine says of its asks instead, once it means harm. */
   let forged:
     | {
@@ -36,6 +45,9 @@ export async function run(s: System) {
       if (names !== "c_ada0000001") return no("another_machine", 409)
     }
     if (pathname.startsWith("/m/cloud/")) {
+      if (cloud.signedOut) return no("signed_out", 401)
+      if (cloud.off)
+        return request.method === "HEAD" ? no("another_machine", 409) : no("not_found", 404)
       if (cloud.away) return no("away", 503)
       if (!cloud.open) return no("locked", 423)
       const to = `${base}${pathname.slice("/m/cloud".length)}${search}`
@@ -73,6 +85,8 @@ export async function run(s: System) {
       return new Response(got.body, { status: got.status, headers: said })
     }
     if (!cloud.on) return undefined
+    if (pathname === "/api/cloud" && (cloud.off || cloud.signedOut))
+      return Response.json({ machine: null })
     if (pathname === "/api/cloud")
       return Response.json({
         machine: { id: "c_ada0000001", name: "Cloud", open: cloud.open, times: cloud.times },
@@ -227,6 +241,15 @@ document.querySelector("button").onclick = () => throne.emit("sail", { ship: "Ve
       timeout: 20_000,
     })
 
+    // The site switches the machine off under the open tab. It comes back on the same page.
+    cloud.off = true
+    await go("#/jobs")
+    await shows(page, "Cloud is switched off")
+    assert.equal(await page.evaluate(() => document.getElementById("app")!.inert), true)
+    cloud.off = false
+    await isOpen(page)
+    assert.equal(new URL(page.url()).hash, "#/jobs")
+
     // Its times are the site's to keep, and Lock now locks all that the page shows.
     await go("#/settings/server")
     await page.waitForSelector("[aria-label='Lock when untouched for']")
@@ -256,6 +279,19 @@ document.querySelector("button").onclick = () => throne.emit("sail", { ship: "Ve
     await page.waitForSelector("ul.machines li", { timeout: 15_000 })
     await press(page, "Open Cloud")
     await shows(page, "Cloud was closed here")
+    cloud.open = true
+    await page.goto(`${site}/open/`)
+    await isOpen(page)
+    cloud.signedOut = true
+    const refusal = await page.evaluate(() =>
+      fetch("/api/offers").then(
+        () => "",
+        (error: Error) => error.message,
+      ),
+    )
+    assert.equal(refusal, "You are no longer signed in.")
+    await shows(page, "You are no longer signed in")
+    assert.ok(!(await text()).includes("Cloud is locked"))
     assert.deepEqual(mistakes, [])
   } catch (error) {
     await page

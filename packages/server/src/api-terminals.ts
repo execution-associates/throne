@@ -1,3 +1,4 @@
+import { agentMachine } from "./agent-machine.ts"
 // Terminals as the UI drives them: a plain terminal or a split, an agent's
 // session read as its transcript, a message typed into it, an interrupt, and
 // answers to its dialogs (a permission, a question in the person's own words,
@@ -37,6 +38,14 @@ import { machineOf, projectSlug, type Session, type Transcripts } from "./transc
 import type { TapReader } from "./tap-client.ts"
 
 export interface TerminalDeps {
+  /** What a person types, with their name where there is somebody to tell them from (people.ts). */
+  readonly sign?: (text: string, address?: string) => Promise<string>
+  /** Who a message says it is from, by the sender's own word (people.ts). */
+  readonly sender?: (from: string | undefined) => string | undefined
+  /** Somebody else than the owner who writes now. */
+  readonly guest?: () => string | undefined
+  /** Somebody wrote to it: from now on it works for them (people.ts), where that is a person's own word. */
+  readonly wrote?: (address: string) => Promise<void>
   readonly fleet: () => Fleet
   readonly call: <T>(method: string, params: Record<string, unknown>) => Promise<T>
   readonly runProgram: (params: Record<string, unknown>) => Promise<{ address?: string }>
@@ -318,7 +327,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
         const cwd = (args.cwd ?? "").trim()
         const command = (args.command ?? "").trim()
         const title = (args.title ?? "").trim()
-        let machine = args.machine ?? null
+        let machine = args.machine ?? agentMachine
         if (machine !== null && !machineName.test(machine)) throw new ActionError("no such machine")
         if (cwd !== "" && !cwd.startsWith("/"))
           throw new ActionError("the folder must be an absolute path")
@@ -512,16 +521,22 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
       method: "POST",
       path: "terminals/:address/send",
       input: S.Struct({ address: S.String, text: S.String, fromChat: optional(S.Boolean) }),
-      run: async ({ address, text, fromChat }) => {
-        if (text.trim() === "") throw new ActionError("text is required")
+      run: async ({ address, text: typed, fromChat }) => {
+        if (typed.trim() === "") throw new ActionError("text is required")
+        const text = (await deps.sign?.(typed, address)) ?? typed
         const found = find(address) ?? (await currentTerminal(call, address))
         if (!found?.live) throw new ActionError("no such terminal", 404)
+        // Whoever wrote to it last is whom it works for, once it has what they wrote.
+        const moved = async <A>(answer: A) => {
+          await deps.wrote?.(address)
+          return answer
+        }
         // An Agent SDK agent takes a follow-up on its runner's socket, even mid-turn.
         const sdkId = found.labels["throne.sdk"]
         if (sdkId) {
           await reachSdk(() => sendSdk(sdkId, { type: "user", text }))
           // The runner reports its turn to herdr-core; until it has, its status is what herdr-core said.
-          return { ok: true, status: found.status?.state ?? null, started: true }
+          return moved({ ok: true, status: found.status?.state ?? null, started: true })
         }
         if (found.status?.state === "blocked") {
           throw new ActionError("it is waiting on a dialog; answer that first", 409)
@@ -544,14 +559,14 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
             // The editor already holds the whole message. A key, unlike a
             // second paste, doesn't wait for the old draft to be submitted.
             await call("terminal.keys", { terminal: address, keys: ["enter"] })
-            return { ok: true, status: current.status?.state ?? null, started: null }
+            return moved({ ok: true, status: current.status?.state ?? null, started: null })
           }
         }
         const sent = await call<{ status?: string | null; started?: boolean | null }>(
           "terminal.send",
           { terminal: address, text },
         )
-        return { ok: true, status: sent.status ?? null, started: sent.started ?? null }
+        return moved({ ok: true, status: sent.status ?? null, started: sent.started ?? null })
       },
     }),
     action({
@@ -573,7 +588,10 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
         // idle would take it: send_terminal, which its own queue takes mid-turn.
         if (address.includes("/"))
           throw new ActionError("send it: an agent on another machine takes it mid-turn", 409)
-        return { ok: true, queued: await deps.queue.add(address, text) }
+        const signed = (await deps.sign?.(text, address)) ?? text
+        const queued = await deps.queue.add(address, signed, deps.guest?.())
+        await deps.wrote?.(address)
+        return { ok: true, queued }
       },
     }),
     action({
@@ -750,7 +768,8 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
           await call("terminal.keys", { terminal: found.address, keys: [String(choice)] })
           return { ok: true }
         }
-        await refusing(() => answerInWords(keysOf(found.address), first.options.length, text ?? ""))
+        const words = (await deps.sign?.(text ?? "")) ?? text ?? ""
+        await refusing(() => answerInWords(keysOf(found.address), first.options.length, words))
         return { ok: true }
       },
     }),
@@ -770,7 +789,17 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
           // Looked at once more just before the first key: a dialog that went
           // while its questions were read gets no keys.
           blockedOn(agent, "question", expect)
-          await answerDialog(keysOf(found.address), questions, answers)
+          // Their own words go by their name; an option's label is the agent's own.
+          const signed = await Promise.all(
+            answers.map((list, at) =>
+              Promise.all(
+                list.map(async (one) =>
+                  questions[at]?.options.includes(one) ? one : ((await deps.sign?.(one)) ?? one),
+                ),
+              ),
+            ),
+          )
+          await answerDialog(keysOf(found.address), questions, signed)
         })
         return { ok: true }
       },

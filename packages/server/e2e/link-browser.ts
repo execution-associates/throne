@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import type { Terminal } from "@throne/protocol"
-import type { CDPSession, Page } from "puppeteer-core"
+import puppeteer, { type Browser, type CDPSession, type Page } from "puppeteer-core"
 import { fromBase64url, publicKeyOf } from "@throne/link"
 import pkg from "../../../package.json"
 import { TestApp } from "../test/managed/app.ts"
@@ -112,6 +112,30 @@ function siteFor(
   }
 }
 
+async function register(page: Page, name: string) {
+  return page.evaluate(async (name) => {
+    const made = (await navigator.credentials.create({
+      publicKey: {
+        challenge: new Uint8Array(32),
+        rp: { id: location.hostname, name: "site" },
+        user: { id: new Uint8Array(16), name, displayName: name },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        authenticatorSelection: { residentKey: "required", userVerification: "required" },
+      },
+    })) as PublicKeyCredential
+    const data = new Uint8Array(
+      (made.response as AuthenticatorAttestationResponse).getAuthenticatorData(),
+    )
+    // The public key follows the id, which follows 53 bytes and its own length in two.
+    const cose = data.slice(55 + ((data[53]! << 8) | data[54]!))
+    const text = btoa(String.fromCharCode(...cose))
+    return {
+      id: made.id,
+      publicKey: text.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, ""),
+    }
+  }, name)
+}
+
 export const authenticator = async (page: Page) => {
   const chrome = await page.createCDPSession()
   await chrome.send("WebAuthn.enable")
@@ -184,29 +208,7 @@ export async function openInBrowser(
   await page.setViewport({ width: 1280, height: 820 })
   await page.goto(`${site}/blank`)
   const own = await authenticator(page)
-  known.push(
-    await page.evaluate(async () => {
-      const made = (await navigator.credentials.create({
-        publicKey: {
-          challenge: new Uint8Array(32),
-          rp: { id: location.hostname, name: "site" },
-          user: { id: new Uint8Array(16), name: "ada", displayName: "ada" },
-          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-          authenticatorSelection: { residentKey: "required", userVerification: "required" },
-        },
-      })) as PublicKeyCredential
-      const data = new Uint8Array(
-        (made.response as AuthenticatorAttestationResponse).getAuthenticatorData(),
-      )
-      // The public key follows the id, which follows 53 bytes and its own length in two.
-      const cose = data.slice(55 + ((data[53]! << 8) | data[54]!))
-      const text = btoa(String.fromCharCode(...cose))
-      return {
-        id: made.id,
-        publicKey: text.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, ""),
-      }
-    }),
-  )
+  known.push(await register(page, "ada"))
 
   // In the browser: this one may use the relay, and a machine is connected with its code.
   await page.goto(`${site}/open/`)
@@ -599,6 +601,154 @@ export async function run(s: System) {
       assert.equal(carried.includes(known_), false, known_)
     assert.deepEqual(mistakes, [])
   } finally {
+    relay.stop()
+  }
+}
+
+export async function sharedMachine(s: System) {
+  await installCli(s.home, "agent")
+  await installThrone(s.home)
+  let guestBrowser: Browser | undefined
+  let guestKey: Awaited<ReturnType<typeof register>> | undefined
+  const snapshots: Array<{ guests: Array<{ email: string; until: number | null }> }> = []
+  const { relay, page, site, own, go } = await openInBrowser(s, async (request, url) => {
+    if (url.pathname === "/api/link/machine/guests") {
+      snapshots.push((await request.json()) as (typeof snapshots)[number])
+      return Response.json({ ok: true })
+    }
+    if (!request.headers.get("cookie")?.includes("guest=yes")) return
+    if (url.pathname === "/api/me")
+      return Response.json({ user: { id: "guest", email: "ann@example.test" } })
+    if (url.pathname === "/api/link/passkeys") return Response.json([guestKey])
+  })
+  try {
+    const enabled = await throne(s, ["script", "-qec", "throne people on", "/dev/null"])
+    assert.equal(enabled.code, 0, enabled.out + enabled.err)
+    await page.reload()
+    await isOpen(page)
+    await go("#/settings/server")
+    await press(page, "People")
+    await page.waitForSelector("#gate input[type=email]")
+    await page.type("#gate input[type=email]", "ann@example.test")
+    const before = own.taps()
+    await press(page, "Invite with passkey")
+    await shows(page, "Send this link yourself")
+    assert.equal(own.taps(), before + 1)
+    const url = await page.$eval(
+      "#gate input[readonly]",
+      (node) => (node as HTMLInputElement).value,
+    )
+    await s.until(
+      async () => snapshots.at(-1)?.guests[0]?.email === "ann@example.test",
+      "invitation sent without the fragment",
+    )
+    assert.ok(!JSON.stringify(snapshots).includes("#join"))
+    guestBrowser = await puppeteer.launch({
+      executablePath: s.browser.process()!.spawnfile,
+      headless: "shell",
+      userDataDir: join(s.home, "guest-chrome"),
+      args: [
+        "--no-sandbox",
+        "--disable-gpu",
+        "--force-prefers-reduced-motion",
+        "--disable-background-networking",
+        "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
+      ],
+    })
+    const guest = await guestBrowser.newPage()
+    await guest.goto(`${site}/blank`)
+    await guest.evaluate(() => {
+      document.cookie = "guest=yes; path=/"
+    })
+    const ann = await authenticator(guest)
+    guestKey = await register(guest, "ann")
+    await guest.goto(url)
+    await shows(guest, "Signed in as ann@example.test")
+    await press(guest, "Join with your passkey")
+    await shows(guest, "Compare these six words")
+    assert.equal(ann.taps(), 1)
+    await press(page, "Refresh")
+    await shows(page, "All six match")
+    const six = await words(guest)
+    assert.equal(six.length, 6)
+    assert.deepEqual(await words(page), six)
+    await press(page, "All six match. Let in")
+    await shows(page, "1 browser,")
+    assert.equal(own.taps(), before + 2)
+    await press(guest, "Open shared machine")
+    await isOpen(guest)
+    await guest.evaluate(() => {
+      location.hash = "#/settings/server"
+    })
+    await shows(guest, "This browser")
+    assert.equal(await guest.$(button("People")), null)
+    // Writes travel over each browser's own channel. Each reads what the other wrote.
+    for (const [writer, reader, title] of [
+      [guest, page, "Guest notes"],
+      [page, guest, "Owner notes"],
+    ] as const) {
+      const status = await writer.evaluate(
+        async (title) =>
+          (
+            await fetch("/api/docs", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ title }),
+            })
+          ).status,
+        title,
+      )
+      assert.equal(status, 201)
+      assert.ok(
+        await reader.evaluate(
+          async (title) => (await (await fetch("/api/docs")).text()).includes(title),
+          title,
+        ),
+      )
+    }
+    assert.equal(
+      await guest.evaluate(
+        async () =>
+          (await fetch("/api/server-settings/access", { method: "PUT", body: "{}" })).status,
+      ),
+      403,
+    )
+    await press(page, "Done")
+    await page.click('[data-setting="server/admins"] .setting-head')
+    const admins = await page.waitForFunction(
+      () =>
+        Array.from(document.querySelectorAll("label")).find((el) => el.textContent === "Admins")
+          ?.htmlFor,
+    )
+    await page.type(`input[id="${await admins.jsonValue()}"]`, "owner@example.test")
+    await page.focus('xpath///button[normalize-space(.)="Save" and not(@disabled)]')
+    await page.keyboard.press("Enter")
+    await page.waitForFunction(() =>
+      document.querySelector('[data-setting="server/admins"]')?.textContent?.includes("1 person"),
+    )
+    assert.equal(own.taps(), before + 3)
+    await press(page, "People")
+    const terminal = await throne(
+      s,
+      [
+        "script",
+        "-qec",
+        "printf 'test-access\\ny\\n' | script -qec 'throne people access THRONE_ACCESS_TEAM' /dev/null",
+        "/dev/null",
+      ],
+      { THRONE_DATABASE_URL: s.database },
+    )
+    assert.equal(terminal.code, 0, terminal.err)
+    assert.match(terminal.out, /Saved/)
+    await press(page, "Remove")
+    await shows(guest, "no longer lets this browser in", 5000)
+    assert.equal(own.taps(), before + 4)
+    assert.equal(await page.evaluate(async () => (await fetch("/api/docs")).status), 200)
+    await guest.reload()
+    await shows(guest, "no longer lets this browser in")
+    await s.until(async () => snapshots.at(-1)?.guests.length === 0, "guest removed from site")
+  } finally {
+    await guestBrowser?.close()
     relay.stop()
   }
 }

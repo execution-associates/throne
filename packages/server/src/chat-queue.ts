@@ -32,6 +32,9 @@ type Queues = Record<string, ReadonlyArray<QueuedMessage>>
 const KEY = "chat-queue"
 
 export class ChatQueue {
+  /** Whether who wrote a message, somebody else than the owner, is let in still. */
+  stays: (person: string) => boolean = () => true
+
   /** The queues as last read or written here: what the fleet's snapshot, which cannot wait, shows. */
   private seen: Queues = {}
 
@@ -90,11 +93,12 @@ export class ChatQueue {
     return result
   }
 
-  add(address: string, text: string): Promise<QueuedMessage> {
+  add(address: string, text: string, person?: string): Promise<QueuedMessage> {
     const one: QueuedMessage = {
       id: `q_${this.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
       text,
       at: this.now(),
+      ...(person === undefined ? {} : { person }),
     }
     return this.edit((queues) => {
       ;(queues[address] ??= []).push(one)
@@ -113,12 +117,22 @@ export class ChatQueue {
   }
 
   /** Every message of a terminal, in the order sent, and none left. */
+  /** Forgets what those people wrote and no agent has yet. */
+  async drop(people: ReadonlyArray<string>): Promise<void> {
+    const theirs = (one: QueuedMessage) => one.person !== undefined && people.includes(one.person)
+    if (!Object.values(await this.all()).some((list) => list.some(theirs))) return
+    await this.edit((queues) => {
+      for (const [address, list] of Object.entries(queues))
+        queues[address] = list.filter((one) => !theirs(one))
+    })
+  }
+
   async take(address: string): Promise<ReadonlyArray<QueuedMessage>> {
     if ((await this.of(address)).length === 0) return []
     return this.edit((queues) => {
       const list = queues[address] ?? []
       delete queues[address]
-      return list
+      return list.filter((one) => one.person === undefined || this.stays(one.person))
     })
   }
 

@@ -102,6 +102,10 @@ export const AskOption = Schema.Struct({
    * https: (wa.me is https). The server refuses any other scheme.
    */
   url: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(Limits.optionUrl))),
+  /** Throne's own, in the cloud: pressing it may let the agent act in the person's Chrome. */
+  grants: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "Set by Throne itself; leave it out.",
+  }),
 })
 export type AskOption = typeof AskOption.Type
 

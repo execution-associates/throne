@@ -20,6 +20,7 @@ import type { Fleet, InboxItem, Kinds, Notice, PushKind } from "@throne/protocol
 import { agentNotice, defaultKinds, inboxTag, pushKinds } from "@throne/protocol"
 import { type ApnsEnvironment, apnsTransport, isDeviceToken } from "./apns.ts"
 import type { Chat } from "./chat.ts"
+import { atTheDoor, type Person } from "./people.ts"
 
 // The kinds, the notice and what a terminal is worth one as live in
 // @throne/protocol (notice.ts), where the desktop app reads them too.
@@ -55,10 +56,18 @@ interface Sub {
 const kindsKey = "lasso_push_kinds"
 
 /** What of chat keeps the devices and sends to them. */
-export type PushChat = Pick<Chat, "store" | "notifier" | "adminPersonId">
+export type PushChat = Pick<Chat, "store" | "notifier" | "adminPersonId" | "personFor">
 
 export class AdminPush {
-  constructor(private readonly chat: PushChat) {}
+  constructor(
+    private readonly chat: PushChat,
+    /** All who are let in, the owner first: each has devices of their own. */
+    private readonly everyone: () => ReadonlyArray<Person> = () => [atTheDoor()],
+  ) {}
+
+  private personOf(who: Person): Promise<string> {
+    return who.owner ? this.chat.adminPersonId() : this.chat.personFor(who)
+  }
 
   private get db() {
     return this.chat.store.db
@@ -98,9 +107,31 @@ export class AdminPush {
     return AdminPush.kindsIn(await this.allKinds(), deviceId)
   }
 
-  /** The admin's devices with a push subscription, oldest first. */
+  /** The hours in which whoever is at the door is told nothing; null for none. */
+  async quiet(): Promise<{ from: string; to: string; zone: string } | null> {
+    const settings = await this.chat.store.personSettings(await this.personOf(atTheDoor()))
+    const { quiet_hours: hours, time_zone: zone } = settings
+    return hours && zone ? { from: hours.start, to: hours.end, zone } : null
+  }
+
+  async setQuiet(quiet: { from: string; to: string; zone: string } | null): Promise<void> {
+    await this.chat.store.updateSettings(await this.personOf(atTheDoor()), {
+      time_zone: quiet?.zone ?? null,
+      quiet_hours: quiet ? { start: quiet.from, end: quiet.to } : null,
+    })
+  }
+
+  /**
+   * When that one may be told what there is to tell about an agent now: at once, or as their quiet
+   * hours end. The owner is told at once, as with one person; their hours hold what bots send.
+   */
+  async tellAt(who: Person, now: number): Promise<number> {
+    return who.owner ? now : this.chat.store.quietUntil(await this.personOf(who), now)
+  }
+
+  /** Their devices with a push subscription, oldest first. */
   async devices(): Promise<ReadonlyArray<PushDevice>> {
-    const person = await this.chat.adminPersonId()
+    const person = await this.personOf(atTheDoor())
     const rows = await this.db.all<{ id: string; label: string; created_at: string }>(
       `SELECT d.id, d.label, d.created_at FROM chat_devices d
        JOIN chat_push_subscriptions s ON s.device_id = d.id
@@ -130,7 +161,7 @@ export class AdminPush {
     keys: { p256dh: string; auth: string }
     name?: string | undefined
   }): Promise<PushDevice> {
-    const person = await this.chat.adminPersonId()
+    const person = await this.personOf(atTheDoor())
     const name =
       (input.name ?? "")
         .replace(/[<>"\\`\n\r\t]/g, "")
@@ -182,7 +213,7 @@ export class AdminPush {
     } catch {
       throw new PushError("origin is not a web origin")
     }
-    const person = await this.chat.adminPersonId()
+    const person = await this.personOf(atTheDoor())
     const name =
       (input.name ?? "")
         .replace(/[<>"\\`\n\r\t]/g, "")
@@ -261,9 +292,9 @@ export class AdminPush {
     return payload.type === "ask" && kinds.bot_ask
   }
 
-  /** The admin's devices' subscriptions, each with its kinds; none for a device not throne's. */
-  private async subscriptions(): Promise<ReadonlyArray<Sub & { kinds: Kinds }>> {
-    const person = await this.chat.adminPersonId()
+  /** One person's devices' subscriptions, each with its kinds; none for a device not throne's. */
+  private async subscriptions(who: Person): Promise<ReadonlyArray<Sub & { kinds: Kinds }>> {
+    const person = await this.personOf(who)
     const rows = await this.db.all<Sub>(
       `SELECT s.device_id, s.transport, s.endpoint, s.p256dh, s.auth FROM chat_push_subscriptions s
        JOIN chat_devices d ON d.id = s.device_id WHERE d.person_id = ? AND d.revoked_at IS NULL`,
@@ -276,9 +307,17 @@ export class AdminPush {
     })
   }
 
-  /** Sends a notice to every device that chose its kind; how many took it. */
-  async send(kind: PushKind | "test", notice: Notice, only?: string): Promise<number> {
-    const subs = (await this.subscriptions())
+  /**
+   * Sends a notice to every device of the one it is for that chose its kind, the owner where none is
+   * said; how many took it.
+   */
+  async send(
+    kind: PushKind | "test",
+    notice: Notice,
+    only?: string,
+    to: Person = this.everyone()[0]!,
+  ): Promise<number> {
+    const subs = (await this.subscriptions(to))
       .filter((sub) => only === undefined || sub.device_id === only)
       .filter((sub) => kind === "test" || sub.kinds[kind])
     let sent = 0
@@ -307,9 +346,10 @@ export class AdminPush {
    */
   async close(tags: ReadonlyArray<string>): Promise<number> {
     if (tags.length === 0) return 0
-    const subs = (await this.subscriptions()).filter(
-      (sub) => sub.transport !== "webpush" || !appleEndpoint(sub.endpoint),
-    )
+    const theirs = await eachPerson(this.everyone(), (who) => this.subscriptions(who))
+    const subs = theirs
+      .flat()
+      .filter((sub) => sub.transport !== "webpush" || !appleEndpoint(sub.endpoint))
     let sent = 0
     for (const sub of subs) {
       const transport = this.chat.notifier.transport(sub.transport)
@@ -338,8 +378,25 @@ export class AdminPush {
         url: "/settings/notifications",
       },
       id,
+      atTheDoor(),
     )
   }
+}
+
+/**
+ * Runs `work` for everybody, the owner first. The owner's trouble is the caller's; somebody else's
+ * is theirs alone, and stops nothing for the others.
+ */
+export const eachPerson = async <A>(
+  everyone: ReadonlyArray<Person>,
+  work: (who: Person) => Promise<A>,
+): Promise<ReadonlyArray<A>> => {
+  const [owner, ...others] = everyone
+  const rest = await Promise.allSettled(others.map(work))
+  return [
+    ...(owner ? [await work(owner)] : []),
+    ...rest.flatMap((one) => (one.status === "fulfilled" ? [one.value] : [])),
+  ]
 }
 
 /** Apple's push service (Safari, and iOS from the home screen). */
@@ -357,14 +414,25 @@ export interface SentTags {
   change<T>(change: (all: Record<string, number>) => T): Promise<T>
 }
 
-/** SentTags in the database's `kv`. */
-export const sentTags = (db: Db, key = "push_sent_tags"): SentTags => ({
-  change: (change) =>
+/** A notice that quiet hours hold. */
+export interface Held {
+  readonly kind: PushKind
+  readonly notice: Notice
+  readonly at: number
+}
+/** Those held, kept where a throne that starts again finds them. */
+export interface HeldNotices {
+  change<T>(change: (all: Record<string, Held>) => T): Promise<T>
+}
+
+/** SentTags, or HeldNotices, in the database's `kv`. */
+export const sentTags = <V = number>(db: Db, key = "push_sent_tags") => ({
+  change: <T>(change: (all: Record<string, V>) => T) =>
     db.tx(async () => {
       const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key)
-      let all: Record<string, number> = {}
+      let all: Record<string, V> = {}
       try {
-        all = row ? (JSON.parse(row.value) as Record<string, number>) : {}
+        all = row ? (JSON.parse(row.value) as Record<string, V>) : {}
       } catch {}
       const before = JSON.stringify(all)
       const result = change(all)
@@ -388,6 +456,9 @@ export interface GateDeps {
   readonly send: (kind: PushKind, notice: Notice) => Promise<number>
   readonly close: (tags: ReadonlyArray<string>) => Promise<number>
   readonly sent: SentTags
+  /** When whom this tag is for may be told: later than now in their quiet hours. */
+  readonly tellAt?: (tag: string, now: number) => Promise<number>
+  readonly held?: HeldNotices
   /** How long an agent's dialog must stay in the Inbox before it is pushed. */
   readonly settleMs?: number
   readonly log?: (line: string) => void
@@ -427,15 +498,43 @@ export class PushGate {
   /** Sends a notice once its tag has stayed in the Inbox for the settle time. */
   async offer(kind: PushKind, notice: Notice): Promise<void> {
     if (!(await this.present(notice.tag))) return
+    this.later(kind, notice, this.deps.settleMs ?? 6000)
+  }
+
+  private later(kind: PushKind, notice: Notice, wait: number): void {
     const before = this.waiting.get(notice.tag)
     if (before) clearTimeout(before)
     this.waiting.set(
       notice.tag,
       setTimeout(() => {
         this.waiting.delete(notice.tag)
-        void this.send(kind, notice).catch(() => 0)
-      }, this.deps.settleMs ?? 6000),
+        void (async () => {
+          // Their quiet hours hold it; it is told as they end, if it still waits.
+          const now = Date.now()
+          const at = (await this.deps.tellAt?.(notice.tag, now)) ?? now
+          if (at > now) {
+            await this.deps.held?.change((all) => void (all[notice.tag] = { kind, notice, at }))
+            this.later(kind, notice, at - now)
+          } else {
+            await this.deps.held?.change((all) => void delete all[notice.tag])
+            await this.send(kind, notice)
+          }
+        })().catch(() => undefined)
+      }, wait),
     )
+  }
+
+  /** Waits again for what was held before a restart, or by the throne that ran the loops before. */
+  async resume(): Promise<void> {
+    const held = (await this.deps.held?.change((all) => Object.values(all))) ?? []
+    for (const { kind, notice, at } of held)
+      if (!this.waiting.has(notice.tag)) this.later(kind, notice, Math.max(0, at - Date.now()))
+  }
+
+  /** Lets go of its timers: what is held stays written down. */
+  stop(): void {
+    for (const timer of this.waiting.values()) clearTimeout(timer)
+    this.waiting.clear()
   }
 
   /** Whether chat's notifier may push this tag (a bot's ask): only while it is in the Inbox. */
