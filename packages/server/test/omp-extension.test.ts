@@ -401,3 +401,30 @@ test("an omp role in the prompt is told as the model it is in this session", asy
   expect(told!.message.content).toContain("@default is throne-codex/gpt-6-luna in this session.")
   expect(told!.message.content).toContain("throne://model/omp/@gone has no model in this session")
 })
+
+test("the main agent is told of a full disk, once, and again after a compaction", async () => {
+  const before = process.env.THRONE_DISK_WARN
+  // Its own disks, measured: any of them is past 1%.
+  process.env.THRONE_DISK_WARN = "1"
+  try {
+    const { emit, context, ctx } = await boot({ text: "" })
+    const main = { ...ctx, cwd: process.env.HOME }
+    const prompt = { prompt: "go on" }
+    expect(await emit("before_agent_start", prompt, context({ kind: "sub" }))).toEqual([])
+    const [first] = (await emit("before_agent_start", prompt, main)) as Array<{
+      message: { customType: string; content: string; display: boolean }
+    }>
+    expect(first?.message).toMatchObject({ customType: "throne-disk", display: false })
+    expect(first?.message.content).toStartWith("[throne disk] The disk of your working folder")
+    expect(first?.message.content).toContain("Avoid writing large files.")
+    expect(await emit("before_agent_start", prompt, main)).toEqual([])
+    expect(await emit("tool_result", {}, main)).toEqual([])
+    await emit("session_compact", {}, main)
+    expect(await emit("tool_result", {}, main)).toEqual([
+      { additionalContext: expect.stringContaining("% full") },
+    ])
+  } finally {
+    if (before === undefined) delete process.env.THRONE_DISK_WARN
+    else process.env.THRONE_DISK_WARN = before
+  }
+})

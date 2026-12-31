@@ -54,6 +54,8 @@ The loopback is asked once, at session start. The connector is not touched until
 
 Through the connector the mod calls throne's `ask_user`, `get_ask` and `withdraw_ask` tools, naming the session (`session: {id, title}`) and the dialog (`dialog: question | permission`).
 
+An agent is told when a disk it works on (the working, home or temp folder's, measured with `df`) is 85% full, with its next prompt or after a tool's result, and again at 90% and 95%. `THRONE_DISK_WARN` sets another percentage, or `off`.
+
 A session started with `THRONE_ASKS_QUIET=1` files every ask without a push (tests, or a session the person is watching).
 
 ## Install
