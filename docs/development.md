@@ -1610,7 +1610,8 @@ no agent has them as a tool, and a post is taken only from the person's own page
 terminal, carrying a token, or an Access service token). That stops an agent by accident, not one set on it: on
 this machine an agent runs as the person, can forge a page's headers, and has the same Claude login. Beside an open chat are a
 project’s threads or a Duet channel’s tasks with their steps, read again every 15 seconds. A permission a session is
-stopped on shows as its card, with Allow once and Decline; other cards and questions link to claude.ai. In the sidebar they are under Claude, as Duet and
+stopped on shows as its card, to be read; it is approved in claude.ai, which refuses an answer sent from here, as
+every other card and question is. In the sidebar they are under Claude, as Duet and
 Projects; one can be pinned (`chat:<id>` among the pins). The sidebar’s sections are dragged by their grips into
 the person’s order (`sectionOrder` in the UI’s state). Settings › Agents › Claude chats turns all of it off
 (`THRONE_CLAUDE_CHATS`).
