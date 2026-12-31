@@ -50,6 +50,20 @@ function siteFor(
       return new Response("<!doctype html><title>x</title>", {
         headers: { "content-type": "text/html" },
       })
+    if (url.pathname === "/api/link/addresses")
+      return Response.json({
+        addresses: [...machines].map(([machineId, name], index) => ({
+          slug: `desk-${index + 1}`,
+          machineId,
+          name,
+          cloud: false,
+          owner: true,
+        })),
+      })
+    if (url.pathname.startsWith("/m/"))
+      return new Response(Bun.file(join(built, "index.html")), {
+        headers: { "content-security-policy": `${policy}; frame-src ${frames()}` },
+      })
     if (url.pathname.startsWith("/open/")) {
       const asked = url.pathname.slice("/open/".length)
       const name = asked === "" || asked === "connect" ? "index.html" : asked

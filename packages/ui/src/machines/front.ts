@@ -19,6 +19,7 @@ import { type Seat, takeSeat } from "./seat.ts"
 export const runFront = (
   all: Machines,
   options: {
+    readonly path?: (id: string) => string
     /** Told as another machine comes to the front. */
     readonly came?: (id: string) => void
   } = {},
@@ -58,7 +59,12 @@ export const runFront = (
   window.addEventListener(
     "popstate",
     (event) => {
-      const id = whose(event.state)
+      // A browser-created hash entry can have no state. Its machine is still in the path.
+      const id =
+        whose(event.state) ??
+        (location.pathname.startsWith("/m/")
+          ? all.list().find((one) => options.path?.(one.id) === location.pathname)?.id
+          : undefined)
       if (id === undefined || id === heading) return
       event.stopImmediatePropagation()
       // One that can't be reached now, or is gone: Now of the machine in front, never its namesake.
@@ -137,7 +143,9 @@ export const runFront = (
     document.getElementById("app")!.replaceChildren()
     all.bringForward(id)
     options.came?.(id)
-    history[step ? "pushState" : "replaceState"](null, "", `#${placeOn(id, to.replace(/^#/, ""))}`)
+    const path = options.path?.(id) ?? ""
+    const place = placeOn(id, to.replace(/^#/, ""))
+    history[step ? "pushState" : "replaceState"](null, "", `${path}#${place}`)
     begin()
     await drawn()
   }
@@ -149,6 +157,7 @@ export const runFront = (
   const place = here()
   if (place !== "" && placeOn(first, place) !== place)
     history.replaceState(history.state, "", `#${placeOn(first, place)}`)
+  if (options.path) history.replaceState(history.state, "", location.href)
   setSwitch((id, to, step) => void bring(id, to, step))
   begin()
   return { bring, native }

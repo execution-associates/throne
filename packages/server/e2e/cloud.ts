@@ -88,6 +88,12 @@ export async function run(s: System) {
       return new Response(got.body, { status: got.status, headers: said })
     }
     if (!cloud.on) return undefined
+    if (pathname === "/api/link/addresses")
+      return Response.json({
+        addresses: [
+          { slug: "sky", machineId: "c_ada0000001", name: "Cloud", cloud: true, owner: true },
+        ],
+      })
     if (pathname === "/api/cloud" && (cloud.off || cloud.signedOut))
       return Response.json({ machine: null })
     if (pathname === "/api/cloud")
@@ -123,10 +129,9 @@ export async function run(s: System) {
       ).text,
     ) as { ask_id: string }
 
-    // Somebody who has one begins with it, and their own machine is beside it, with no tap.
+    // A cloud address wins over the paired machine this tab had open. Both are here.
     cloud.on = true
-    await page.evaluate(() => sessionStorage.clear())
-    await page.goto(`${site}/open/`)
+    await page.goto(`${site}/m/sky/`)
     await isOpen(page)
     await page.waitForFunction(
       () =>

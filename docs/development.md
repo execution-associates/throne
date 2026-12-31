@@ -2335,7 +2335,10 @@ on` leaves only that one.
   that the tap opened, since one of the two who had it stole it. "Lock now" ends
   it too. Pairing ends with a ticket, so the tap that lets a browser in also
   opens it the first time.
-- **Assistants** (`managed/assistant.ts`) reach a machine through the site's `/mcp`.
+- **Assistants** (`managed/assistant.ts`) can reach one machine at `/m/<slug>/mcp`.
+  For a machine-specific request, `POST /api/assistant/ask` names the machine with
+  `machineId` and `machineName`. The consent page offers that machine alone. A request
+  with no target lets the person choose among their own machines.
   A paired browser asks the machine to admit the client's key. The passkey confirms
   the key, name and access level. The machine advertises `fullAssistant` when it
   supports full access. A client the owner connects has the local MCP tools,
@@ -2386,6 +2389,11 @@ on` leaves only that one.
   machine's; the others are followed (`follow.ts`) for the sidebar, the Inbox, the Library
   and Jobs, which show them as one (`domain/together.ts`). They come together in the page
   and nowhere else: no server learns what another machine holds.
+  - The browser opens `/m/<slug>/` on the machine that `GET /api/link/addresses` names
+    (`{addresses: [{slug, machineId, name, cloud, owner}]}`). The address chooses among
+    the browser's paired machines and its cloud machine. The site serves the same page
+    at `/open/`, where its assets live. `/m/<slug>/agent/t1` and `/m/<slug>/#/agent/t1`
+    open the same agent. A switch changes the address and Back restores the machine.
   - Every machine numbers its own things, so what belongs to one that isn't in front
     carries that machine's id (`m_…!t7`, `domain/machineId.ts`), and a request that names it
     goes to that machine (`aimed`). One that names two machines goes nowhere. A new route

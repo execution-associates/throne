@@ -86,3 +86,44 @@ test("a shared machine is never offered for an assistant connection", async () =
   )
   expect(document.body.textContent).not.toContain("Allow with your passkey")
 })
+
+test("a machine address fixes the consent to that machine even with another paired", async () => {
+  const allow = vi.fn(async () => "/done")
+  const open = (machineId: string, cloud = false) =>
+    letAssistantIn(
+      {
+        ...web,
+        state: async () => ({
+          site: null,
+          signed_in: true,
+          keys: null,
+          machines: [
+            { id: "other", name: "Elsewhere" },
+            { id: "mine", name: "My desk" },
+          ],
+        }),
+        assistants: {
+          ...web.assistants!,
+          allow,
+          ask: async () => ({
+            ...asked,
+            cloud,
+            machineId,
+            machineName: "Studio",
+            machines: ["other", "mine"],
+          }),
+        },
+      },
+      "one",
+    )
+  await open("mine")
+  expect(document.querySelector("select")).toBeNull()
+  expect(document.body.textContent).toContain("On Studio.")
+  expect(document.body.textContent).not.toContain("Elsewhere")
+  document.querySelector<HTMLButtonElement>("#gate button")!.click()
+  expect(allow).toHaveBeenCalledWith("one", { id: "mine", name: "My desk" }, asked.name, "full")
+  await open("missing")
+  expect(document.body.textContent).toContain("Nothing was connected")
+  await open("sky", true)
+  expect(document.body.textContent).toContain("into Studio?")
+})

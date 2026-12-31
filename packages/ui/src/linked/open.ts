@@ -4,13 +4,14 @@ import { acceptGuest, setupMachine } from "./gate.ts"
 import { joinGuest, setupOrder, web } from "./web.ts"
 
 const query = new URL(location.href).searchParams
-const setup = query.has("prepare") || query.has("enrol")
+const addressed = location.pathname.startsWith("/m/")
+const setup = !addressed && (query.has("prepare") || query.has("enrol"))
 const fragment = location.hash.startsWith("#join=")
   ? location.hash.slice(6)
   : setup
     ? null
     : sessionStorage.getItem("throne-join")
-if (fragment) {
+if (fragment && !addressed) {
   history.replaceState(null, "", location.pathname)
   sessionStorage.removeItem("throne-join")
   void acceptGuest(fragment, web, joinGuest)

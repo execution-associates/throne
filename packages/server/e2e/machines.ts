@@ -128,6 +128,7 @@ async function both(a: System, b: System) {
     const front = () =>
       page.evaluate(() => document.querySelector<HTMLElement>(".rail")?.dataset.front ?? "")
     const began = await front()
+    assert.equal(new URL(page.url()).pathname, "/m/desk-2/")
     // While the one app goes and the next begins there is no sidebar, and nobody is in front.
     const another = async () => {
       const now = await front()
@@ -200,6 +201,15 @@ async function both(a: System, b: System) {
       await page.evaluate(() => (window as { __same?: boolean }).__same === true),
       "the page was not loaded anew",
     )
+
+    const harbor = page.url()
+    assert.equal(new URL(harbor).pathname, "/m/desk-1/")
+    await page.goBack()
+    await a.until(async () => (await front()) === began, "Back to the reef")
+    assert.equal(new URL(page.url()).pathname, "/m/desk-2/")
+    await page.goForward()
+    await a.until(another, "Forward to the harbor")
+    assert.equal(page.url(), harbor)
 
     // What is typed for one waits there while the other is in front, and goes to nobody else.
     const box = "textarea[data-chat-draft]"
@@ -356,6 +366,13 @@ async function both(a: System, b: System) {
     relay.away.delete(mine)
     await a.until(async () => (await rows(page)).every((one) => !one.away), "both again")
     assert.deepEqual(mistakes, [])
+
+    // A link copied from the other machine wins over the tab, even for identical agent ids.
+    await page.goto(harbor.replace("/#/", "/"))
+    await isOpen(page)
+    await a.until(there, "the harbor by its own address")
+    assert.equal(page.url(), harbor)
+    await says(page, a, "Chart the reef")
 
     // Out of the site, from Settings: every machine is locked, and it is said when the site didn't hear it.
     // Another tab of this browser has a machine open too, and goes with it.

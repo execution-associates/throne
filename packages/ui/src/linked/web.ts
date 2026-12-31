@@ -34,6 +34,7 @@ import {
 } from "@throne/link"
 import { type Control, Mux } from "@throne/link/mux"
 import {
+  type Address,
   type Assistants,
   type CloudSite,
   type Host,
@@ -665,8 +666,10 @@ const cloud: CloudSite = {
     if (!answer.ok) throw new Error("unreachable")
     return (await answer.json()) as typeof times
   },
-  unlock: () =>
-    location.assign(`/api/signin/start?fresh&to=${encodeURIComponent(location.pathname)}`),
+  unlock: () => {
+    const to = location.pathname + location.search + location.hash
+    location.assign(`/api/signin/start?fresh&to=${encodeURIComponent(to)}`)
+  },
   fetch: ask,
   Socket,
 }
@@ -722,6 +725,7 @@ export const setupOrder = async (query: URLSearchParams, tap: Parameters<Host["p
 }
 
 export const web: Host = {
+  addresses: async () => (await json<{ addresses: Address[] }>("/api/link/addresses")).addresses,
   name: "browser",
   feedback,
   signIn: {

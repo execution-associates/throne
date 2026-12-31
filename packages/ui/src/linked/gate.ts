@@ -256,6 +256,19 @@ export const setupMachine = async (
   }
 }
 
+export const missingMachine = () =>
+  show(
+    "page",
+    title("This machine is unavailable"),
+    words("Check the address or open another machine."),
+    element(
+      "div",
+      { className: "row" },
+      button("Try again", () => location.reload(), true),
+      button("Your machines", () => location.replace("/open/")),
+    ),
+  )
+
 /** Resolves with the machine the person opens. */
 export const choose = (
   app: Host,
@@ -932,7 +945,7 @@ export const letAssistantIn = async (host: Host, request: string) => {
     )
     return show(
       "page",
-      title(`Let ${asking.name} into your cloud machine?`),
+      title(`Let ${asking.name} into ${asking.machineName ?? "your cloud machine"}?`),
       words(back),
       words("It can use everything in this Throne, your secrets included."),
       wrong,
@@ -960,9 +973,17 @@ export const letAssistantIn = async (host: Host, request: string) => {
       return stop("This request has expired. Start connecting again from the assistant.")
     }
   }
-  if (asking.machines) {
+  if (asking.machines || asking.machineId !== undefined) {
     const owned = new Set(asking.machines)
-    told = { ...told, machines: told.machines.filter((one) => owned.has(one.id)) }
+    const target = asking.machineId
+    told = {
+      ...told,
+      machines: told.machines.filter(
+        (one) => owned.has(one.id) && (target === undefined || one.id === target),
+      ),
+    }
+    if (target !== undefined && !told.machines.length)
+      return stop("Connect this browser to the requested machine first, then try again.")
     if (!told.machines.length)
       return stop("Only the owner can connect an assistant to this machine.")
   }
@@ -990,7 +1011,7 @@ export const letAssistantIn = async (host: Host, request: string) => {
     words("It can use everything in this Throne, your secrets included."),
     ...(told.machines.length > 1
       ? [element("div", {}, element("label", { htmlFor: "machine", textContent: "On" }), which)]
-      : [words(`On ${told.machines[0]?.name ?? ""}.`)]),
+      : [words(`On ${asking.machineName ?? told.machines[0]?.name ?? ""}.`)]),
     words(
       "Our server can read what it asks and what your machine answers as they pass through, and neither keeps nor logs them.",
     ),
