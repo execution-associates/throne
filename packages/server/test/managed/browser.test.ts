@@ -535,24 +535,62 @@ test("the relay rejects oversized requests and answers, and revocation interrupt
   expect(oversized.status).toBe(413)
   expect(oversized.text).toContain("4 MiB")
   expect(machine.called).toHaveLength(0)
-  let running: AbortSignal | undefined
+  const other = await TestApp.open(relay.site, { ...pinned, app: key })
+  const slowReader = await TestApp.open(relay.site, { ...pinned, app: key })
   machine.tools.push({
-    name: "slow",
+    name: "picture",
+    description: "Large response",
+    inputSchema: { type: "object" },
+    run: async ({ half }) => huge.slice(0, (half ? huge.length / 2 : huge.length) - 512),
+  })
+  // Leave just the reserved 4 MiB for a waiting reply in the 24 MiB budget.
+  // This channel doesn't read its streams, so all three remain in flight across channels.
+  for (const id of [1, 2, 3]) {
+    slowReader.control({ t: "request", id, path: "/call", method: "POST", body: true })
+    slowReader.mux.send(id, JSON.stringify({ name: "picture", arguments: { half: id === 3 } }))
+    await until(() => slowReader.said.find((one) => one.t === "answer" && one.id === id))
+  }
+  const pending = other.request("POST", "/call", { name: "picture" })
+  expect(
+    await Promise.race([pending.then(() => "finished"), Bun.sleep(250).then(() => "waiting")]),
+  ).toBe("waiting")
+  const refused = await other.request("POST", "/call", {
+    name: "create_agent",
+    arguments: { prompt: "x".repeat(64_000) },
+  })
+  expect(refused.status).toBe(429)
+  expect(refused.headers.get("retry-after")).toBe("1")
+  slowReader.close()
+  const resumed = await Promise.race([pending, Bun.sleep(5000).then(() => undefined)])
+  expect(resumed?.text.length).toBeGreaterThan(assistantMessageLimit - 512)
+  await until(() => machine.link.status().sessions.length === 2)
+  const running: AbortSignal[] = []
+  machine.tools.push({
+    name: "wait_agent",
     description: "Slow",
     inputSchema: { type: "object" },
     run: async ({ large }, signal) => {
       if (large) return huge
-      running = signal
+      running.push(signal!)
       return new Promise<string>((resolve) =>
         signal!.addEventListener("abort", () => resolve("cancelled"), { once: true }),
       )
     },
   })
-  const answer = await client.request("POST", "/call", { name: "slow", arguments: { large: true } })
+  const answer = await client.request("POST", "/call", {
+    name: "wait_agent",
+    arguments: { large: true },
+  })
   expect(answer.json<{ isError: boolean }>().isError).toBe(true)
   expect(answer.text).toContain("4 MiB")
-  const slow = client.request("POST", "/call", { name: "slow" }).catch(() => undefined)
-  await until(() => running)
+  const wait = () => client.request("POST", "/call", { name: "wait_agent" }).catch(() => undefined)
+  const slow = Array.from({ length: 6 }, wait)
+  await until(() => running.length === 6)
+  const listed = await other.request("POST", "/call", { name: "list_agents" })
+  expect(listed.text).toContain("list_agents")
+  expect(machine.called.splice(0)).toEqual([{ name: "list_agents", args: {} }])
+  slow.push(...Array.from({ length: 9 }, wait))
+  await until(() => running.length === 15)
   const barrier = Promise.withResolvers<void>()
   let waiting = false
   const list = machine.assistant.tools
@@ -565,7 +603,6 @@ test("the relay rejects oversized requests and answers, and revocation interrupt
   })
   const queued = client.request("POST", "/call", { name: "create_agent" }).catch(() => undefined)
   await until(() => waiting)
-  const other = await TestApp.open(relay.site, { ...pinned, app: key })
   const busy = await other.request("GET", "/tools")
   expect(busy.status).toBe(429)
   expect(busy.text).toContain("Try again")
@@ -574,9 +611,9 @@ test("the relay rejects oversized requests and answers, and revocation interrupt
     devices: now!.devices.filter((one) => one.id !== "full"),
   }))
   await client.closed
-  expect(running!.aborted).toBe(true)
+  expect(running.every((signal) => signal.aborted)).toBe(true)
   barrier.resolve()
-  await Promise.all([slow, queued])
+  await Promise.all([...slow, queued])
   await Bun.sleep(20)
   expect(machine.called).toHaveLength(0)
 }, 20_000)

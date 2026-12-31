@@ -3,7 +3,7 @@
 // decides, a device removed or the link ended, closes what it must within a second.
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { closed, defaultTimes, type KeyPair, tokenHash } from "@throne/link"
+import { assistantMessageLimit, closed, defaultTimes, type KeyPair, tokenHash } from "@throne/link"
 import { snapshot } from "./owner.ts"
 import { invitationFor, wait } from "./guests.ts"
 import { type Identity, IdentityFile, isSame, keysOf, whose } from "./identity.ts"
@@ -17,6 +17,9 @@ import { Tickets } from "./tickets.ts"
 
 /** Channels that may be open at once; a relay that makes up more gets no more. */
 const channelLimit = 32
+/** Per machine, across all grants. Small waits share space with files and pictures. */
+const assistantCalls = 16
+const assistantBytes = 24 * 1024 * 1024
 /**
  * Apps that may come in a second, and at once. Each costs this process some milliseconds of
  * arithmetic, which throne's own page, jobs and bots wait for. An app opens one channel and
@@ -51,6 +54,9 @@ export class ManagedLink {
   private relay: RelayLink | undefined
   private readonly sessions = new Map<number, ManagedSession>()
   private assistantRequests = 0
+  private assistantWaiting = 0
+  private assistantHeld = 0
+  private readonly room = new Set<() => void>()
   private readonly timers: Array<ReturnType<typeof setInterval>>
   private since = Date.now()
   private keys: KeyPair | undefined
@@ -301,10 +307,58 @@ export class ManagedLink {
       return spent ? { device: id, started: first.at, active: first.at } : undefined
     },
     reserveAssistant: () => {
-      if (this.assistantRequests >= 2) return undefined
-      this.assistantRequests++
-      return () => {
-        this.assistantRequests--
+      if (this.assistantWaiting >= assistantCalls) return undefined
+      this.assistantWaiting++
+      let active = false
+      let released = false
+      let held = 0
+      const resize = (bytes: number, waiting = false) => {
+        // Reserve one full message for an answer waiting for the receiver to drain.
+        const limit = waiting ? assistantBytes : assistantBytes - assistantMessageLimit
+        const delta = bytes - held
+        if (delta > 0 && this.assistantHeld + delta > limit) return false
+        this.assistantHeld += delta
+        held = bytes
+        if (delta < 0) for (const wake of this.room) wake()
+        return true
+      }
+      return {
+        // Fragments, the joined request, and the decoded arguments.
+        acceptPart: (bytes) => resize(held + 3 * bytes),
+        start: () => {
+          if (this.assistantRequests >= assistantCalls) return false
+          this.assistantWaiting--
+          this.assistantRequests++
+          active = true
+          return true
+        },
+        // Replace the request with its serialized answer and outgoing frames.
+        answer: async (bytes, signal) => {
+          if (resize(2 * bytes)) return true
+          if (!resize(bytes, true) || signal.aborted) return false
+          return new Promise<boolean>((resolve) => {
+            const finish = (ok: boolean) => {
+              this.room.delete(wake)
+              clearTimeout(timer)
+              signal.removeEventListener("abort", cancel)
+              resolve(ok)
+            }
+            const wake = () => {
+              if (resize(2 * bytes)) finish(true)
+            }
+            const cancel = () => finish(false)
+            const timer = setTimeout(cancel, 15_000)
+            signal.addEventListener("abort", cancel, { once: true })
+            this.room.add(wake)
+          })
+        },
+        release: () => {
+          if (released) return
+          released = true
+          resize(0)
+          if (active) this.assistantRequests--
+          else this.assistantWaiting--
+        },
       }
     },
     pending: (key) => {

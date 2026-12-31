@@ -11,6 +11,11 @@ const lastPart = 1
 const isText = 2
 const isEnd = 4
 const head = 6
+/** Payload bytes to reserve before receiving this frame. */
+export const partSize = (plain: Uint8Array): number =>
+  plain.byteLength >= head && plain[0] === data && !(plain[5]! & isEnd)
+    ? plain.byteLength - head
+    : 0
 const partBytes = Math.min(48 * 1024, plainLimit - head)
 
 /** What one stream may have on its way before it waits. */
@@ -52,6 +57,9 @@ export interface MuxHandlers {
   readonly message: (stream: number, message: Message) => void
   /** The other end has said all it will on a stream, with a socket's code for why. */
   readonly over: (stream: number, code: number) => void
+  /** Charge each fragment before retaining it. The caller releases its own reservation. */
+  readonly acceptPart?: (stream: number, bytes: number) => boolean
+  readonly busy?: (stream: number) => void
   /** Drop just this request when the caller can return a size error. */
   readonly oversized?: (stream: number) => void
   /** The other end broke the protocol: the channel is to be closed. */
@@ -226,6 +234,11 @@ export class Mux {
       this.drop(stream)
       if (this.on.oversized) return this.on.oversized(stream)
       return this.on.broken("a message is too large")
+    }
+    if (this.on.acceptPart && !this.on.acceptPart(stream, part.byteLength)) {
+      this.drop(stream)
+      if (this.on.busy) return this.on.busy(stream)
+      return this.on.broken("message budget exhausted")
     }
     kept.parts.push(part)
     kept.size += part.byteLength
