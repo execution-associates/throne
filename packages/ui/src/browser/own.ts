@@ -1,3 +1,4 @@
+import { servePanel, type Port } from "./panel.ts"
 // The person's own Chrome for the agents in the cloud, where they have Throne's extension in it
 // (packages/cloud/extension). This page stands between the two and decides nothing: it hands on what an
 // agent asks, and what the extension answers. The extension speaks to a page of the site alone, and what
@@ -11,19 +12,20 @@ interface Place {
   readonly id?: string
   /** Before each of its addresses. */
   readonly at: string
-  readonly ask: (path: string) => Promise<Response>
+  readonly ask: (path: string, init?: RequestInit) => Promise<Response>
 }
 const place = (): Place | undefined => {
   const all = machines()
   if (!all)
     return says(what)
-      ? { at: "", ask: (path) => nativeFetch(path, { cache: "no-store" }) }
+      ? { at: "", ask: (path, init) => nativeFetch(path, { ...init, cache: "no-store" }) }
       : undefined
   const one = all.list().find(({ offers }) => offers?.includes(what))
-  return one && { id: one.id, at: one.at ?? "", ask: (path) => all.ask(one.id, path) }
+  return one && { id: one.id, at: one.at ?? "", ask: (path, init) => all.ask(one.id, path, init) }
 }
 
 interface Runtime {
+  connect?(id: string, opts: { name: string }): Port
   sendMessage(id: string, message: unknown, answered: (answer: unknown) => void): void
   readonly lastError?: unknown
 }
@@ -37,6 +39,7 @@ interface About {
   readonly account: string
 }
 interface State {
+  readonly panel?: boolean
   readonly connected: boolean
   readonly on: boolean
 }
@@ -47,6 +50,7 @@ const againMs = 9 * 60_000
 const lookMs = 20_000
 const page = crypto.randomUUID()
 let begun = false
+let panel: Port | undefined
 let about: About | undefined
 let socket: WebSocket | undefined
 /** One is on its way, or is waited with. */
@@ -73,15 +77,29 @@ const ask = (message: object, ms: number): Promise<unknown> =>
 const whose = () => ({ machine: about!.machine, account: about!.account })
 
 async function look(): Promise<void> {
-  if (document.hidden) return
   if (!about) await begin()
   if (!about) return
   const got = (await ask({ do: "hello", ...whose() }, 3000)) as { value?: State } | undefined
   on = got?.value?.connected === true && got.value.on === true
   if (on) {
+    // Older extensions have no panel port. They still answer browser requests.
+    if (got?.value?.panel && !panel && runtime()?.connect) {
+      const port = runtime()!.connect!(about.id, { name: about.machine })
+      panel = port
+      port.onDisconnect.addListener(() => {
+        if (panel === port) {
+          panel = undefined
+          setTimeout(() => void look(), 1000)
+        }
+      })
+      const front = place()
+      if (front) servePanel(port, front, about.machine)
+    }
     if (!socket && !opening) connect()
     return
   }
+  panel?.disconnect()
+  panel = undefined
   const before = socket
   socket = undefined
   before?.close()
@@ -116,6 +134,8 @@ function connect(wait = 1000): void {
       const got = ((await ask({ ...asked, ...whose() }, 115_000)) ?? {
         error: "Throne's extension did not answer in the person's Chrome.",
       }) as { value?: unknown; error?: string }
+      if (asked.do === "open" && got.value && panel)
+        offerPanel(asked as { do: string; agent: string; title: string })
       const out = JSON.stringify({ id, ...got })
       const by = next.readyState === WebSocket.OPEN ? next : socket
       if (by?.readyState === WebSocket.OPEN) by.send(out)
@@ -177,4 +197,20 @@ export function offerChrome(): void {
     for (const event of ["visibilitychange", "focus"])
       (event === "focus" ? window : document).addEventListener(event, () => void look())
   })
+}
+let notice: HTMLButtonElement | undefined
+function offerPanel({ agent, title }: { agent: string; title: string }) {
+  notice?.remove()
+  const button = document.createElement("button")
+  notice = button
+  button.id = "show-panel"
+  button.style.cssText =
+    "position:fixed;bottom:22px;right:22px;z-index:99999;padding:12px 16px;border-radius:12px;background:#253644;color:#fff;cursor:pointer;max-width:80vw;overflow-wrap:anywhere"
+  button.textContent = `${title.slice(0, 60)} opened a page in Chrome. Show it with chat`
+  button.addEventListener("click", (event) => {
+    if (event.isTrusted && about) void ask({ do: "show", ...whose(), agent }, 3000)
+    button.remove()
+  })
+  document.body.append(button)
+  setTimeout(() => button.remove(), 30000)
 }

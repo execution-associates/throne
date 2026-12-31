@@ -20,7 +20,7 @@ export type Reach =
   /** Tried again by itself. `since` is when it was last heard. */
   | { readonly at: "offline"; readonly since: number | null }
   /** Until the person opens it: a tap, with their passkey. */
-  | { readonly at: "locked"; readonly why?: string }
+  | { readonly at: "locked"; readonly why?: string; readonly signedOut?: true }
   | { readonly at: "refused"; readonly why: string }
 
 export interface Machine {
