@@ -5,6 +5,12 @@ import type { Page } from "puppeteer-core"
 import { chooseItem, chooseMenu, installCli, type System } from "./system.ts"
 
 type Pins = { pins: string[] }
+type Listed = {
+  address: string
+  parent: string | null
+  parent_bot: string | null
+  program: string
+}
 
 export async function run(s: System) {
   const { page, base } = s
@@ -66,12 +72,6 @@ export async function run(s: System) {
   // two levels deep in the sidebar, and back to the top.
   await installCli(s.home, "agent")
   type Started = { address: string }
-  type Listed = {
-    address: string
-    parent: string | null
-    parent_bot: string | null
-    program: string
-  }
   const listed = async (address: string) =>
     (await s.tool<Listed[]>("list_agents", {})).find((one) => one.address === address)
   // Hold the first launch in dash until the move has reached the fleet. The
