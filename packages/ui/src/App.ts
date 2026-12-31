@@ -1,4 +1,4 @@
-import { type SectionKey, sectionDragKey, sectionOrderOf } from "./domain/pinOrder.ts"
+import { mergeOrder, type SectionKey, sectionDragKey, sectionOrderOf } from "./domain/pinOrder.ts"
 import { chatInput, isSessionCommand } from "./agent/Chat.ts"
 import {
   comboOf,
@@ -1855,15 +1855,26 @@ export const App = Html.component({
         : $.set({ ...base, renaming: { id: `machine:${id}`, draft: name } })
     }
     /** The sidebar's sections in a new order, on screen at once and kept for every device. */
-    const orderSections = (base: AppModel, order: ReadonlyArray<string>) =>
-      $.set({ ...base, sectionOrder: order }).run(
-        SaveUiState.make({ sectionOrder: order.map((one) => one.replace("section:", "")) }),
+    const orderSections = (base: AppModel, shown: ReadonlyArray<string>) => {
+      const order = mergeOrder(sectionOrderOf(model.sectionOrder), shown)
+      return $.set({ ...base, sectionOrder: order }).run(SaveUiState.make({ sectionOrder: order }))
+    }
+    /** The movable sections that are on screen, in order: a move is among these. */
+    const sectionsShown = () => {
+      const seen = together(model)
+      return sectionOrderOf(model.sectionOrder).filter((one) =>
+        one === "claude"
+          ? seen.claudeChats.length > 0
+          : one === "bots"
+            ? seen.world.bots.length > 0 || offers("POST bots")
+            : one === "terminals"
+              ? shells(seen.world).length > 0
+              : true,
       )
+    }
     /** What a drag moves among: the pins on screen, or the sections. */
     const draggedAmong = (name: string) =>
-      name.startsWith("section:")
-        ? sectionOrderOf(model.sectionOrder).map(sectionDragKey)
-        : shownPins()
+      name.startsWith("section:") ? sectionsShown().map(sectionDragKey) : shownPins()
     /** The pins on screen, and how a new order of them is kept: the page's, where there are several machines. */
     const shownPins = () => {
       return pinnedRows(together(model)).map((one) => one.key)
@@ -1883,7 +1894,7 @@ export const App = Html.component({
               ]),
             ],
           })
-        : reorderPins(base, [...order, ...base.pins.filter((one) => !order.includes(one))])
+        : reorderPins(base, mergeOrder(base.pins, order))
     /** The world's asks once throne learns of `ask`: held while open, kept for Done once settled. */
     const asksWith = (ask: Ask, now: number): Partial<World> => {
       const { machine } = offMachine(ask.id)
@@ -3025,7 +3036,7 @@ export const App = Html.component({
           return $.set({ ...model, menu: null })
         }
         if (kind === "section") {
-          const order = [...sectionOrderOf(model.sectionOrder)]
+          const order = [...sectionsShown()]
           const at = order.indexOf(id as SectionKey)
           const to = at + (message.id === "up" ? -1 : 1)
           if (at < 0 || to < 0 || to >= order.length) return $.set({ ...model, menu: null })
@@ -6371,6 +6382,13 @@ export const App = Html.component({
           : []),
       ]),
     // A pinned row pressed for a drag ends wherever the pointer is let go.
+    // A section's head is outside the pinned list, so the pointer is followed everywhere.
+    model.pinDrag?.name.startsWith("section:") === true &&
+      Subscription.make("section-drag", "moves", () =>
+        Stream.fromEventListener<PointerEvent>(document, "pointermove").pipe(
+          Stream.map(({ clientY }) => AppMessage.MovedPinDrag({ y: clientY })),
+        ),
+      ),
     model.pinDrag !== null &&
       HtmlSubscription.onDocument("pointerup", () => AppMessage.ReleasedPinDrag()),
     model.pinDrag !== null &&

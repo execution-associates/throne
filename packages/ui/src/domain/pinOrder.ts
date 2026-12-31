@@ -68,3 +68,16 @@ export const sectionOrderOf = (kept: ReadonlyArray<string>): ReadonlyArray<Secti
 
 /** A section's key among what is dragged, which pinned rows share. */
 export const sectionDragKey = (key: SectionKey): string => `section:${key}`
+
+/**
+ * `all` with those of it that are on screen in the order `shown` gives them: what is not on
+ * screen keeps its place, and what `all` does not name yet comes in at the end of it.
+ */
+export const mergeOrder = (
+  all: ReadonlyArray<string>,
+  shown: ReadonlyArray<string>,
+): ReadonlyArray<string> => {
+  const whole = [...all, ...shown.filter((one) => !all.includes(one))]
+  const next = [...shown]
+  return whole.map((one) => (shown.includes(one) ? next.shift()! : one))
+}

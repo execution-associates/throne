@@ -207,6 +207,8 @@ export const ClaudePage = Html.component({
     /** The card being answered, and why the last answer failed. */
     answering: Schema.String,
     unanswered: Schema.String,
+    /** Cards answered here, which a read already on its way may still name. */
+    answered: Schema.Array(Schema.String),
     reply: Box,
     listError: Schema.String,
     error: Schema.String,
@@ -240,6 +242,7 @@ export const ClaudePage = Html.component({
       threadAsks: [],
       answering: "",
       unanswered: "",
+      answered: [],
       reply: boxFor(chat, thread),
       listError: "",
       error: "",
@@ -298,7 +301,12 @@ export const ClaudePage = Html.component({
     Beside: ($, { items }) => $.evolve({ items, itemsError: "" }),
     BesideFailed: ($, { reason }) => $.evolve({ itemsError: reason }),
     ReadThread: ($, { messages, asks }) =>
-      $.evolve({ replies: messages, threadAsks: asks, threadBusy: false, threadError: "" }),
+      $.evolve({
+        replies: messages,
+        threadAsks: asks.filter((one) => !$.model.answered.includes(one.request)),
+        threadBusy: false,
+        threadError: "",
+      }),
     ClickedAnswer: ($, { card, allow }) =>
       $.model.answering !== ""
         ? $.model
@@ -310,9 +318,12 @@ export const ClaudePage = Html.component({
         answering: "",
         asks: $.model.asks.filter((one) => one.request !== request),
         threadAsks: $.model.threadAsks.filter((one) => one.request !== request),
+        answered: [...$.model.answered, request],
         state: "working",
       }),
-    AnswerFailed: ($, { reason }) => $.evolve({ answering: "", unanswered: reason }),
+    // Said on the card it was of, and on no other.
+    AnswerFailed: ($, { reason }) =>
+      $.evolve({ answering: "", unanswered: `${$.model.answering}\n${reason}` }),
     ThreadFailed: ($, { reason }) => $.evolve({ threadError: reason, threadBusy: false }),
     ToggledBeside: ($) => {
       if ($.model.beside) besideOpen.delete($.props.chat)
@@ -343,7 +354,7 @@ export const ClaudePage = Html.component({
         busy: false,
         error: "",
         state: busy,
-        asks,
+        asks: asks.filter((one) => !$.model.answered.includes(one.request)),
         // Taken up once it is at work, or has answered.
         awaiting: $.model.awaiting && busy === "" && messages.at(-1)?.mine === true,
       })
@@ -633,7 +644,8 @@ export const ClaudePage = Html.component({
                 h.p.class("text-13 whitespace-pre-wrap text-ink wrap-anywhere").children(row.value),
               ),
           ),
-          model.unanswered !== "" && Problem(h, model.unanswered),
+          model.unanswered.startsWith(`${one.request}\n`) &&
+            Problem(h, model.unanswered.slice(one.request.length + 1)),
           one.answerable
             ? h.div.class("flex justify-between gap-2").children(
                 Button(h, { label: "Decline", hook: "claude-decline" }).on(

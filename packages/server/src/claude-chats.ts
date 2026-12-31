@@ -72,18 +72,23 @@ export function askOf(session: string, pending: Row): ClaudeAsk {
   const input = record(pending.input)
   const shown = record(pending.server_display)
   const said = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value))
-  // Claude's own choice of what to show of it, else everything it would send.
-  const listed = rows(shown.rows)
-    .filter((row) => row.style !== "routes")
-    .map((row) => ({ label: text(row.label), value: said(input[text(row.id)] ?? "") }))
+  // Claude's own rows first, under its labels; then every other thing it would send, so nothing
+  // is allowed that was not shown.
+  const labelled = rows(shown.rows).filter((row) => text(row.id) in input)
+  const listed = labelled.filter((row) => row.style !== "routes")
+  const seen = new Set(listed.map((row) => text(row.id)))
+  const routes = new Map(labelled.map((row) => [text(row.id), text(row.label)]))
   return {
     request: text(pending.request_id),
     session,
     title: text(shown.title) || text(pending.display_tool_name) || text(pending.tool_name),
-    rows:
-      listed.length > 0
-        ? listed
-        : Object.entries(input).map(([label, value]) => ({ label, value: said(value) })),
+    rows: [
+      ...listed.map((row) => ({ label: text(row.label), value: said(input[text(row.id)]) })),
+      ...Object.entries(input)
+        .filter(([key]) => !seen.has(key))
+        .map(([key, value]) => ({ label: routes.get(key) || key, value: said(value) })),
+      { label: "Tool", value: text(pending.tool_name) },
+    ],
     answerable: pending.tool_name !== "AskUserQuestion",
   }
 }
@@ -358,8 +363,19 @@ export function claudeChats(deps: {
     // Not knowing says nothing: it never fails a chat.
     return states.of.catch(() => new Map<string, Busy>())
   }
-  const busyOf = async (chat: string): Promise<Busy> =>
-    (await busyNow()).get(coordinators.get(chat) ?? "") ?? ""
+  const busyOf = async (chat: string): Promise<Busy> => {
+    const session = coordinators.get(chat)
+    if (!session) return ""
+    const known = (await busyNow()).get(session)
+    if (known !== undefined) return known
+    // Beyond the first page of sessions, as a quiet chat's can be.
+    const got = await sessionRecord(session).catch(() => ({}) as Row)
+    return got.worker_status === "running"
+      ? "working"
+      : got.worker_status === "requires_action"
+        ? "waiting"
+        : ""
+  }
 
   const lastRead = new Map<string, ClaudeChat>()
   const duetChat = async (name: string, session: string): Promise<ClaudeChat | undefined> => {

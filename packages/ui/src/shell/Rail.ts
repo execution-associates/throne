@@ -548,7 +548,7 @@ const Grip = (h: Html.H<AppMessage>, key: string) =>
       "opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100",
     )
     .attr("aria-hidden", "true")
-    .attr("title", "Drag to reorder · Alt+↑/↓")
+    .attr("title", key.startsWith("section:") ? "Drag to reorder" : "Drag to reorder · Alt+↑/↓")
     .on("pointerdown", ({ button, y }) =>
       button === 0 ? AppMessage.PressedPinRow({ key, y }) : undefined,
     )

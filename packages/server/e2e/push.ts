@@ -595,6 +595,11 @@ async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
   // A permission it is stopped on, allowed once from here; another's is refused.
   type Asked = { busy: string; asks: Array<{ request: string; session: string }> }
   const asked = await read<Asked>("/chan_doors")
+  // All it would send is on the card, what Claude's own rows leave out included.
+  assert.deepEqual(
+    (asked.asks[0] as unknown as { rows: Array<{ value: string }> }).rows.map((one) => one.value),
+    ["Hi", "Sam", "Eve", "send"],
+  )
   assert.equal(asked.busy, "waiting")
   const answer = (session: string) =>
     fetch(`${at}/chan_doors/answer`, {
@@ -833,7 +838,19 @@ export async function claudeStandIn(s: System) {
             worker_status: "requires_action",
             external_metadata: {
               pending_actions: [
-                { request_id: "r1", tool_name: "send", tool_use_id: "u1", input: { to: "Sam" } },
+                {
+                  request_id: "r1",
+                  tool_name: "send",
+                  tool_use_id: "u1",
+                  input: { to: "Sam", body: "Hi", bcc: "Eve" },
+                  server_display: {
+                    title: "Send it?",
+                    rows: [
+                      { id: "body", label: "Message" },
+                      { id: "to", label: "To", style: "routes" },
+                    ],
+                  },
+                },
               ],
             },
           },
