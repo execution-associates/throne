@@ -73,11 +73,15 @@ function siteFor(
       const probe = await connectAssistant(`http://localhost:${relay.server.port}`, proposal)
       const listed = await probe.request("GET", "/tools")
       const denied = await probe.request("POST", "/call", { name: "list_agents" })
-      probe.close()
       if (listed.json<{ level: string }>().level !== "full" || denied.status !== 403)
         return new Response("bad grant", { status: 400 })
       allowed.push(proposal)
-      if (proposal.request === "refused") return new Response("refused", { status: 403 })
+      if (proposal.request === "refused") {
+        probe.close()
+        return new Response("refused", { status: 403 })
+      }
+      assert.equal((await probe.request("POST", "/confirm")).status, 200)
+      probe.close()
       return Response.json({ url: "/blank?code=1" })
     }
     if (url.pathname === "/api/feedback" && request.method === "POST") {

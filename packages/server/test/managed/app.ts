@@ -234,7 +234,7 @@ export class TestApp {
     this.mux.control(message)
   }
 
-  async request(method: string, path: string, body?: unknown) {
+  async request(method: string, path: string, body?: unknown, closeOnReply = false) {
     const id = this.next++
     const answered = Promise.withResolvers<{ status: number; headers: Headers }>()
     const parts: Uint8Array[] = []
@@ -247,7 +247,15 @@ export class TestApp {
               headers: new Headers(message.headers as Array<[string, string]>),
             })
           : answered.reject(new Error("refused")),
-      message: ({ bytes }) => void parts.push(bytes),
+      message: ({ bytes }) => {
+        parts.push(bytes)
+        if (closeOnReply) {
+          // A stateless site closes as soon as it has the answer, before acknowledging it.
+          this.mux.end()
+          this.close()
+          over.resolve()
+        }
+      },
       over: (code) => {
         answered.reject(new Error("ended"))
         if (code === 1000) over.resolve()
