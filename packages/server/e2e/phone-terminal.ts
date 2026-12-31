@@ -6,6 +6,7 @@ import { installCli, installThrone, type System } from "./system.ts"
 
 interface Row {
   readonly address: string
+  readonly program: string | null
   readonly cols: number
   readonly rows: number
   readonly parent?: string | null
@@ -253,7 +254,26 @@ export async function run(s: System) {
       document.querySelector(".dock-text")?.textContent?.includes("back at 42"),
     )
     if (shots) await phone.screenshot({ path: `${shots}/copy.png` })
-    await phone.tap('.modal-popup button:not([aria-label="Copy all"])')
+    await tapText(".modal-popup button", "Close")
+
+    await phone.waitForFunction(() => document.querySelector(".modal-popup") === null)
+
+    // The agent is left for its shell while the phone, which has its Chat picked, is elsewhere:
+    // back on it, that Chat still has the terminal beside it, and keeps its bars.
+    await tapText(".pane-switch-item button", "Chat")
+    await phone.waitForSelector("textarea[data-chat-draft]", { visible: true })
+    await phone.evaluate(() => localStorage.setItem("throne.terminalFull", "1"))
+    await phone.goto(`${s.base}/agents`)
+    await desk.mouse.click(...(await middle(desk)))
+    await desk.keyboard.down("Control")
+    await desk.keyboard.press("c")
+    await desk.keyboard.up("Control")
+    await s.until(async () => (await row()).program !== "claude", "the agent to be left")
+    await phone.goto(`${s.base}/agent/${address}`)
+    await phone.waitForSelector(".pane-switch", { visible: true })
+    assert.equal(await phone.$(".terminal-restore"), null)
+    await tapText(".pane-switch-item button", "Terminal")
+    await phone.waitForSelector(".terminal-restore", { visible: true })
   } finally {
     await context.close()
   }
