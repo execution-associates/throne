@@ -10,6 +10,7 @@ import {
 import { claudeSessions } from "../src/claude-sessions.ts"
 import { botAccess } from "../src/bot-tools.ts"
 import { forAgent } from "../src/own-server.ts"
+import { gatewayContext } from "../src/gateway/http.ts"
 
 const row = (id: string, title: string, more: object = {}) => ({
   id,
@@ -182,4 +183,35 @@ test("the tools are the owner's: not a bot's and not an agent's", () => {
   for (const surface of ["claude", "omp"] as const)
     expect(forAgent(tools, surface, "t1")).toEqual([])
   for (const name of ownerSessionTools) expect(botAccess[name]).toBe("admin")
+})
+
+test("an agent or a bot that calls them anyway is refused", async () => {
+  const w = world([row("cse_1", "One")])
+  for (const principal of ["agent:t7", "bot:exa"])
+    await expect(
+      gatewayContext.run({ user: "local-owner", principal }, () =>
+        w.call("list_claude_sessions", {}),
+      ),
+    ).rejects.toThrow("no agent or bot")
+})
+
+test("an answer is only what follows the message, not old history or the turn it was in", async () => {
+  const history = [
+    event(1, "assistant", [{ type: "text", text: "old" }]),
+    event(2, "result", undefined),
+  ]
+  const send = (w: ReturnType<typeof world>) =>
+    w.call("send_to_claude_session", { session: "session_1", message: "go", wait_seconds: 1 })
+  // The message never shows: nothing there is its answer.
+  expect(await send(world([row("cse_1", "One")], history))).toMatchObject({ delivery: "accepted" })
+  // It came mid-turn, and that turn's end is not an answer to it.
+  const busy = [event(1, "assistant", [{ type: "tool_use", name: "Bash" }])]
+  const w = world([row("cse_1", "One")], busy, (uuid) =>
+    busy.push(
+      { ...event(2, "user", "go"), event_id: uuid },
+      event(3, "assistant", [{ type: "text", text: "the old work is done" }]),
+      event(4, "result", undefined),
+    ),
+  )
+  expect((await send(w)).answer).toBeUndefined()
 })

@@ -22,6 +22,8 @@ import {
   senderAliases,
   senderInput,
 } from "./claude-sessions.ts"
+import { gatewayContext } from "./gateway/http.ts"
+import { mayChangeAccess } from "./people.ts"
 
 const optional = S.optionalKey
 type Row = Readonly<Record<string, unknown>>
@@ -183,7 +185,9 @@ export function claudeOwnSessions(
   const rows = async (query: string): Promise<ReadonlyArray<Row>> => {
     const all: Array<Row> = []
     let cursor = ""
-    for (let page = 0; page < 60; page++) {
+    for (let page = 0; ; page++) {
+      // Never a part of them: a title would pass as one session's when two have it.
+      if (page === 500) throw new ActionError("more Claude sessions than can be listed", 502)
       const got = await json(
         `/v1/code/sessions?limit=100&${query}${cursor}`,
         "listing Claude sessions",
@@ -276,30 +280,44 @@ export function claudeOwnSessions(
     return { messages: found.toReversed(), older_cursor: older === "1" ? "" : older }
   }
 
-  /** What a session has done since it was sent the event `sent`. */
+  /**
+   * What a session has done since it was sent the event `sent`: nothing while the event is not there, as
+   * what is there then is older. A turn it was in the middle of is not counted, nor is its end.
+   */
   const since = async (id: string, sent: string) => {
-    const after: Array<Row> = []
+    const newer: Array<Row> = []
+    let older: ReadonlyArray<Row> = []
+    let found = false
     let cursor = ""
-    for (let page = 0; page < 5; page++) {
+    for (let page = 0; page < 5 && !found; page++) {
       const { data, next } = await events(id, cursor)
       const at = data.findIndex((one) => one.event_id === sent)
-      after.push(...(at === -1 ? data : data.slice(0, at)))
-      if (at !== -1 || !next) break
+      newer.push(...(at === -1 ? data : data.slice(0, at)))
+      found = at !== -1
+      if (found) older = data.slice(at + 1)
+      if (!next) break
       cursor = next
+    }
+    let after = found ? newer.toReversed() : []
+    const before = older.find(
+      (one) => one.event_type === "assistant" || one.event_type === "result",
+    )
+    if (before?.event_type === "assistant") {
+      const end = after.findIndex((one) => one.event_type === "result")
+      after = end === -1 ? [] : after.slice(end + 1)
     }
     const turned = after.filter((one) => one.source === "worker")
     return {
       seen: turned.some((one) => one.event_type === "assistant" || one.event_type === "result"),
       ended: turned.some((one) => one.event_type === "result"),
       answer: after
-        .toReversed()
         .map(saidIn)
         .filter((one) => one?.role === "assistant" && one.text !== "") as Array<Said>,
     }
   }
 
   const send = async (given: string, body: string, name: string, waitSeconds: number) => {
-    const { session } = await resolve(given)
+    const { session, waiting: stopped } = await resolve(given)
     if (session.status === "archived")
       throw new ActionError(`${session.id} is archived, so nothing would read the message`, 409)
     const event = randomUUID()
@@ -311,14 +329,22 @@ export function claudeOwnSessions(
     })
     if (await inactive(answer))
       throw new ActionError(`${session.id} is no longer active and did not take the message`, 409)
-    if (!answer.ok) throw await apiError(`sending to ${session.id} failed`, answer)
+    if (!answer.ok) {
+      const failed = await apiError(`sending to ${session.id} failed`, answer)
+      // Its trouble, not a refusal: the message may be there all the same.
+      if (answer.status === 408 || answer.status >= 500)
+        throw new ActionError(
+          `${failed.message} (it may have the message: read it before sending again)`,
+          502,
+        )
+      throw failed
+    }
 
-    let delivery: Delivery = "accepted"
-    let waiting: ReadonlyArray<Waiting> = []
+    let delivery = (stopped.length > 0 ? "waiting" : "accepted") as Delivery
+    let waiting: ReadonlyArray<Waiting> = stopped
     let reply: ReadonlyArray<Said> = []
-    const until = Date.now() + waitSeconds * 1000
-    for (let more = waitSeconds > 0; more; more = Date.now() < until) {
-      await pause(2_000)
+    let lost = ""
+    const poll = async () => {
       const now = await since(session.id, event)
       const state = await detail(session.id)
       reply = now.answer
@@ -331,6 +357,23 @@ export function claudeOwnSessions(
             : now.seen
               ? "seen"
               : "accepted"
+    }
+    const until = Date.now() + waitSeconds * 1000
+    for (let more = waitSeconds > 0; more; more = Date.now() < until) {
+      await pause(2_000)
+      // The message is sent: nothing that goes wrong from here may read as a failed send.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          poll(),
+          new Promise((done) => (timer = setTimeout(done, Math.max(until - Date.now(), 1_000)))),
+        ])
+      } catch (error) {
+        lost = error instanceof Error ? error.message : String(error)
+        break
+      } finally {
+        clearTimeout(timer)
+      }
       if (delivery === "answered" || delivery === "waiting") break
     }
 
@@ -347,7 +390,10 @@ export function claudeOwnSessions(
       sent: true,
       delivery,
       note: [
-        notes[delivery],
+        notes[delivery as Delivery],
+        lost
+          ? `Looking for its answer failed (${lost}); the message is sent, do not send it again.`
+          : "",
         session.status === "working"
           ? "It was busy when the message arrived, so what follows may belong to what it was already doing."
           : "",
@@ -365,8 +411,21 @@ export function claudeOwnSessions(
   return { sessions, detail, resolve, read, send }
 }
 
-const count = (given: number | undefined, usual: number) =>
-  Math.min(Math.max(Math.trunc(given ?? usual), 1), 100)
+/**
+ * Refused to an agent or a bot, which says which it is, and on a shared machine to all but a proved
+ * sign-in of the owner's. A program on this machine that says nothing passes for the owner, as ever.
+ */
+const ownersOnly = () => {
+  if (gatewayContext.getStore()?.principal || !mayChangeAccess())
+    throw new ActionError("The person's claude.ai sessions are theirs alone: no agent or bot.", 403)
+}
+
+const count = (given: number | string | undefined, usual: number) =>
+  Math.min(Math.max(Math.trunc(Number(given ?? usual)) || usual, 1), 100)
+
+/** A tool's call gives a number; a query of /api, its digits. */
+const amount = (description: string) =>
+  optional(S.Union([S.Number, S.String]).annotate({ description }))
 
 const sessionArg = S.String.annotate({
   description:
@@ -389,28 +448,28 @@ export function claudeSessionActions(deps: {
         query: optional(S.String.annotate({ description: "Only titles containing this." })),
         kind: optional(S.Literals(kinds)),
         archived: optional(
-          S.Boolean.annotate({
+          S.Union([S.Boolean, S.Literals(["true", "false"])]).annotate({
             description: "Archived sessions too: thousands, so it takes some seconds.",
           }),
         ),
-        limit: optional(S.Number.annotate({ description: "How many; default 30, at most 100." })),
+        limit: amount("How many; default 30, at most 100."),
         cursor: optional(S.String.annotate({ description: "next_cursor of the page before." })),
       }),
       run: async ({ query, kind, archived, limit, cursor }) => {
+        ownersOnly()
         const wanted = query?.trim().toLowerCase() ?? ""
-        const all = (await own.sessions(archived ?? false)).filter(
+        const all = (await own.sessions(archived === true || archived === "true")).filter(
           (one) => (!kind || one.kind === kind) && one.title.toLowerCase().includes(wanted),
         )
         const from = Math.max(Math.trunc(Number(cursor ?? 0)) || 0, 0)
         const to = from + count(limit, 30)
         const sessions = await Promise.all(
-          all
-            .slice(from, to)
-            .map(async (one) =>
-              one.status === "waiting"
-                ? { ...one, waiting_on: (await own.detail(one.id)).waiting }
-                : one,
-            ),
+          all.slice(from, to).map(async (one) => {
+            if (one.status !== "waiting") return one
+            // One that cannot be read just now does not take the list with it.
+            const state = await own.detail(one.id).catch(() => undefined)
+            return state ? { ...one, waiting_on: state.waiting } : one
+          }),
         )
         return {
           sessions,
@@ -427,12 +486,11 @@ export function claudeSessionActions(deps: {
       path: "claude-sessions/read",
       input: S.Struct({
         session: sessionArg,
-        limit: optional(
-          S.Number.annotate({ description: "How many messages; default 20, at most 100." }),
-        ),
+        limit: amount("How many messages; default 20, at most 100."),
         cursor: optional(S.String.annotate({ description: "older_cursor of the read before." })),
       }),
       run: async ({ session: given, limit, cursor }) => {
+        ownersOnly()
         const { session, waiting } = await own.resolve(given)
         const page = await own.read(session.id, count(limit, 20), cursor?.trim())
         return {
@@ -455,16 +513,13 @@ export function claudeSessionActions(deps: {
         terminal: senderInput.terminal,
         machine: senderInput.machine,
         from: senderInput.from,
-        wait_seconds: optional(
-          S.Number.annotate({
-            description: "Wait this long for an answer; default 0, at most 120.",
-          }),
-        ),
+        wait_seconds: amount("Wait this long for an answer; default 0, at most 50."),
       }),
       aliases: senderAliases,
       run: async ({ session, wait_seconds, ...rest }) => {
+        ownersOnly()
         const { body, name } = said(deps.fleet(), rest)
-        const wait = Math.min(Math.max(wait_seconds ?? 0, 0), 120)
+        const wait = Math.min(Math.max(Number(wait_seconds ?? 0) || 0, 0), 50)
         return own.send(session, body, name, wait)
       },
     }),

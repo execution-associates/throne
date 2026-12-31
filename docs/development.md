@@ -1607,7 +1607,8 @@ the person's other claude.ai sessions over the same login: cloud Claude Code ses
 and the coordinators and threads above, each labelled. claude.ai chats are not reachable, as Claude Code's login
 has no scope for them. Listing and reading use `/v1/code/sessions`, which is unpublished and may change. A send
 says how far it got (accepted, seen, answered, waiting), and a session stopped on a question or permission is
-shown, never answered. They are the owner's: no bot and none of throne's agents is given them, and nothing keeps
+shown, never answered. They are the owner's: no bot and none of throne's agents is given them, one that calls them all the same is
+refused (a program on the machine that does not say what it is passes for the owner, as everywhere), and nothing keeps
 the messages. An agent with the person's claude.ai connectors still has them there, as it has every tool of theirs.
 
 A job's binding (`settings.hooks`, `{"ORDERS": "shop-orders"}`) names a webhook, kept by its id, so either may

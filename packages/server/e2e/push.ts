@@ -277,6 +277,10 @@ export async function run(s: System) {
       ["where to?", "Lisbon."],
     )
     assert.ok(heard.messages[0]!.from!.includes(`(throne ${address})`))
+    // The same over /api is the owner's; an agent, which says which it is, is refused.
+    const mine = `${s.base}/api/claude-sessions?limit=5&archived=false`
+    assert.equal((await fetch(mine)).status, 200)
+    assert.equal((await fetch(mine, { headers: { "x-throne-terminal": address } })).status, 403)
 
     // A session that stops taking throne's messages: what waits too long is told
     // as an alert, which says why, asks nothing and is only dismissed.
