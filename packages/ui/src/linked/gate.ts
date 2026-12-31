@@ -982,3 +982,209 @@ export const letAssistantIn = async (host: Host, request: string) => {
     element("div", { className: "row" }, allow, refuse),
   )
 }
+
+export async function acceptGuest(
+  fragment: string,
+  host: Host,
+  join: (
+    fragment: string,
+  ) => Promise<{ name: string; id: string; words: ReadonlyArray<string>; admitted: boolean }>,
+) {
+  if (host.signIn.at !== "here") return
+  const email = await host.signIn.who().catch(() => null)
+  const wrong = problem()
+  const accept = button(
+    email ? "Join with your passkey" : "Sign in",
+    () => {
+      if (!email) {
+        sessionStorage.setItem("throne-join", fragment)
+        location.assign("/api/signin/start?to=/open/")
+        return
+      }
+      accept.disabled = true
+      void join(fragment).then(
+        (result) => {
+          show(
+            "page",
+            title(result.admitted ? `Open ${result.name}` : "Compare these six words"),
+            ...(result.admitted
+              ? []
+              : [
+                  element(
+                    "ol",
+                    { className: "words", data: { testid: "words" } },
+                    ...result.words.map((textContent) => element("li", { textContent })),
+                  ),
+                  words(
+                    `Read them to the owner of ${result.name} by phone or in person. Wait for their approval before opening it.`,
+                  ),
+                ]),
+            button(
+              "Open shared machine",
+              () => {
+                sessionStorage.setItem("throne-open-machine", result.id)
+                location.reload()
+              },
+              true,
+            ),
+          )
+        },
+        (error: unknown) => {
+          accept.disabled = false
+          wrong.textContent = said(error)
+        },
+      )
+    },
+    true,
+  )
+  show(
+    "page",
+    title("Join a shared machine"),
+    words(email ? `Signed in as ${email}` : "Sign in with the invited address."),
+    words(
+      "Everyone here can read your conversations and use accounts and passwords you save. Agents also take instructions from others. The owner can record what you type, remove you or delete your work.",
+    ),
+    accept,
+    wrong,
+  )
+}
+
+interface Entry {
+  id: string
+  name: string
+  email?: string
+  words?: string[]
+  browsers?: number
+  assistants?: number
+  until?: number
+}
+interface Roster {
+  sharing: boolean
+  people: Entry[]
+  waiting: Entry[]
+  invitations: Entry[]
+  link?: string
+}
+export function managePeople(
+  owner: (action: string, args: Record<string, unknown>) => Promise<unknown>,
+) {
+  const wrong = problem()
+  const done = button("Done", uncover)
+  let busy = false
+  function run(action: string, args: Record<string, unknown> = {}) {
+    if (busy) return
+    busy = true
+    wrong.textContent = ""
+    done.disabled = true
+    void owner(action, args)
+      .then(
+        (value) => draw(value as Roster),
+        (error: unknown) => {
+          wrong.textContent = said(error)
+        },
+      )
+      .finally(() => {
+        busy = false
+        done.disabled = false
+      })
+  }
+  function draw(list: Roster) {
+    const name = element("input", { placeholder: "Name", className: fieldClass(), maxLength: 60 })
+    const email = element("input", {
+      placeholder: "Email address",
+      type: "email",
+      required: true,
+      className: fieldClass(),
+    })
+    const rows = (all: Entry[], kind: string) =>
+      all.map((one) =>
+        element(
+          "div",
+          {},
+          element("strong", { textContent: `${one.name} ${one.email ?? ""}` }),
+          ...(kind === "guest"
+            ? [
+                words(
+                  `${one.browsers} browser${one.browsers === 1 ? "" : "s"}, ${one.assistants} assistant${one.assistants === 1 ? "" : "s"}`,
+                ),
+                ...(list.sharing && one.email
+                  ? [button("Add browser", () => run("invite_browser", { id: one.id }))]
+                  : []),
+                button("Remove", () => run("remove_person", { id: one.id })),
+              ]
+            : one.words
+              ? [
+                  words("Compare all six by phone or in person."),
+                  element(
+                    "ol",
+                    { className: "words", data: { testid: "words" } },
+                    ...one.words.map((textContent) => element("li", { textContent })),
+                  ),
+                  button(
+                    "All six match. Let in",
+                    () => run("answer_person", { id: one.id, yes: true }),
+                    true,
+                  ),
+                  button("Decline", () => run("answer_person", { id: one.id, yes: false })),
+                ]
+              : [
+                  words(`Invited until ${new Date(one.until!).toLocaleDateString()}`),
+                  button("Cancel invitation", () => run("cancel_invitation", { id: one.id })),
+                ]),
+        ),
+      )
+    show(
+      "page",
+      title("People"),
+      ...(list.link
+        ? [
+            words(
+              "Send this link yourself through a channel you trust. It appears only once. The email contains no link. The invitation expires in seven days.",
+            ),
+            element("input", {
+              readOnly: true,
+              value: list.link,
+              className: fieldClass(),
+              ariaLabel: "Invitation link",
+              onclick(event) {
+                ;(event.target as HTMLInputElement).select()
+              },
+            }),
+          ]
+        : []),
+      ...rows(list.waiting, "waiting"),
+      ...rows(list.people, "guest"),
+      ...rows(list.invitations, "invited"),
+      words(
+        "Guests can read all chats, files and secrets, use connected apps as you, change jobs and run agents at your expense. Their terminal can change anything you can, including this list. Only invite someone you trust with the computer. You can invite up to four people.",
+      ),
+      words(
+        "Removal closes their sessions. Copies and programs they left remain. If you lose trust, check the computer and rejoin it with a fresh key.",
+      ),
+      ...(list.sharing
+        ? [name, email]
+        : [words("Invitations are off. Run throne people on at the machine to invite again.")]),
+      element(
+        "div",
+        { className: "row" },
+        ...(list.sharing
+          ? [
+              button(
+                "Invite with passkey",
+                () => {
+                  if (email.reportValidity())
+                    run("invite_person", { email: email.value, name: name.value })
+                },
+                true,
+              ),
+            ]
+          : []),
+        button("Refresh", () => run("list_people")),
+        done,
+      ),
+      wrong,
+    )
+  }
+  show("page", title("People"), wrong, done)
+  run("list_people")
+}

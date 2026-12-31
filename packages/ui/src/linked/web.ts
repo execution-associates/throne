@@ -689,3 +689,88 @@ export const web: Host = {
   assistants,
   cloud,
 }
+
+/** Pin the offered machine, then prove the secret only inside its sealed channel. */
+export async function joinGuest(fragment: string) {
+  const { m: id, k, s } = fromJson<{ m: string; k: string; s: string }>(fromBase64url(fragment))
+  const key = fromBase64url(k),
+    secret = fromBase64url(s)
+  if (key.length !== 32 || secret.length !== 32 || !/^m_[\w-]{16}$/.test(id))
+    throw new Error("Invalid invitation.")
+  const account = await user()
+  if (!account) throw new Error("Sign in and open the invitation again.")
+  const kept = await machinesOf(account.id)
+  if (kept.some((one) => one.id === id))
+    throw new Error("This browser already knows the machine. Open it from Your machines.")
+  if (!(await tokenOf(account.id)) && web.signIn.at === "here") await web.signIn.start()
+  const known = await json<ReadonlyArray<Passkey>>("/api/link/passkeys")
+  if (!known.length) throw new Error("Add a passkey to your account first.")
+  const own = await newOwnKey(),
+    held = await usable(own)
+  const line = await connect(`/api/link/app/connect?machine=${id}`)
+  try {
+    const handshake = new Initiator(sessionPattern, {
+      staticKeypair: held,
+      remoteStaticPublicKey: key,
+      prologue: sessionPrologue(id),
+    })
+    line.send(handshake.hello())
+    const reply = await within(20000, line.next())
+    if (!reply) throw new Error("The machine is offline.")
+    handshake.read(reply)
+    await handshake.prepare()
+    const { secure, last } = handshake.finish(toJson({ t: "join" }))
+    line.send(last)
+    const macKey = await crypto.subtle.importKey(
+      "raw",
+      secret,
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    )
+    const mac = toBase64url(
+      new Uint8Array(await crypto.subtle.sign("HMAC", macKey, new Uint8Array(secure.binding))),
+    )
+    const exchange = async (message: Control) => {
+      const result = Promise.withResolvers<Control>()
+      const fail = () =>
+        result.reject(
+          new Error(
+            "This invitation is unavailable. Check your account and ask the owner for a fresh link.",
+          ),
+        )
+      const mux = new Mux((plain) => line.send(secure.seal(plain)), {
+        control: result.resolve,
+        message: fail,
+        over: fail,
+        broken: fail,
+      })
+      mux.control(message)
+      const data = await within(20000, line.next())
+      if (!data) fail()
+      else mux.receive(secure.open(data))
+      return within(20000, result.promise)
+    }
+    const asked = await exchange({ t: "join", mac })
+    if (asked.t !== "join-prove") throw new Error("This invitation is expired or already used.")
+    const proof = await sign(
+      String(asked.challenge),
+      known.map((one) => one.id),
+    )
+    const passkey = known.find((one) => one.id === proof.id)
+    if (!passkey) throw new Error("Use your account's passkey.")
+    const result = await exchange({ t: "join-proof", passkey, proof })
+    if (result.t !== "waiting" || (await user())?.id !== account.id)
+      throw new Error("The machine declined this request.")
+    const name = place(kept, { id, key, name: String(result.name ?? "Shared machine") })
+    await keepMachine({ user: account.id, id, name, key, own })
+    return {
+      id,
+      name,
+      admitted: result.admitted === true,
+      words: sixWords({ machineKey: key, appKey: held.public, binding: secure.binding }),
+    }
+  } finally {
+    line.close()
+  }
+}

@@ -2404,22 +2404,29 @@ with all of throne behind them.
 **Who has access changes by the owner's own word.** `throne people` (and, once a
 machine is shared, `join`, `leave` and `devices`) runs only in a terminal that is
 no agent's or bot's (`managed/at-terminal.ts`). With somebody let in, the actions
-that change access (`changesAccess`) are taken from the owner's Access sign-in
-alone: a request at the machine's own listener can be made by any program on it.
-These hold a program that does as it is told. One that sets out to get round them
-has the owner's user and can write the files; there is no wall there.
+that change access (`changesAccess`) require a proved owner. A request at the
+machine's own listener can be made by any program on it. A linked owner's browser
+can change Access settings with a fresh passkey assertion. The linked view returns
+only Access fields, with secret values omitted. A program running as the owner's
+user can still change the underlying files directly.
 
-**Inviting** (`managed/guests.ts`) is off until the machine's own shell says
-`throne people on`, and so far it is done there alone. `throne people invite
-<name>` prints a link, once, which the owner sends themselves. What stands behind
-its `#` is the machine's id and key and a secret: whoever opens it sends
-`{t:"join"}` with the handshake, proves the secret by an HMAC over that channel
-and shows a passkey (`JoinSaid`, `packages/link/src/talk.ts`). They then wait, with
-nothing open. `throne people yes <id>` shows the six words that their screen
-shows, and lets them in. A name is the owner's choice; a machine takes four
-others; an invitation runs seven days and is spent once. The page that opens such
-a link, Settings › People, the owner's yes by passkey over the link and the
-site's part are not built.
+**Inviting** is off until the machine's shell says `throne people on`. Reload the
+paired owner's browser and open Settings › Server › People. Enter a name and
+address and use the owner's passkey, or run `throne people invite <email>`.
+Send the link yourself. The site gets the address, invitation id and deadline
+at `/api/link/machine/guests`. The link fragment holds the machine id, public
+key and secret. The browser proves the secret over its sealed channel and shows
+a passkey. The invitation lasts seven days and works once. Four others can be
+invited or admitted, including those waiting.
+
+Compare all six words with the person outside Throne. The owner approves with a
+passkey or `throne people yes <id>`. The machine binds the challenge to the
+channel, action, arguments and current list, including the waiting key, passkey
+and words. These are channel controls only. Neither HTTP nor MCP has an approval
+action. Add browser gives an existing guest another link. A passkey the machine
+already knows for them admits the browser. A different passkey waits for the
+owner. Remove ends their open sessions. Check the computer for anything they
+left behind. `throne leave` and `throne join` give it a new key.
 
 ## Setting a machine up
 
@@ -2771,9 +2778,11 @@ The database's values are put back into the process's environment, so the code
 reads `process.env.THRONE_…` as before. A live setting applies at once; the others
 when throne restarts. A secret is kept in the `secrets` table and never served:
 Settings shows only that one is set. The Access settings decide who reaches
-throne, so they change only on the local listener (`set_access_settings`, `PUT
+throne. Their HTTP route is on the local listener (`set_access_settings`, `PUT
 /api/server-settings/access`): refused through Access and the bots listener, and
-never a tool behind Access. So does `connect_access` (`POST
+never a tool behind Access. With guests, a local page alone cannot change them.
+Use the linked owner’s passkey or, in a terminal with `THRONE_DATABASE_URL`,
+run `throne people access <setting>` and restart the service. The same listener restrictions apply to `connect_access` (`POST
 /api/server-settings/access/connect`, Settings' "Set up with Cloudflare"): with
 throne's Cloudflare token it adopts the self-hosted application at the public
 host name, or makes one (remembered in `kv` as `access_front_app`) whose one

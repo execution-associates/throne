@@ -13,7 +13,7 @@ import { run as people } from "./people.ts"
 import { run as link } from "./link.ts"
 import { run as cloudMachine } from "./cloud.ts"
 import { run as bothWays } from "./both-ways.ts"
-import { run as linkBrowser } from "./link-browser.ts"
+import { run as linkBrowser, sharedMachine } from "./link-browser.ts"
 import { run as machinesTogether } from "./machines.ts"
 import { run as log } from "./log.ts"
 import { run as mcpEvents } from "./mcp-events.ts"
@@ -40,6 +40,11 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
     await Bun.$`bun run build:open`.cwd(resolve(import.meta.dir, "../../.."))
   }, 180_000)
 
+  test(
+    "sharing a machine with a second browser and passkey",
+    () => journey("sharing", sharedMachine),
+    180_000,
+  )
   // The longest first: they run side by side, and one begun late would be waited for alone.
   test(
     "a webhook reaches a bot across a crash, a Claude project and a Duet channel, and an MCP event an agent, each once",

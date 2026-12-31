@@ -7,7 +7,7 @@ import { linkControls } from "../linked/marker.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 
-const Act = Schema.Literals(["invite", "lock", "leave"])
+const Act = Schema.Literals(["people", "invite", "lock", "leave"])
 const Message = UiSchema.TaggedEnum({
   Pressed: { act: Act },
   Picked: { which: Schema.Literals(["idle", "longest"]), value: Schema.String },
@@ -149,6 +149,7 @@ export const LinkPanel = Html.component({
         h.div
           .class("flex flex-wrap gap-2")
           .children(
+            linkControls()?.people && act("People", "people"),
             linkControls()?.invite && act("Connect another browser or phone", "invite"),
             act("Lock now", "lock"),
             !cloud && act("Your machines", "leave"),
