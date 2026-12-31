@@ -606,8 +606,8 @@ export const nameIt = (given: string): Promise<string> =>
 
 /** What stands over the machine's page for a state of the link. */
 export const cover = (
-  /** Also: the site knows nobody here any more, as it says of a cloud machine. */
-  state: LinkState | { readonly at: "signed_out" },
+  /** The site can also close a cloud machine or end the browser session. */
+  state: LinkState | { readonly at: "signed_out" | "switched_off" },
   machine: Machine,
   app: Host,
   { opened, unlock, leave }: { opened: boolean; unlock: () => void; leave: () => void },
@@ -694,6 +694,13 @@ export const cover = (
           button("Unlock", unlock, true),
           button("Your machines", leave),
         ),
+      )
+    case "switched_off":
+      return show(
+        "page",
+        title(`${machine.name} is switched off`),
+        words("This page will reopen when the machine is back on."),
+        back,
       )
     case "signed_out":
       return show(

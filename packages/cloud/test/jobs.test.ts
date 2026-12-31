@@ -168,6 +168,7 @@ test("a run that asks waits for its answer, and does what it did before only onc
     const now = await seen(ann, id)
     return now.run.status === "waiting" && now
   })
+  expect(waiting.run.waiting_step).toBe("waitFor paint")
   expect(waiting.steps).toMatchObject([
     { step: "count", status: "succeeded" },
     { step: "waitFor paint", kind: "wait", status: "waiting" },
@@ -178,6 +179,31 @@ test("a run that asks waits for its answer, and does what it did before only onc
   const done = await ended(ann, id)
   expect(done.output).toEqual({ n: waiting.steps[0].output, said: "blue" })
   expect(times(await log(ann, id), "counted")).toBe(1)
+}, 60_000)
+
+test("a parallel timer does not hide a request for an answer", async () => {
+  await make(
+    ann,
+    "parallel waits",
+    script(
+      "parallel waits",
+      `  yield* Effect.all([
+    sleep("1 hour"),
+    waitFor("paint", { schema: Schema.String, timeout: "1 hour" }),
+  ], { concurrency: 2 })`,
+    ),
+  )
+  const id = await run(ann, "parallel waits")
+  try {
+    const waiting = await until(async () => {
+      const now = await seen(ann, id)
+      return now.run.status === "waiting" && now
+    })
+    expect(waiting.steps.map((step: { kind: string }) => step.kind)).toEqual(["sleep", "wait"])
+    expect(waiting.run.waiting_step).toBe("waitFor paint")
+  } finally {
+    await ann.ask("POST", `/api/runs/${id}/cancel`)
+  }
 }, 60_000)
 
 test("an answer in the Inbox starts the job that waits for one", async () => {

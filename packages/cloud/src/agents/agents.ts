@@ -123,6 +123,8 @@ export interface AgentsDeps {
   readonly bots: () => CloudBots
   /** Why nothing more can be kept now. */
   readonly full: () => string | undefined
+  /** Included credit ran out, or an included call went through again. */
+  readonly credit: (reason: string | null) => Promise<void>
   /** An ask was filed: the person's devices are told. */
   readonly filed: (ask: string, permission?: boolean) => void
   /** What a page that is closed, or an agent that is deleted, leaves of its pages goes. */
@@ -273,7 +275,18 @@ export class Agents {
     const { db } = deps
     this.turns = core.turns = new Turns({
       db,
-      net: deps.net,
+      // All included calls pass here, even those that go on to a fallback or judge a rule.
+      net: {
+        left: (id) => deps.net.left(id),
+        ask: async (call) => {
+          const answer = await deps.net.ask(call)
+          if (answer.ok) await deps.credit(null).catch(() => undefined)
+          if (answer.status !== 402) return answer
+          const refusal = (await answer.json()) as { error: string; exhausted?: boolean }
+          if (refusal.exhausted) await deps.credit(refusal.error).catch(() => undefined)
+          return Response.json(refusal, { status: 402 })
+        },
+      },
       accounts,
       agentOf: (session) => core.agentOf(session),
       status: (...args) => core.status(...args),

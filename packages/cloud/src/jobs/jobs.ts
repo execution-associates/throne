@@ -143,6 +143,7 @@ export class Jobs {
     runOn(deps.host)
     const store = (this.store = new JobStore(db, Date.now, deps.sealer, {
       leastSeconds: deps.most.schedule_seconds,
+      cloudFlows: true,
     }))
     const { beside } = deps
     this.alerts = new JobAlerts(store, beside.alerts, say)

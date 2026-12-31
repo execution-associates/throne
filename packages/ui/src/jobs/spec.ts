@@ -379,15 +379,57 @@ const pipelineState = (job: JobView, now: number): CardState => {
   return { edge: null, mark: last ? "done" : "quiet", line: came, tone: "muted", rank: 3 }
 }
 
+/** Timers, child jobs and scheduler holds progress without the person. */
+export const needsAnswer = (run: RunSummary): boolean =>
+  !run.held_for &&
+  run.status === "waiting" &&
+  !/^(sleep|run) /.test(run.waiting_step ?? run.step ?? "")
+
+/** A resumed run can be held even after its event arrived or its timer expired. */
+export const waitReason = (run: RunSummary): string | null => {
+  switch (run.held_for) {
+    case "place":
+      return "Waiting for its turn"
+    case "runs":
+      return "Daily run limit reached"
+    case "cpu_minutes":
+      return "Daily computing limit reached"
+    case "isolates":
+      return "Daily script loading limit reached"
+    case "requests_day":
+      return "Daily internet request limit reached"
+    case "storage_mb":
+      return "Storage limit reached"
+  }
+  if (run.status === "queued") return "Waiting for its turn"
+  if (run.status !== "waiting") return null
+  const step = run.waiting_step ?? run.step
+  if (!step) return "Waiting for an answer"
+  const topic = topicOf(step)
+  if (topic) return `Waiting for an answer on ${topic}`
+  if (step.startsWith("sleep ")) return `Sleeping for ${step.slice(6).replace(/#\d+$/, "")}`
+  if (step.startsWith("run ")) return `Waiting for ${step.slice(4).replace(/#\d+$/, "")} to finish`
+  return `Waiting at ${step}`
+}
+
 export const cardState = (job: JobView, now: number, when: (at: number) => string): CardState => {
   if (job.spec.service !== undefined) return serviceState(job, now)
   if (job.spec.pipeline) return pipelineState(job, now)
   const last = job.recent[0]
-  if (last?.status === "waiting")
+  const reason = last && waitReason(last)
+  if (last && reason && !needsAnswer(last))
+    return {
+      edge: null,
+      mark: "working",
+      line: reason,
+      tone: last.held_for && last.held_for !== "place" ? "warn" : "muted",
+      rank: 2,
+    }
+  if (reason)
     return {
       edge: "warn",
       mark: "needs-you",
-      line: `waiting${last.step ? ` at ${last.step}` : ""}`,
+      line: reason,
       tone: "warn",
       rank: 0,
     }
@@ -399,7 +441,7 @@ export const cardState = (job: JobView, now: number, when: (at: number) => strin
       tone: "bad",
       rank: 1,
     }
-  if (last?.status === "running" || last?.status === "queued")
+  if (last?.status === "running")
     return {
       edge: null,
       mark: "working",

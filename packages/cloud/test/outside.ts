@@ -7,6 +7,7 @@ import type { OwnTerms } from "../src/limits.ts"
 export type Step =
   | string
   | { readonly use: ReadonlyArray<readonly [name: string, input: object]>; readonly say?: string }
+  | { readonly truncated: true; readonly say: string }
   | { readonly status: number; readonly error?: string; readonly after?: number }
   /** Begins to answer, and no more comes until `release`. */
   | { readonly hang: string; readonly late?: true }
@@ -53,6 +54,7 @@ export const meter = {
   browsed: new Map<string, { machine: string; ms: number }>(),
   /** What a machine's browser may, where that is not for LIMITS to say. */
   browser: null as OwnTerms | null,
+  may: null as null | ((asked: Asked) => Awaited<ReturnType<Meter["may"]>>),
   /** Why nothing more may be spent. */
   no: null as Awaited<ReturnType<Meter["may"]>>,
   down: false,
@@ -156,7 +158,14 @@ function answered(
         }
         send({
           type: "message_delta",
-          delta: { stop_reason: uses.length > 0 ? "tool_use" : "end_turn" },
+          delta: {
+            stop_reason:
+              typeof step === "object" && "truncated" in step
+                ? "max_tokens"
+                : uses.length > 0
+                  ? "tool_use"
+                  : "end_turn",
+          },
           usage: { output_tokens: 50 },
         })
         send({ type: "message_stop" })
@@ -217,7 +226,10 @@ const server = Bun.serve({
         const { id, ...of } = body as { id: string; machine: string; ms: number }
         meter.browsed.set(id, of)
       } else if (url.pathname.endsWith("/browser")) return Response.json(meter.browser)
-      else meter.asked.push(body as Asked)
+      else {
+        meter.asked.push(body as Asked)
+        if (meter.may) return Response.json(meter.may(body as Asked))
+      }
       return Response.json(url.pathname.endsWith("may") ? meter.no : null)
     }
     const [, host, path] = /^\/web\/([^/]+)(\/.*)$/.exec(url.pathname) ?? []

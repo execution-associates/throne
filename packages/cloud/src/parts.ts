@@ -10,6 +10,7 @@ import type { Mask } from "../../server/src/mask.ts"
 import type { Sealer } from "../../server/src/sealer.ts"
 import { sealSecrets } from "../../server/src/secrets.ts"
 import { Agents } from "./agents/agents.ts"
+import { wayOn } from "./agents/own.ts"
 import { Heard } from "./agents/heard.ts"
 import type { AgentHost } from "./agents/host.ts"
 import { type AppsPart, cloudApps } from "./apps/apps.ts"
@@ -100,7 +101,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
   const tell: Telling = {
     raise: async (ask) => {
       const made = await agents.asks.asks.create(throneItself, { ...ask, alert: true })
-      if (made.created) agents.asks.filed?.(made.ask.id)
+      if (made.created) db.afterCommit(() => agents.asks.filed?.(made.ask.id))
     },
     open: (prefix) =>
       db.all<{ id: string; key: string }>(
@@ -199,6 +200,8 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     hold(notices.sweep())
     return answer
   }
+  // Keep a dismissal across wakes until an included model answers again.
+  const creditKey = "cloud-model-credit"
   const agents = await Agents.open({
     db,
     log,
@@ -228,6 +231,21 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
           : address === ""
             ? {}
             : { principal: `agent:${address}` }),
+      }),
+    credit: (reason) =>
+      db.tx(async () => {
+        if (reason === null) {
+          const reset = await db.run("DELETE FROM kv WHERE key=?", creditKey)
+          if (reset.changes)
+            for (const { id } of await tell.open(creditKey)) await tell.withdraw(id)
+        } else {
+          const first = await db.run(
+            "INSERT INTO kv(key,value) VALUES(?,'1') ON CONFLICT(key) DO NOTHING",
+            creditKey,
+          )
+          if (first.changes)
+            await tell.raise({ question: reason, why: wayOn, dedupe_key: creditKey })
+        }
       }),
     filed: (...ask) => hold(jobs().changing(() => notices.asked(...ask))),
     forgetPage: pages.forget,
