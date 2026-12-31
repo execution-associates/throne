@@ -274,7 +274,12 @@ export function cloudBots(deps: BotsDeps) {
     }
     if (request.method !== "GET" && path[0] === "asks" && !isClient())
       return Response.json(
-        { error: { code: "forbidden", message: "Only the person answers, on throne's own page." } },
+        {
+          error: {
+            code: "forbidden",
+            message: "Answer on Throne’s page or through a connected MCP client.",
+          },
+        },
         { status: 403 },
       )
     if (!says) return chat.app.person(request, await programs(), path)

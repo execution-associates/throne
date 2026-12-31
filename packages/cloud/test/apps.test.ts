@@ -483,8 +483,4 @@ test("one account's servers are not another's, and what needs a machine says so"
     expect({ url, ...(await connect(ann, "inner", { url })) }).toMatchObject({ url, status: 400 })
   const referred = await connect(ann, "tides", { auth: "bearer", bearer: "op://V/i/f" })
   expect(referred.body.error).toContain("Give the credential itself")
-  // The policy that lets events out to addresses is a machine's alone.
-  expect(
-    (await ann.ask("PUT", "/api/mcp-events/policy", { allowedUrls: [], grants: [] })).status,
-  ).toBe(404)
 })

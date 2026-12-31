@@ -24,8 +24,10 @@ import { NetworkSecretsSync } from "../../../server/src/network-secrets.ts"
 import { readKeptSecrets, SecretError } from "../../../server/src/secrets.ts"
 
 /** Runs what an MCP client asked for: the owner's, and not their page's. */
-export const isClient = () => gatewayContext.getStore() === owner
-export const asClient = <A>(run: () => A): A => gatewayContext.run(owner, run)
+const fullClient: Caller = { ...owner }
+export const isClient = () => gatewayContext.getStore() === fullClient
+export const asClient = <A>(full: boolean, run: () => A): A =>
+  gatewayContext.run(full ? fullClient : owner, run)
 /** A program that holds a token of the person's, at throne's API: it may do what the site lets it. */
 const program: Caller = { ...owner, link: true }
 export const asProgram = <A>(run: () => A): A => gatewayContext.run(program, run)

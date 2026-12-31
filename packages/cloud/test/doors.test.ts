@@ -33,7 +33,7 @@ const persons: Record<string, string> = {
 /**
  * What each action that isn't a read does of this. `says`: its words come before a bot or an agent as a
  * line, and it is tried below. `file`: they are read when the agent looks, as a tool's result or what
- * its folder has. `person`: only the person does it, and is asked nothing here. `none`: no words.
+ * its folder has. `person`: the page or its connected MCP client does it. `none`: no words.
  */
 const decided: Record<"says" | "file" | "person" | "none", string> = {
   says: `POST agents/send;POST terminals/:address/send;POST bots/:name/say;POST agents;

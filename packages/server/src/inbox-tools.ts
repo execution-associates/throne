@@ -4,7 +4,7 @@
 // Answering, dismissing and reopening take any ask's id and go to whichever
 // side holds it: an agent's (`aask_…`) to throne's asks, a bot's to chat. The
 // split tools (agent_ask_*, chat_ask_*) stay for callers that use them.
-import type { InboxItem, Terminal } from "@throne/protocol"
+import { askOptionLabel, type InboxItem, type Terminal } from "@throne/protocol"
 import type { AgentAskView, AgentAsks } from "./agent-asks.ts"
 import { AskError } from "./agent-asks.ts"
 import type { ChatDoor } from "./actions.ts"
@@ -48,7 +48,7 @@ const askEntry = (ask: AgentAskView | BotAsk) => {
     ask_id: ask.id,
     question: ask.question,
     ...(ask.why ? { why: ask.why } : {}),
-    options: ask.options.map((one) => ({ id: one.id, label: one.label })),
+    options: ask.options.map((one) => ({ id: one.id, label: askOptionLabel(one) })),
     allow_other: ask.allow_other,
     state: ask.state === "dropped" ? "dismissed" : ask.state,
     created_at: ask.created_at,

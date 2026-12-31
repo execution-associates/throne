@@ -5,7 +5,7 @@ import type { CloudBots } from "../bots/bots.ts"
 import type { StartAsked } from "../jobs/jobs.ts"
 import type { Most, Refusal } from "../limits.ts"
 import type { Db } from "@throne/chat-server/pg"
-import { attention, browserLabel } from "@throne/protocol"
+import { askOptionLabel, attention, browserLabel } from "@throne/protocol"
 import { Schema } from "effect"
 import {
   action,
@@ -526,7 +526,7 @@ export class Agents {
           const option =
             choice !== undefined
               ? ask.options[choice - 1]
-              : ask.options.find((o) => o.label === word)
+              : ask.options.find((o) => o.label === word || askOptionLabel(o) === word)
           if (choice !== undefined && !option) throw new ActionError("No such option.")
           await this.deps.asking(() =>
             this.asks.asks.answer(ask.id, option ? { choice: option.id } : { other: word ?? text }),
