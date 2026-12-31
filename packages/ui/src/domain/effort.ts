@@ -7,6 +7,10 @@ export const effortName = (level: string) =>
       ? "No thinking"
       : level.charAt(0).toUpperCase() + level.slice(1)
 
+/** An unavailable saved model stays saved, but a new launch uses the first available one. */
+export const availableDefault = (own: Harness, saved: string) =>
+  own.models.includes(saved) ? saved : ""
+
 export const modelName = (own: Harness, model: string) => {
   const id = model || own.models[0] || ""
   return own.modelNames?.[id] ?? id.split("/").at(-1) ?? id

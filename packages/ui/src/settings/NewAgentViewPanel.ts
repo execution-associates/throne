@@ -10,7 +10,7 @@ import {
   saveAgentDefaults,
   setNewAgentView,
 } from "../client.ts"
-import { effortsFor, modelName } from "../domain/effort.ts"
+import { availableDefault, effortsFor, modelName } from "../domain/effort.ts"
 import { EffortSelect } from "../ui/EffortSelect.ts"
 import { inCloud } from "../linked/marker.ts"
 import { fieldClass } from "../ui/Field.ts"
@@ -261,9 +261,12 @@ export const NewAgentViewPanel = Html.component({
     const picked = model.saving ?? model.machine
     const selected = picked === core ? "" : picked
     const harness = model.savingHarness ?? model.harness
-    const name = model.catalog ? modelName(model.catalog, model.defaultModel) : model.ownModel
+    const active = model.catalog
+      ? availableDefault(model.catalog, model.defaultModel)
+      : model.defaultModel
+    const name = model.catalog ? modelName(model.catalog, active) : model.ownModel
     const own = harness === "claude-sdk" ? name : ""
-    const levels = model.catalog ? effortsFor(model.catalog, model.defaultModel) : []
+    const levels = model.catalog ? effortsFor(model.catalog, active) : []
     const server = model.savingServer ?? model.server
     const missing = selected && !machines.some((one) => one.name === selected)
     return Setting(
@@ -311,6 +314,12 @@ export const NewAgentViewPanel = Html.component({
                     ),
                   ),
           model.harnessError !== null && ErrorLine(h, model.harnessError),
+          model.catalog &&
+            active !== model.defaultModel &&
+            Hint(
+              h,
+              `Your saved model ${model.defaultModel} is unavailable. New agents use ${name || "the first available model"}.`,
+            ),
           Hint(
             h,
             "What a new agent runs. Another one picked in the New agent form is for that launch only.",

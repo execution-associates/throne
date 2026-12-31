@@ -13,8 +13,7 @@ import { homedir } from "node:os"
 import { deployLockPath, tryLock } from "../../../infra/src/lock.ts"
 import { openStore } from "./store.ts"
 import { LlmService } from "./llm-service.ts"
-import { TrustUnavailable } from "./update-provenance.ts"
-import { downloadUpdate, DownloadUnavailable, MissingProof } from "./update-download.ts"
+import { downloadUpdate, MissingProof } from "./update-download.ts"
 import {
   installFolder,
   selectedDay,
@@ -24,6 +23,8 @@ import {
   writeUpdates,
 } from "./throne-updates.ts"
 import { throneVersion } from "./version.ts"
+import { startOf } from "./managed/running.ts"
+import { updateHost, type UpdateService } from "./update-host.ts"
 
 // An exchange has no interval in which either name is absent. In particular
 // there is no copy or two-rename fallback on unsupported filesystems.
@@ -49,34 +50,49 @@ const info = (path: string) => {
   })
   if (child.exitCode !== 0) throw new Error("Could not read the release version.")
   const [version, build] = child.stdout.toString().trim().split(" ")
-  if (!version || !build || !/^([a-f0-9]{40})\.([a-f0-9]{40})$/.test(build))
+  if (!version || !build || !/^[a-f0-9]{40}\.[a-f0-9]{40}(?:\.[a-f0-9]{64})?$/.test(build))
     throw new Error("This release needs the installer.")
   return { version, build }
 }
-const pid = (service: string) =>
-  Number(
-    Bun.spawnSync(["/usr/bin/systemctl", "show", "--property=MainPID", "--value", service])
-      .stdout.toString()
-      .trim(),
-  )
-function restart() {
-  // All run as this account, with Restart=always. Never signal a process group.
-  for (const service of ["throne-llm.service", "throne.service"]) {
-    const id = pid(service)
-    if (Number.isSafeInteger(id) && id > 1) {
-      try {
-        process.kill(id, "SIGTERM")
-      } catch {
-        /* Already stopped. */
-      }
+// The boot ID and process start ticks distinguish a reused pid. Recheck unit
+// ownership before signalling, including at the end of the grace period.
+export async function stopService(service: UpdateService, supervisor = updateHost) {
+  const id = supervisor.pid(service)
+  if (!Number.isSafeInteger(id) || id <= 1) return
+  const started = startOf(id)
+  const ours = () => supervisor.pid(service) === id && startOf(id) === started
+  if (!started || !ours()) return
+  const signal = (name: "SIGTERM" | "SIGKILL") => {
+    try {
+      process.kill(id, name)
+    } catch (error) {
+      if (startOf(id) === started) throw error
     }
   }
+  signal("SIGTERM")
+  const until = Date.now() + supervisor.graceMs(service)
+  while (startOf(id) === started && Date.now() < until) await Bun.sleep(100)
+  if (ours()) signal("SIGKILL")
 }
-async function healthy(version: string) {
+function instance(service: UpdateService) {
+  const id = updateHost.pid(service)
+  const started = Number.isSafeInteger(id) && id > 1 ? startOf(id) : undefined
+  return started ? `${id}:${started}` : ""
+}
+async function restart(reloadGateway: boolean) {
+  await Promise.all([
+    stopService("throne.service"),
+    ...(reloadGateway ? [stopService("throne-llm.service")] : []),
+  ])
+}
+export const gatewayChanged = (a: string, b: string) =>
+  !a.split(".")[2] || a.split(".")[2] !== b.split(".")[2]
+async function healthy(version: string, observe?: (id: string) => void) {
   const base = `http://127.0.0.1:${Number(process.env.THRONE_PORT ?? 8290)}`
-  const until = Date.now() + 90000
+  const until = Date.now() + updateHost.healthMs(version)
   const gateway = new LlmService()
   while (Date.now() < until) {
+    observe?.(instance("throne.service"))
     try {
       const get = (path: string) =>
         fetch(base + path, { signal: AbortSignal.timeout(3000), redirect: "error" })
@@ -136,7 +152,7 @@ export async function stillQuiet(
 export async function runUpdate() {
   const db = await readyDatabase()
   try {
-    const s = await readUpdates(db)
+    const s = await readUpdates(db, true)
     const request = s.pending
     const service = process.env.THRONE_INSTALL_KIND === "service"
     const dir = service ? join(homedir(), ".local/share/throne") : installFolder()
@@ -169,14 +185,12 @@ export async function runUpdate() {
       s.result = result
       await writeUpdates(db, s)
     }
-    const finish = async (result: string, failed: boolean, retry = false) => {
+    const finish = async (result: string, failed: boolean) => {
       s.failed = failed
       if (failed) console.error(`Throne ${version}: ${result}`)
       s.busy = false
       delete s.pending
-      if (failed) {
-        if (!retry) s.failedVersions = [...(s.failedVersions ?? []), version]
-      } else {
+      if (!failed) {
         s.staged = version
         if (s.latest === version) s.latest = null
       }
@@ -208,9 +222,32 @@ export async function runUpdate() {
         // The machine booted during the switch. Never repeat the download.
         switched = true
         stage = request.stage
+        // The worker can also die between the exchange and either signal.
+        const before = request.before
+        if (before) {
+          await Promise.all([
+            before.server &&
+              before.server === instance("throne.service") &&
+              stopService("throne.service"),
+            request.gatewayChanged &&
+              before.gateway &&
+              before.gateway === instance("throne-llm.service") &&
+              stopService("throne-llm.service"),
+          ])
+        }
       } else {
-        if (installed.version !== from || installed.build !== releaseBuild() || request.stage)
+        if (
+          installed.version !== from ||
+          installed.build !== releaseBuild() ||
+          !upgrades(version, installed.version, automatic)
+        )
           throw new Error("The install changed. Check for updates again.")
+        if (request.stage) {
+          if (!sibling(request.stage)) throw new Error("Invalid recovery location.")
+          stage = request.stage
+          await finish("The update was interrupted before switching. Try again.", true)
+          return
+        }
         mkdirSync(folder, { recursive: true, mode: 0o700 })
         stage = mkdtempSync(join(folder, ".throne-release-"))
         if (!s.checks) throw new Error("Checks are off.")
@@ -228,13 +265,18 @@ export async function runUpdate() {
           linkSync(join(dir, "throne"), recovery)
         } else writeFileSync(join(stage, ".throne-program"), "")
         request.safe = policy.rollback
+        request.gatewayChanged = gatewayChanged(installed.build, candidate.build)
+        if (service)
+          request.before = {
+            server: instance("throne.service"),
+            gateway: instance("throne-llm.service"),
+          }
         request.stage = stage
         await save(service ? "Restarting Throne." : "Installing Throne.")
-        if (Bun.spawnSync(["sync"]).exitCode !== 0)
-          throw new Error("Could not save the new release.")
+        updateHost.flush()
         if (automatic && !(await stillQuiet(s.day, s))) {
           delete s.day
-          await finish("Waiting for agents and jobs to finish.", true, true)
+          await finish("Waiting for agents and jobs to finish.", true)
           return
         }
         exchange(dir, stage)
@@ -243,12 +285,18 @@ export async function runUpdate() {
           await finish(`Throne ${version} is ready. Start Throne again to use it.`, false)
           return
         }
-        restart()
+        await restart(request.gatewayChanged ?? true)
       }
-      if (await healthy(version)) {
+      let started = false
+      if (
+        await healthy(version, (id) => {
+          if (id && id !== request.before?.server) started = true
+        })
+      ) {
         await finish(`Updated to Throne ${version}.`, false)
         return
       }
+      if (started) s.failedVersions = [...new Set([...(s.failedVersions ?? []), version])]
       if (!request.safe) {
         await finish(
           "Throne did not start. Database changes may prevent going back. Run the latest installer and check the service log.",
@@ -259,7 +307,7 @@ export async function runUpdate() {
       if (info(stage).version !== from) throw new Error("Could not verify the previous release.")
       exchange(dir, stage)
       switched = false
-      restart()
+      await restart(request.gatewayChanged ?? true)
       await finish(
         (await healthy(from))
           ? `Throne ${version} did not start. Restored ${from}.`
@@ -268,11 +316,6 @@ export async function runUpdate() {
       )
     } catch (error) {
       if (error instanceof MissingProof && !automatic) s.unverified = version
-      const retry =
-        !switched &&
-        (error instanceof DownloadUnavailable ||
-          error instanceof TrustUnavailable ||
-          error instanceof MissingProof)
       await finish(
         switched
           ? "Check the service log and run the latest installer."
@@ -280,7 +323,6 @@ export async function runUpdate() {
             ? error.message
             : "Could not install the update.",
         true,
-        retry,
       )
     } finally {
       if (stage && !switched && existsSync(stage)) rmSync(stage, { recursive: true, force: true })

@@ -45,7 +45,7 @@ export function servePanel(port: Port, front: Place, machine: string) {
     if (reach !== next) {
       if (next !== "open") document.getElementById("show-panel")?.remove()
       reach = next
-      port.postMessage({ id: "reach" })
+      port.postMessage({ id: "reach", result: next })
     }
   })
   port.onDisconnect.addListener(() => {

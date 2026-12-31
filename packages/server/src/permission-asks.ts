@@ -103,10 +103,13 @@ export const withoutCountdown = (squashed: string): string =>
     "",
   )
 
-/** A dialog's words without their spaces: the same however the screen wraps them, and as its countdown runs. */
+/**
+ * A dialog's words without their spaces: the same however the screen wraps them, a
+ * title that runs on into the body's rows included, and as its countdown runs.
+ */
 export const words = (dialog: PermissionDialog | undefined): string =>
   dialog
-    ? withoutCountdown([dialog.title, dialog.body, dialog.question].join("|").replace(/\s+/g, ""))
+    ? withoutCountdown([dialog.title, dialog.body, dialog.question].join("").replace(/\s+/g, ""))
     : ""
 
 /** One dialog's key: when its status began, and what it shows. */

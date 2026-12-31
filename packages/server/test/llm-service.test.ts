@@ -4,6 +4,57 @@ import { LlmService, llmHealth, sessionGateway, untilTables } from "../src/llm-s
 import { schemaReady } from "../src/schema.ts"
 import { migrateAll } from "../src/store.ts"
 
+// Use a child so the real signal handler can exit even with a stream still open.
+async function terminateDuringStream(stalled: boolean) {
+  const service = JSON.stringify(`${import.meta.dir}/../src/llm-service.ts`)
+  const run = `
+    import { drainLlmOnTerm } from ${service}
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch() {
+        return new Response(new ReadableStream({
+          start(controller) {
+            controller.enqueue(Buffer.from("start"))
+            if (!${stalled}) process.once("SIGTERM", () => setTimeout(() => {
+              controller.enqueue(Buffer.from("end"))
+              controller.close()
+            }, 50))
+          }
+        }))
+      }
+    })
+    drainLlmOnTerm(server, ${stalled ? 200 : 30_000})
+    console.log(server.url.href)
+  `
+  const child = Bun.spawn([process.execPath, "-e", run], { stdout: "pipe", stderr: "inherit" })
+  const watchdog = setTimeout(() => child.kill("SIGKILL"), 8000)
+  try {
+    const { value } = await child.stdout.getReader().read()
+    const url = new TextDecoder().decode(value).trim()
+    const response = await fetch(url, { keepalive: false })
+    const reader = response.body!.getReader()
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe("start")
+    const sent = performance.now()
+    child.kill("SIGTERM")
+    expect(await child.exited).toBe(0)
+    if (stalled) {
+      expect(performance.now() - sent).toBeGreaterThanOrEqual(180)
+      await reader.cancel().catch(() => {})
+    } else {
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe("end")
+      expect((await reader.read()).done).toBe(true)
+    }
+  } finally {
+    clearTimeout(watchdog)
+    if (child.exitCode === null) child.kill("SIGKILL")
+    await child.exited
+  }
+}
+
+test("SIGTERM lets an active gateway stream finish", () => terminateDuringStream(false), 10_000)
+test("SIGTERM limits the wait for a stalled stream", () => terminateDuringStream(true), 10_000)
+
 const ours = llmHealth("postgresql://throne@127.0.0.1:5432/throne")
 
 const answering = (status: number, text: string) =>

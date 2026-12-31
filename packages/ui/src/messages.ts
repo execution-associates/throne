@@ -309,6 +309,24 @@ export const AppMessage = UiSchema.TaggedEnum({
     meta: Schema.optionalKey(Schema.NullOr(TapMeta)),
     efforts: Schema.optionalKey(Schema.NullOr(ClaudeEfforts)),
   },
+  /** A Chat's microphone turned on or off, or has something to say. */
+  ChangedChatVoice: {
+    id: Schema.String,
+    on: Schema.Boolean,
+    busy: Schema.Boolean,
+    status: Schema.String,
+    words: Schema.String,
+    fresh: Schema.optionalKey(Schema.Boolean),
+    failed: Schema.optionalKey(Schema.Boolean),
+  },
+  /** What was said to it, taken from Claude Code's prompt; `send` when it was sent and left before. */
+  HeardChatVoice: {
+    id: Schema.String,
+    text: Schema.String,
+    send: Schema.optionalKey(Schema.Boolean),
+  },
+  /** Sent and left, and what was said to it could not be had. */
+  LostChatVoice: { id: Schema.String },
   /** A Claude Code session's model or effort picked under its Chat: sent as /model or /effort. */
   PickedSessionSetting: {
     id: Schema.String,
@@ -422,7 +440,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedChatImage: {},
   OpenedFeedback: {},
   ClosedFeedback: {},
-  SentChat: { id: Schema.String },
+  /** `typed`: from under its terminal, so it goes into the prompt there, not the chat's queue. */
+  SentChat: { id: Schema.String, typed: Schema.optionalKey(Schema.Boolean) },
   /** A queued message's Edit (back into the box) or Remove, before the agent takes it. */
   ClickedUnqueue: { id: Schema.String, queued: Schema.String, edit: Schema.Boolean },
   /** A queued message taken back for editing: its text goes into the chat's box. */
@@ -499,6 +518,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   PressedTogglePane: {},
   /** A tab picked; null is the agent itself, on a phone. */
   PickedPaneTab: { page: Schema.String, tab: Schema.NullOr(Schema.String) },
+  /** A phone's switch: its agent or bot as its Chat or its Terminal. */
+  PickedPaneView: { page: Schema.String, view: Schema.Literals(["chat", "terminal"]) },
   /** A tab's ×: a view's closes, a terminal's ends that terminal (with an Undo). */
   ClosedPaneTab: { page: Schema.String, tab: Schema.String },
   /** A dragged tab over another: it would land before that one, or after it. */

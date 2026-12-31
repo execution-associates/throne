@@ -53,6 +53,8 @@ export class ManagedLink {
   private identity: Identity | undefined
   private relay: RelayLink | undefined
   private readonly sessions = new Map<number, ManagedSession>()
+  // Pollable model requests can outlive every channel that asked after them.
+  private readonly grants = new Map<string, AbortController>()
   private assistantRequests = 0
   private assistantWaiting = 0
   private assistantHeld = 0
@@ -162,6 +164,24 @@ export class ManagedLink {
     }
     const before = this.identity
     this.identity = next
+    for (const [key, grant] of this.grants) {
+      if (
+        before &&
+        next &&
+        isSame(before, next) &&
+        !next.appsOnly &&
+        next.devices.some(
+          (one) =>
+            one.kind === "assistant" &&
+            one.level === "full" &&
+            one.key === key &&
+            whose(next, one)?.owner,
+        )
+      )
+        continue
+      this.grants.delete(key)
+      grant.abort()
+    }
     if (next && (next.sharing || before?.sharing || before?.people?.length || next.people?.length))
       void this.syncGuests(next)
     if (before && next && isSame(before, next)) {
@@ -305,6 +325,11 @@ export class ManagedLink {
         return { ...kept, devices: kept.devices.map((one) => (one === device ? rest : one)) }
       })
       return spent ? { device: id, started: first.at, active: first.at } : undefined
+    },
+    grantSignal: (key) => {
+      let grant = this.grants.get(key)
+      if (!grant) this.grants.set(key, (grant = new AbortController()))
+      return grant.signal
     },
     reserveAssistant: () => {
       if (this.assistantWaiting >= assistantCalls) return undefined
@@ -490,6 +515,8 @@ export class ManagedLink {
 
   stop() {
     this.stopped = true
+    for (const grant of this.grants.values()) grant.abort()
+    this.grants.clear()
     for (const timer of this.timers) clearInterval(timer)
     clearTimeout(this.telling)
     // The process outlives its link while the rest shuts down: nothing is connected from now.

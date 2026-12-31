@@ -1,7 +1,8 @@
-import { beforeAll, describe, test } from "bun:test"
+import { beforeAll, describe, test as bunTest } from "bun:test"
 import { resolve } from "node:path"
 import { buildThrone, journey } from "./system.ts"
 import { run as restart } from "./restart.ts"
+import { updateService } from "./update-service.ts"
 import { run as claudeView } from "./claude-view.ts"
 import { run as docs } from "./docs.ts"
 import { run as agent } from "./agent.ts"
@@ -25,6 +26,16 @@ import { run as push } from "./push.ts"
 import { run as formerName } from "./former-name.ts"
 import { run as gatewaySignIn } from "./gateway-signin.ts"
 import { run as tabs } from "./tabs.ts"
+import { run as phoneTerminal } from "./phone-terminal.ts"
+
+// THRONE_TEST_SHARD="1/2" runs every second journey, from the first: CI splits them
+// over runners (infra/verify/jobs.ts). Dealt in turn, as the longest come first.
+const [shard = 0, shards = 0] = (process.env.THRONE_TEST_SHARD || "1/1").split("/").map(Number)
+if (![shard, shards].every(Number.isInteger) || shard < 1 || shard > shards)
+  throw new Error(`THRONE_TEST_SHARD is not like 1/2: ${process.env.THRONE_TEST_SHARD}`)
+let dealt = 0
+const test = (name: string, run: () => Promise<void>, timeout: number) =>
+  (dealt++ % shards === shard - 1 ? bunTest : bunTest.skip)(name, run, timeout)
 
 // Each has a home, database, herdr-core, ports and Chrome of its own (system.ts).
 describe.concurrent("Throne through Chrome and its public listeners", () => {
@@ -44,6 +55,11 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
     "sharing a machine with a second browser and passkey",
     () => journey("sharing", sharedMachine),
     180_000,
+  )
+  test(
+    "a scheduled release switches, recovers a hung server and permits manual retry",
+    () => journey("update-service", updateService),
+    90000,
   )
   // The longest first: they run side by side, and one begun late would be waited for alone.
   test(
@@ -73,7 +89,7 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
   )
   test(
     "an agent receives its Inbox answer and resumes the same conversation",
-    () => journey("agent", agent, { motion: true }),
+    () => journey("agent", agent, { motion: true, microphone: true }),
     420_000,
   )
   test(
@@ -170,6 +186,11 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
     "three tabs of one browser each show their agent and hear it, over plain HTTP and a restart",
     () => journey("tabs", tabs),
     120_000,
+  )
+  test(
+    "a phone works a terminal by its keys and its text field, and a terminal takes the size of the screen in use",
+    () => journey("phone-terminal", phoneTerminal, { microphone: true }),
+    180_000,
   )
   test("two editors share a document and reload it", () => journey("docs", docs), 90_000)
   test(

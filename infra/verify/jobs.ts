@@ -76,11 +76,15 @@ const serverWorkers = atOnce(2, 12)
 // Each starts a machine on Cloudflare's runtime, and some a Chrome; one starts eight more (stores.test.ts):
 // few beside the journeys, which take longer than all of these.
 const cloudWorkers = Math.max(cpus < 16 ? 2 : 3, Math.min(4, Math.floor(free / 8)))
+// "1/3": CI gives each runner a share of the cloud's test files or of the journeys
+// (journeys.test.ts reads it too). Unset, as everywhere else, all of them run.
+const shard = process.env.THRONE_TEST_SHARD
+const sharded = shard ? ` --shard=${shard}` : ""
 const tests = (database: string | undefined): Array<Job> => [
   {
     kind: "test",
     name: "test-cloud",
-    command: `bun test --parallel=${cloudWorkers} --timings=infra/verify/timings.json --timeout 120000 packages/cloud/test`,
+    command: `bun test --parallel=${cloudWorkers} --timings=infra/verify/timings.json --timeout 120000${sharded} packages/cloud/test`,
   },
   { kind: "test", name: "test-share", command: "cd packages/share && bun run test" },
   ...(database === undefined

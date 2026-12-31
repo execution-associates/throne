@@ -78,6 +78,9 @@ import { BotEnvironment, BotKeys, hostPlace, remotePlace } from "./fnox.ts"
 import { eventHookPath, jobHookPath, listenerEntry } from "./listener-entry.ts"
 import { actionRoutes, httpHandler, route, type Admitted, type Handler, type Role } from "./http.ts"
 import { KittyKeep } from "./kittykeep.ts"
+import { claudeVoice } from "./claude-efforts.ts"
+import { installMic } from "./mic-shim.ts"
+import { Microphones, type MicViewer } from "./mic.ts"
 import { fromLoginShell, programEnv } from "./launch.ts"
 import { importClaudeSession, injectOmp, ompBotNote, prepareOmpBotOverlay } from "./omp-bots.ts"
 import { botPlace } from "./bot-place.ts"
@@ -93,6 +96,7 @@ import { fileSealer } from "./sealer-file.ts"
 import { useOnePasswordCli } from "./onepassword-cli.ts"
 import { alertActions } from "./api-alerts.ts"
 import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
+import { updateHost } from "./update-host.ts"
 import { configureUpdates, throneUpdates, tickUpdates, jobsQuiet } from "./throne-updates.ts"
 import { idleStates } from "@throne/protocol"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
@@ -252,10 +256,13 @@ interface Viewer {
   readonly cols: number
   readonly rows: number
   readonly observe: boolean
+  /** Back after a dropped line: herdr-core gives it its size only once it is used. */
+  readonly resumed: boolean
+  mic?: MicViewer | undefined
   hc?: HcClient | undefined
   channel?: number | undefined
   /** What arrived from the viewer before the attach answered. */
-  early: Array<string | Buffer>
+  early: Array<Extract<TerminalControl, { type: "focus" | "resize" }> | Buffer>
 }
 
 const port = Number(process.env.THRONE_PORT ?? 8290)
@@ -308,7 +315,11 @@ function themeStream(request: Request): Response {
 /** The fleet as a person's page and devices hear it: without what Throne keeps secret (shown.ts). */
 const shownFleet = <F extends Pick<Fleet, "terminals">>(value: F): F => ({
   ...value,
-  terminals: hiddenTerminals(value.terminals, networkSecrets.known()),
+  terminals: hiddenTerminals(value.terminals, networkSecrets.known()).map((one) => {
+    if (one.labels["throne.voice"] === undefined) return one
+    // Where it can listen, how its voice input is worked now, or that it is off.
+    return { ...one, labels: { ...one.labels, "throne.voice": claudeVoice() } }
+  }),
 })
 
 function fleetStream(request: Request): Response {
@@ -377,6 +388,9 @@ const coreCall = <T>(method: string, params: Record<string, unknown>): Promise<T
 const call = <T>(method: string, params: Record<string, unknown>): Promise<T> =>
   coreCall<T>(method, workParams(method, params))
 
+const microphones = new Microphones()
+let micInstalled: boolean | undefined
+
 /** Starts a program in a new terminal, from the person's login shell. */
 const runProgram = async (
   params: Record<string, unknown>,
@@ -384,12 +398,21 @@ const runProgram = async (
 ): Promise<{ address?: string }> => {
   // `stay`: a shell takes the program's place when it exits (agents).
   const { stay, ...rest } = await resolveTrusted(invoke, params)
+  const env = programEnv(rest.env as Record<string, string> | undefined)
+  // Agents with an account of their own reach neither this home nor the local listener.
+  const local = !rest.on && !(invoke === call && agentMachine)
+  if (local && (micInstalled ??= installMic(homedir())))
+    env.THRONE_MIC_URL = `http://127.0.0.1:${server.port}/api/mic`
   const made = await invoke<{ address?: string }>("terminal.run", {
     ...rest,
-    env: programEnv(rest.env as Record<string, string> | undefined),
+    env,
+    // Its Chat and a phone's keys offer the microphone where there is one to hear.
+    ...(env.THRONE_MIC_URL
+      ? { labels: { ...(rest.labels as Record<string, string> | undefined), "throne.voice": "1" } }
+      : {}),
     argv: fromLoginShell(rest.argv as ReadonlyArray<string>, {
       stay: stay === true,
-      env: rest.env as Record<string, string> | undefined,
+      env,
     }),
   })
   // What runs there works for whoever had it started, and a bot for whoever it is of.
@@ -542,6 +565,8 @@ if (runsLoops) {
 // What the tap sends to hosts and masks from models (network-secrets.ts): handed
 // to it by the throne that runs the loops, again whenever it restarts.
 const maskBook = new MaskBook()
+/** Who hands the tap its secrets: the throne that runs the loops, or a dev server to a tap of its own. */
+const fillsTap = runsLoops || !!process.env.THRONE_TAP_DIR
 const networkSecrets = new NetworkSecretsSync(
   agentSecrets,
   tap,
@@ -555,10 +580,14 @@ const networkSecrets = new NetworkSecretsSync(
         seal: (masks, unmasked) => sealMasks(maskFile(), maskSealer(), masks, unmasked),
         sealed: () => openMasks(maskFile(), maskSealer())?.masks,
       }
-    : { book: maskBook },
+    : {
+        book: maskBook,
+        // To a tap of its own it hands the value a secret had, too, while it cannot be read.
+        ...(fillsTap ? { sealed: () => openMasks(maskFile(), maskSealer())?.masks } : {}),
+      },
 )
 /** The tap, for a session to start through: up, and told what to mask. */
-const tapReady = () => networkSecrets.ready(!runsLoops).catch(() => undefined)
+const tapReady = () => networkSecrets.ready(!fillsTap).catch(() => undefined)
 // Everything that passes through throne, searchable (log/log.ts).
 const eventLog = new EventLog(
   store,
@@ -576,8 +605,8 @@ const readSecrets = () =>
     .read()
     .catch((error: unknown) => console.log(`secrets: not read for the log: ${error}`))
 await Promise.race([readSecrets(), Bun.sleep(5000)])
-if (!runsLoops) setInterval(() => void readSecrets(), 30_000).unref()
-if (runsLoops) {
+if (!fillsTap) setInterval(() => void readSecrets(), 30_000).unref()
+if (fillsTap) {
   const syncSecrets = () =>
     void networkSecrets.tick().catch((error: unknown) => {
       console.log(
@@ -586,6 +615,8 @@ if (runsLoops) {
     })
   syncSecrets()
   setInterval(syncSecrets, 5000)
+}
+if (runsLoops) {
   // The linked vaults: one list of each every few minutes, reading only what changed.
   const syncLinks = () =>
     void secretLinks
@@ -1296,6 +1327,9 @@ setInterval(() => {
     void tickUpdates(quietForUpdate).catch(() =>
       console.warn("Could not check for Throne updates."),
     )
+}, updateHost.tickMs)
+setInterval(() => {
+  if (!runner.held()) return
   const work = durableService.current()
   if (work) {
     // The schedule follows the setting, which any throne on the database may change.
@@ -2235,7 +2269,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
       return (await terminalSession(transcripts, found).catch(() => undefined))?.id
     },
     unmask: (session, name) =>
-      runsLoops ? networkSecrets.unmask(session, name) : Promise.resolve(),
+      fillsTap ? networkSecrets.unmask(session, name) : Promise.resolve(),
     caller: () => actionContext.getStore()?.caller ?? "owner",
     usedBy: async () => {
       const by = new Map<string, string[]>()
@@ -2252,7 +2286,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
       return by
     },
     // A dev server (THRONE_RUNNER=0) leaves handing them over to the throne that runs the loops.
-    changed: () => (runsLoops ? networkSecrets.changed() : Promise.resolve()),
+    changed: () => (fillsTap ? networkSecrets.changed() : Promise.resolve()),
   }),
   // Every doc, written out whole (docs-export.ts).
   ...exportActions({ db: store, root: join(stateDir(), "exports") }),
@@ -2541,28 +2575,34 @@ fleet.watch((current) => {
 })
 
 function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
-  const { hc, channel } = viewer
-  if (!hc || channel === undefined) {
-    viewer.early.push(message)
-    return
-  }
-  if (typeof message !== "string") {
-    // The focus frame carries focus; these bytes would read as a key (hc.ts).
-    if (!viewer.observe && !isFocusReport(message)) {
-      humanInput.keys(viewer.terminal, message, channel, dialogTerminals.has(viewer.terminal))
-      hc.send(channel, 0, message)
-    }
-    return
-  }
+  if (viewer.observe) return
+  if (typeof message !== "string") return viewerInput(viewer, message)
   let control: TerminalControl
   try {
     control = JSON.parse(message)
   } catch {
     return
   }
-  if (viewer.observe) return
-  if (control.type === "resize") hc.resize(channel, control.cols, control.rows)
-  else if (control.type === "focus") hc.focus(channel, control.focused)
+  // No recording can be addressed to this viewer until it attaches. Never
+  // queue sound alongside the keystrokes waiting for a channel.
+  if (control?.type === "mic" || control?.type === "audio") viewer.mic?.receive(control)
+  else if (control?.type === "resize" || control?.type === "focus") viewerInput(viewer, control)
+}
+
+function viewerInput(viewer: Viewer, message: Viewer["early"][number]): void {
+  const { hc, channel } = viewer
+  if (!hc || channel === undefined) {
+    viewer.early.push(message)
+    return
+  }
+  if (Buffer.isBuffer(message)) {
+    // The focus frame carries focus; these bytes would read as a key (hc.ts).
+    if (isFocusReport(message)) return
+    if (humanInput.keys(viewer.terminal, message, channel, dialogTerminals.has(viewer.terminal)))
+      viewer.mic?.typed()
+    hc.send(channel, 0, message)
+  } else if (message.type === "resize") hc.resize(channel, message.cols, message.rows)
+  else hc.focus(channel, message.focused)
 }
 
 /** Shows a terminal to a viewer: its history, then everything it draws. */
@@ -2583,6 +2623,7 @@ async function attachViewer(
       cols: viewer.cols,
       rows: viewer.rows,
       observe: viewer.observe,
+      resumed: viewer.resumed,
       display: { cell: [toldCell.width, toldCell.height] },
       history: 2000,
     })
@@ -2592,6 +2633,12 @@ async function attachViewer(
     }
     viewer.hc = hc
     viewer.channel = attached.channel
+    if (!viewer.observe)
+      viewer.mic = microphones.attach(viewer.terminal, (notice) => {
+        if (!peer.open) return false
+        peer.send(JSON.stringify(notice))
+        return peer.open
+      })
     // The pictures herdr-core leaves out of the replay, sent ahead of it.
     const kept = kittyKeep.replay(viewer.terminal)
     if (kept) peer.send(kept)
@@ -2602,18 +2649,20 @@ async function attachViewer(
         peer.send(bytes, () => hc.credit(attached.channel, bytes.byteLength))
       },
       onClose: (reason) => {
+        viewer.mic?.detach()
         viewer.channel = undefined
         const why = (reason as { reason?: string } | undefined)?.reason ?? "closed"
         if (peer.open) closed(why)
       },
     })
-    for (const message of viewer.early.splice(0)) onViewerMessage(viewer, message)
+    for (const message of viewer.early.splice(0)) viewerInput(viewer, message)
   } catch (error) {
     closed(error instanceof Error ? error.message : "attach failed")
   }
 }
 
-function detachViewer({ hc, channel }: Viewer): void {
+function detachViewer({ hc, channel, mic }: Viewer): void {
+  mic?.detach()
   if (hc && channel !== undefined) hc.close(channel)
 }
 
@@ -2625,6 +2674,7 @@ const viewerOf = (url: URL): Viewer | undefined => {
         cols: Number(url.searchParams.get("cols") ?? 80),
         rows: Number(url.searchParams.get("rows") ?? 24),
         observe: url.searchParams.get("observe") === "1",
+        resumed: url.searchParams.get("resumed") === "1",
         early: [],
       }
     : undefined
@@ -2951,6 +3001,17 @@ function routesFor(role: Role) {
       },
       "POST",
     ),
+    route(
+      "/api/mic",
+      ({ request, url }) => {
+        if (!local || request.method !== "GET" || url.pathname !== "/api/mic") return apiMissing()
+        const terminal = url.searchParams.get("t")
+        if (!terminal || terminal.includes("/"))
+          return new Response("expected a local terminal", { status: 400 })
+        return microphones.begin(terminal, request.signal)
+      },
+      "GET",
+    ),
     // Secrets' values, for agents and scripts on this machine: the local listener
     // only, and never an action, so never in a tool's answer (agent-secrets.ts).
     route("/api/secrets/values", ({ request }) =>
@@ -3138,7 +3199,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
             entry.live.until,
           ),
         )
-      if (events(request)) bunServer.timeout(request, 0)
+      if (events(request) || url.pathname === "/api/mic") bunServer.timeout(request, 0)
       if (role !== "bots" && url.pathname === "/ws/term") {
         const viewer = viewerOf(url)
         return viewer ? upgrade(viewer) : new Response("no terminal", { status: 400 })
@@ -3166,7 +3227,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
             return ws.readyState === 1
           },
           send: (data, delivered) => {
-            ws.send(data)
+            if (ws.send(data) === 0 && typeof data === "string") ws.close()
             delivered?.()
           },
           close: () => ws.close(),

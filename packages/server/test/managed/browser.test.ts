@@ -14,6 +14,7 @@ import {
   tokenHash,
 } from "@throne/link"
 import { passkeysOf, runLinkCli } from "../../src/managed/cli.ts"
+import { gatewayRelay } from "../../src/llm/relay.ts"
 import { IdentityFile } from "../../src/managed/identity.ts"
 import { provesPasskey } from "../../src/managed/passkey.ts"
 import { pairWith, type PinnedMachine, TestApp } from "./app.ts"
@@ -506,6 +507,66 @@ test("an assistant is let in by one tap for exactly it, and gets the tools of it
   await acts.closed
   expect(await why(TestApp.open(relay.site, actor.as))).toBe("refused: apps-only")
 }, 25_000)
+
+test("model requests survive a new channel per poll and stop when the grant is revoked", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const pinned = await machine.joined()
+  const key = newKeyPair()
+  machine.file.change((now) => ({
+    ...now!,
+    devices: [
+      ...now!.devices,
+      {
+        id: "poller",
+        kind: "assistant",
+        name: "Client",
+        level: "full",
+        key: toBase64url(key.public),
+        addedAt: 0,
+      },
+    ],
+  }))
+  const ready = Promise.withResolvers<Response>()
+  const signals: AbortSignal[] = []
+  machine.tools.push(
+    gatewayRelay(async (request) => {
+      signals.push(request.signal)
+      return signals.length === 1
+        ? ready.promise
+        : new Promise<Response>((_, reject) =>
+            request.signal.addEventListener("abort", () => reject(new Error("revoked")), {
+              once: true,
+            }),
+          )
+    }),
+  )
+  const poll = async (args: object) => {
+    const client = await TestApp.open(relay.site, { ...pinned, app: key })
+    const answer = await client.request(
+      "POST",
+      "/call",
+      { name: "model_gateway", arguments: { ...args, wait_seconds: 0 } },
+      true,
+    )
+    client.close()
+    await client.closed
+    return JSON.parse(answer.json<{ content: [{ text: string }] }>().content[0].text)
+  }
+  const { id, done } = await poll({ path: "/v1/models" })
+  expect(done).toBe(false)
+  expect(await poll({ id })).toEqual({ id, done: false })
+  expect(signals[0]!.aborted).toBe(false)
+  ready.resolve(new Response("finished"))
+  expect(await poll({ id })).toMatchObject({ done: true, text: "finished" })
+  expect((await poll({ path: "/v1/models" })).done).toBe(false)
+  expect(signals[1]!.aborted).toBe(false)
+  machine.file.change((now) => ({
+    ...now!,
+    devices: now!.devices.filter((one) => one.id !== "poller"),
+  }))
+  await until(() => signals[1]?.aborted)
+}, 20_000)
 
 test("the relay rejects oversized requests and answers, and revocation interrupts current and waiting calls", async () => {
   const relay = relayFor()

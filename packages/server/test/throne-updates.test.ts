@@ -3,7 +3,15 @@ import { readdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSyn
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { upgrades, selectedDay, jobsQuiet } from "../src/throne-updates.ts"
-import { compatible, exchange, cleanStages, stillQuiet } from "../src/update-worker.ts"
+import { updateHost } from "../src/update-host.ts"
+import {
+  compatible,
+  exchange,
+  cleanStages,
+  stillQuiet,
+  stopService,
+  gatewayChanged,
+} from "../src/update-worker.ts"
 
 test("accepts only strictly newer stable releases and keeps majors manual", () => {
   for (const v of ["1.2.3", "0.9.2", "1.2.3-rc.1", "v1.9.0", "1.2.4/other", "01.2.4", "1.2.4\n"])
@@ -94,4 +102,35 @@ test("ongoing services and parked jobs allow updates, queued and executing work 
   expect(jobsQuiet([service, { trigger_kind: "schedule", status: "waiting" }])).toBe(true)
   for (const status of ["queued", "running"] as const)
     expect(jobsQuiet([service, { trigger_kind: "manual", status }])).toBe(false)
+})
+
+test("gateway restart follows the gateway digest independently of migrations", () => {
+  expect(gatewayChanged("a.b.same", "a.c.same")).toBe(false)
+  expect(gatewayChanged("a.b.same", "a.b.changed")).toBe(true)
+  expect(gatewayChanged("a.b", "a.b.same")).toBe(true)
+})
+test("a unit changing its main PID cancels escalation against the old process", async () => {
+  const p = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      `process.on('SIGTERM',()=>console.log('draining'));console.log('ready');setInterval(()=>{},500)`,
+    ],
+    { stdout: "pipe" },
+  )
+  try {
+    const r = p.stdout.getReader()
+    expect(new TextDecoder().decode((await r.read()).value).trim()).toBe("ready")
+    let id = p.pid
+    const stop = stopService("throne.service", { ...updateHost, pid: () => id, graceMs: () => 500 })
+    expect(new TextDecoder().decode((await r.read()).value).trim()).toBe("draining")
+    id = 0
+    await stop
+    await Bun.sleep(100)
+    expect(p.exitCode).toBeNull()
+    expect(p.signalCode).toBeNull()
+  } finally {
+    p.kill("SIGKILL")
+    await p.exited
+  }
 })

@@ -124,9 +124,11 @@ export const serveAssistant = async (
     device,
     who,
     signal,
+    flightSignal,
     admitted,
   }: {
     readonly signal: AbortSignal
+    readonly flightSignal: () => AbortSignal
     readonly admitted: () => boolean
     readonly assistant: AssistantDeps
     readonly acts: ReadonlyArray<AskAct>
@@ -195,7 +197,13 @@ export const serveAssistant = async (
     if (local)
       return {
         status: 200,
-        answer: encodeToolAnswer(await run(() => callTool(tool, args, signal))),
+        answer: encodeToolAnswer(
+          await run(() =>
+            // The connector opens a fresh channel for each poll. Only cancellation, expiry
+            // or removal of the grant ends a request whose ID we return to the client.
+            callTool(tool, args, name === "model_gateway" ? flightSignal() : signal),
+          ),
+        ),
       }
     const text = await run(() => tool.run(args, signal))
     return {
