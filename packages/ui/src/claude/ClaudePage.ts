@@ -11,7 +11,7 @@ import { Loading } from "../ui/Loading.ts"
 import { Prose } from "../ui/Prose.ts"
 import { chatMark, unreadDot } from "./mark.ts"
 import { Chat, Item, postMessage, readBeside, readChats, readMessages, Said } from "./client.ts"
-import { Panel, TaskCard } from "./panel.ts"
+import { Panel, stateMark, TaskCard } from "./panel.ts"
 
 export const ClaudePageMessage = UiSchema.TaggedEnum({
   Ticked: {},
@@ -435,21 +435,54 @@ export const ClaudePage = Html.component({
                 : `${one.replies} ${one.replies === 1 ? "reply" : "replies"}`,
             ),
       ]
+      // The thread it speaks of, over it, as claude.ai draws it.
+      const about = inThread || one.about === "" ? "" : one.about
+      const thread_ = model.items?.find((item) => item.thread === about)
+      const tag =
+        about !== "" &&
+        h.a
+          .key("about")
+          .class(
+            "claude-about flex max-w-full items-center gap-2 self-start text-12 text-muted no-underline hover:text-ink",
+          )
+          .attr("href", href(claudeRoute(chat, about)))
+          .children(
+            "↳",
+            // Passing the words on is all this one says: one line.
+            one.note === "Sent to" && "Sent to",
+            thread_ !== undefined && stateMark(h, thread_.group),
+            h.span.class("truncate-1 min-w-0").children(thread_?.title ?? "A thread"),
+          )
+      if (one.note === "Sent to" && tag)
+        return h.div.key(one.id).class("flex min-w-0").children(tag)
       return h.div
         .key(one.id)
         .class("claude-message group/said flex min-w-0 flex-col gap-1", one.mine && "items-end")
         .children(
-          one.text === ""
-            ? h.p
-                .class("text-12 whitespace-pre-line text-muted")
-                .children(one.note || "Claude is waiting for you")
-            : h.div
+          tag,
+          one.relay !== ""
+            ? h.div
+                .key("relay")
                 .class(
-                  "max-w-full min-w-0 text-14 text-ink wrap-anywhere",
-                  one.mine && "rounded-control bg-plate px-3 py-2",
+                  "claude-relay flex min-w-0 flex-col gap-1 rounded-control border border-line px-3 py-2",
                 )
-                .attr("title", new Date(one.at).toLocaleString())
-                .children(Prose(h, readable(one.text), { noOutside: true })),
+                .children(
+                  h.p.class("text-12 text-muted").children(one.note),
+                  h.div
+                    .class("min-w-0 text-13 text-ink wrap-anywhere")
+                    .children(Prose(h, readable(one.relay), { noOutside: true })),
+                )
+            : one.text === ""
+              ? h.p
+                  .class("text-12 whitespace-pre-line text-muted")
+                  .children(one.note || "Claude is waiting for you")
+              : h.div
+                  .class(
+                    "max-w-full min-w-0 text-14 text-ink wrap-anywhere",
+                    one.mine && "rounded-control bg-plate px-3 py-2",
+                  )
+                  .attr("title", new Date(one.at).toLocaleString())
+                  .children(Prose(h, readable(one.text), { noOutside: true })),
           h.div.class("flex min-h-4 gap-3 text-12 text-muted").children(...under),
         )
     }

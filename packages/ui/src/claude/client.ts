@@ -20,6 +20,8 @@ export const Said = Schema.Struct({
   mine: Schema.Boolean,
   text: Schema.String,
   note: Schema.String,
+  about: Schema.String,
+  relay: Schema.String,
   replies: Schema.Number,
   working: Schema.Boolean,
   ask: Schema.String,
@@ -36,6 +38,7 @@ export const Item = Schema.Struct({
   thread: Schema.String,
   about: Schema.String,
   steps: Schema.Array(Schema.Struct({ text: Schema.String, state: Schema.String })),
+  outputs: Schema.Number,
 })
 export type Item = typeof Item.Type
 

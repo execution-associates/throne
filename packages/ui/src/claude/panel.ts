@@ -14,6 +14,14 @@ const groups = [
   ["done", "Done"],
 ] as const
 
+/** Where a thread or task stands, as a small ring: it turns while it is being worked on. */
+export const stateMark = <M>(h: Html.H<M>, group: Item["group"]) =>
+  h.span
+    .class("claude-state inline-block size-3 flex-none rounded-full")
+    .attr("data-state", group)
+    .attr("role", "img")
+    .attr("aria-label", groups.find(([one]) => one === group)![1])
+
 /** A step's mark: done, being done or waiting, not begun. */
 const stepMark = (state: string) =>
   state === "completed" ? "✓" : state === "in_progress" || state === "paused" ? "◐" : "○"
@@ -93,8 +101,9 @@ export const Panel = <M>(
   const row = (one: Item) => {
     const inner = [
       h.span
-        .class("flex min-w-0 items-baseline gap-2")
+        .class("flex min-w-0 items-center gap-2")
         .children(
+          stateMark(h, one.group),
           h.span
             .class("truncate-1 min-w-0 flex-1 text-13", one.unread && "font-medium text-strong")
             .children(one.title),
@@ -102,7 +111,11 @@ export const Panel = <M>(
           one.at !== "" &&
             h.span.class("flex-none text-11 text-muted").children(ago(o.now, Date.parse(one.at))),
         ),
-      one.line !== "" && h.span.class("truncate-1 text-12 text-muted").children(one.line),
+      one.line !== "" && h.span.class("truncate-1 pl-6 text-12 text-muted").children(one.line),
+      one.outputs > 0 &&
+        h.span
+          .class("claude-outputs ml-6 self-start rounded-control bg-plate px-2 text-11 text-muted")
+          .children(`${one.outputs} ${one.outputs === 1 ? "artifact" : "artifacts"}`),
     ]
     const look =
       "claude-item flex w-full min-w-0 cursor-pointer flex-col rounded-control px-2 py-2 text-left text-ink no-underline hover:bg-hover"

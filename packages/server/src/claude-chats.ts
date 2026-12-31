@@ -32,6 +32,10 @@ export interface ClaudeMessage {
   readonly text: string
   /** A line about something Claude did, in place of text. */
   readonly note: string
+  /** The thread this is about or was sent to, by the message it starts at; else empty. */
+  readonly about: string
+  /** What the coordinator and a thread said to each other, in full. */
+  readonly relay: string
   readonly replies: number
   readonly working: boolean
   /** Where to answer what only claude.ai can: a card or a question; empty when nothing waits. */
@@ -59,6 +63,8 @@ export interface ClaudeItem {
   /** A task's own words; empty for a thread. */
   readonly about: string
   readonly steps: ReadonlyArray<{ readonly text: string; readonly state: string }>
+  /** How many files and pages it has made. */
+  readonly outputs: number
 }
 
 type Row = Readonly<Record<string, unknown>>
@@ -66,15 +72,26 @@ const text = (value: unknown) => (typeof value === "string" ? value : "")
 const rows = (value: unknown) => (Array.isArray(value) ? (value as ReadonlyArray<Row>) : [])
 
 /** What a body says: words, or for the app's own JSON records a short line, or nothing to show. */
-function said(body: string): { text: string; note: string } {
-  if (!body.startsWith("{")) return { text: body, note: "" }
+function said(body: string): { text: string; note: string; about: string; relay: string } {
+  const words = { text: body, note: "", about: "", relay: "" }
+  if (!body.startsWith("{")) return words
   try {
     const record = JSON.parse(body) as Row
-    if (typeof record.kind !== "string") return { text: body, note: "" }
-    const line = text(record.text) || (record.kind === "session_card" ? "Sent to a thread" : "")
-    return { text: "", note: line }
+    if (typeof record.kind !== "string") return words
+    // The coordinator passing the person's words on to a thread.
+    const routed = record.kind === "message_routed"
+    const relayed = record.event === "from_coordinator" || record.event === "to_coordinator"
+    const line = routed
+      ? "Sent to"
+      : text(record.text) || (record.kind === "session_card" ? "Sent to a thread" : "")
+    return {
+      text: "",
+      note: line,
+      about: routed ? text(record.thread_root_id) : "",
+      relay: relayed ? text(record.content) : "",
+    }
   } catch {
-    return { text: body, note: "" }
+    return words
   }
 }
 
@@ -84,10 +101,16 @@ const record = (value: unknown) => (typeof value === "object" && value ? (value 
 export function threadItem(status: string, row: Row): ClaudeItem {
   const session = record(rows(row.bound_sessions)[0])
   const id = text(row.id)
+  const total = Number(session.steps_total) || 0
+  const at = Math.min((Number(session.steps_completed) || 0) + 1, total)
+  const progress =
+    status === "working" && total > 0
+      ? `Step ${at} of ${total} · ${text(session.current_step)}`
+      : ""
   return {
     id,
     title: text(session.title) || text(row.body).split("\n")[0]!.slice(0, 120),
-    line: text(row.thread_preview),
+    line: progress || text(row.thread_preview),
     group:
       status === "needs_input" || status === "failed"
         ? "waiting"
@@ -101,6 +124,7 @@ export function threadItem(status: string, row: Row): ClaudeItem {
     thread: id,
     about: "",
     steps: [],
+    outputs: rows(row.attached_outputs).length,
   }
 }
 
@@ -131,6 +155,7 @@ export function taskItem(row: Row): ClaudeItem {
     thread: /^cmsg_[A-Za-z0-9]+$/.test(text(data.threadRootId)) ? text(data.threadRootId) : "",
     about: text(data.description),
     steps,
+    outputs: 0,
   }
 }
 
@@ -147,6 +172,7 @@ export function claudeMessage(row: Row): ClaudeMessage | undefined {
     at: text(row.created_at),
     mine: text(row.author_account_id) !== "",
     ...words,
+    about: words.about || text((row.referenced_thread_ids as ReadonlyArray<unknown>)?.[0]),
     replies: Number(row.reply_count ?? 0) || 0,
     working: row.thread_any_session_working === true,
     ask: waits ? text(row.thread_url) : "",

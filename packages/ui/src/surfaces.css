@@ -424,3 +424,32 @@
 .claude-unread {
   background: oklch(0.6 0.17 255);
 }
+
+/* Where a thread stands: a dashed ring at rest, turning while worked on, half full where it
+   waits on the person, full when done. */
+.claude-state {
+  border: 1.5px dashed var(--muted);
+}
+.claude-state[data-state="working"] {
+  border: 1.5px solid color-mix(in srgb, var(--muted) 35%, transparent);
+  border-top-color: oklch(0.6 0.17 255);
+  animation: claude-turn 1s linear infinite;
+}
+.claude-state[data-state="waiting"] {
+  border: 1.5px solid oklch(0.66 0.15 75);
+  background: linear-gradient(90deg, transparent 50%, oklch(0.66 0.15 75) 50%);
+}
+.claude-state[data-state="done"] {
+  border: 1.5px solid var(--muted);
+  background: var(--muted);
+}
+@keyframes claude-turn {
+  to {
+    rotate: 360deg;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .claude-state[data-state="working"] {
+    animation: none;
+  }
+}

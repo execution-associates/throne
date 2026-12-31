@@ -589,7 +589,7 @@ async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
     ]),
     [
       [true, "Open the doors", 1],
-      [false, "Created a thread.", 0],
+      [false, "Sent to", 0],
     ],
   )
   assert.equal((await read<Page>("/chan_doors/cmsg_1")).messages[0]!.text, "They are open.")
@@ -810,7 +810,7 @@ export async function claudeStandIn(s: System) {
             {
               id: "cmsg_2",
               created_at: "2026-12-24T00:00:02Z",
-              body: JSON.stringify({ kind: "activity", text: "Created a thread." }),
+              body: JSON.stringify({ kind: "message_routed", thread_root_id: "cmsg_1" }),
             },
             {
               id: "cmsg_1",
