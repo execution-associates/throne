@@ -39,6 +39,7 @@ export interface ShareWay {
     bytes: Uint8Array,
   ): ReturnType<Shares["put"]>
   shareFinish(of: Omit<Parameters<Shares["finish"]>[0], "machine">): ReturnType<Shares["finish"]>
+  shareHide(page: string): Promise<Shared | null>
   shareEnd(page: string): Promise<void>
   shareList(): Promise<ReadonlyArray<Shared>>
 }
@@ -82,6 +83,7 @@ const elsewhere = (text: string): boolean =>
 
 export const nowhere = "Sharing is not configured on this machine."
 const why = {
+  superseded: "A later change replaced this upload.",
   full: "As many pages are shared as may be at once. End one first, in Connections.",
   large: "This page is larger than a shared one may be.",
   stopped: "This page was stopped by the people who run this site, and can't be shared.",
@@ -118,6 +120,8 @@ interface Proposal extends Which {
   readonly private?: boolean
   readonly prior: string | null
   readonly ended?: boolean
+  /** All bytes were sent. Only this finish may be repeated after a lost reply. */
+  readonly finishing?: string
 }
 interface Ready extends Which {
   readonly key: string
@@ -138,8 +142,8 @@ export interface SharedView extends Shared, Partial<Which> {}
 export class CloudShares {
   /** Those that go out now, for whoever asks what is shared. */
   private going: Promise<unknown> = Promise.resolve()
-  /** Answers that are being done: each is told of more than once. */
-  private readonly doing = new Set<string>()
+  private retryAt: number | undefined
+  readonly next = async () => this.retryAt
   constructor(
     private readonly deps: {
       readonly db: Db
@@ -307,6 +311,7 @@ export class CloudShares {
     sum: string,
     scripts?: boolean,
     proposal?: Proposal,
+    ask?: string,
   ): Promise<Shared> {
     const { way, bytes } = await this.way()
     const ready = await this.ready(which, bytes)
@@ -348,7 +353,11 @@ export class CloudShares {
       sourceKey,
       JSON.stringify(next),
     )
-    const done = await way.shareFinish(of)
+    if (ask && proposal) await this.keep(ask, { ...proposal, finishing: of.version })
+    return this.finish(of)
+  }
+  private async finish(of: { page: string; version: string }) {
+    const done = await this.deps.way!.shareFinish(of)
     if ("no" in done) throw new ActionError(why[done.no], 409)
     return done
   }
@@ -410,16 +419,9 @@ export class CloudShares {
     const who = askingAgent()
     if (!who)
       return this.requestLink(client.page, id.replace(/^p:/, ""), { visibility: "public" }, client)
-    const { bytes, way } = await this.way()
     const owner = this.deps.ownerAt(who)
     if (!owner) throw new ActionError("No such agent.", 404)
-    const ready = await this.ready({ pane: owner.page, id }, bytes)
-    return this.propose(ready, this.deps.asker(owner.address), {
-      pane: owner.page,
-      id,
-      sum: ready.sum,
-      prior: (await way.shareList()).find((one) => one.page === ready.key)?.version ?? null,
-    })
+    return this.requestLink(owner.page, id.replace(/^p:/, ""), { visibility: "public" }, owner)
   }
 
   async links(pane: string, doc?: string) {
@@ -444,11 +446,23 @@ export class CloudShares {
     })
   }
   /** A first upload has no prior version. After an end, that same absence must not authorize it again. */
-  private async end(page: string) {
+  private async invalidate(page: string) {
     for (const [id, pending] of Object.entries(await this.pending())) {
       if (this.key(pending) === page) await this.keep(id, { ...pending, ended: true })
     }
+  }
+  private async end(page: string) {
+    await this.invalidate(page)
     await this.deps.way!.shareEnd(page)
+    const sources = await this.sources()
+    if (sources[page]) {
+      delete sources[page]
+      await this.deps.db.run(
+        "UPDATE kv SET value=? WHERE key=?",
+        JSON.stringify(sources),
+        sourceKey,
+      )
+    }
   }
   async endLink(pane: string, id: string) {
     return this.go(async () => {
@@ -459,7 +473,6 @@ export class CloudShares {
     })
   }
   async requestLink(pane: string, id: string, options: Partial<Config>, owner: PageOwner) {
-    const { way, bytes } = await this.way()
     if (
       options.visibility === "people" ||
       Object.keys(options.people ?? {}).length ||
@@ -471,32 +484,40 @@ export class CloudShares {
       throw new ActionError(
         "This machine supports private and public read-only links on its sharing host.",
       )
-    const ready = await this.ready({ pane, id }, bytes)
-    const active = await way.shareList()
-    const old = active.find((one) => one.page === ready.key)
-    const before = old ? (old.private ? "private" : "public") : undefined
-    const after = options.visibility ?? before ?? "private"
-    const proposal = {
-      pane,
-      id,
-      sum: ready.sum,
-      private: after === "private",
-      prior: old?.version ?? null,
-    }
-    if (!needsShareApproval(pane === docScope, before, after))
-      return this.go(() => this.publish(proposal, ready.sum, undefined, proposal))
-    return this.propose(
-      ready,
-      owner.address
-        ? this.deps.asker(owner.address)
-        : { address: "", title: pane === docScope ? "Share Doc" : "Share Page" },
-      proposal,
-    )
-  }
-  private async propose(ready: Ready, asker: Asker, proposal: Proposal) {
-    const result = await this.go(() => this.file(ready, asker, proposal))
-    // An answer may have arrived between filing the question and storing its proposal.
-    await this.settled(result.ask_id)
+    const result = await this.go(async () => {
+      const key = this.key({ pane, id })
+      if (options.visibility === "private") {
+        // No upload budget, open tab, or readable source is needed to revoke access.
+        const hidden = await this.deps.way!.shareHide(key)
+        if (hidden) {
+          await this.invalidate(key)
+          return hidden
+        }
+      }
+      const { way, bytes } = await this.way()
+      const ready = await this.ready({ pane, id }, bytes)
+      const old = (await way.shareList()).find((one) => one.page === key)
+      const before = old ? (old.private ? "private" : "public") : undefined
+      const after = options.visibility ?? before ?? "private"
+      const proposal = {
+        pane,
+        id,
+        sum: ready.sum,
+        private: after === "private",
+        prior: old?.version ?? null,
+      }
+      if (!needsShareApproval(pane === docScope, before, after))
+        return this.publish(proposal, ready.sum, undefined, proposal)
+      return this.file(
+        ready,
+        owner.address
+          ? this.deps.asker(owner.address)
+          : { address: "", title: pane === docScope ? "Share Doc" : "Share Page" },
+        proposal,
+      )
+    })
+    // An answer can arrive between filing the question and storing its proposal.
+    if ("ask_id" in result) await this.settled(result.ask_id)
     return result
   }
   private async file(ready: Ready, asker: Asker, proposal: Proposal) {
@@ -578,46 +599,60 @@ export class CloudShares {
    * answer, so that the link is there when it looks.
    */
   async settled(ask: string): Promise<void> {
-    const of = (await this.pending())[ask]
-    if (!of) return
-    if (this.doing.has(ask)) return
-    this.doing.add(ask)
-    try {
+    return this.go(async () => {
+      const of = (await this.pending())[ask]
+      if (!of) return
       const { state, answer, reopen_until: again } = await this.deps.asks().get(ask)
-      // Put aside, it can come back for a while, and be answered then.
       if (state === "open" || (state !== "answered" && again !== undefined)) return
       let failed: string | undefined
-      if (state === "answered" && answer?.choice === "share")
-        await this.go(async () => {
-          const current = (await this.pending())[ask]
-          if (!current || current.ended)
-            throw new ActionError("Sharing ended after this question was asked.", 409)
-          return this.publish(of, of.sum, undefined, of)
-        }).catch((error: unknown) => {
-          console.error("a page was not shared:", String(error))
+      if (state === "answered" && answer?.choice === "share") {
+        try {
+          if (of.ended) throw new ActionError("Sharing ended after this question was asked.", 409)
+          if (of.finishing) await this.finish({ page: this.key(of), version: of.finishing })
+          else await this.publish(of, of.sum, undefined, of, ask)
+        } catch (error) {
+          if (!(error instanceof ActionError) && (await this.pending())[ask]?.finishing) {
+            // The Worker may already have committed. Its idempotent finish gives the answer.
+            this.retryAt = Date.now() + 5000
+            return
+          }
           failed = error instanceof ActionError ? error.message : "It could not be shared just now."
-        })
-      // First, as what comes next tells of the answer again.
+        }
+      }
       await this.keep(ask, undefined)
       if (failed !== undefined) await this.deps.asks().reportFailure(ask, `Not shared: ${failed}`)
-    } finally {
-      this.doing.delete(ask)
-    }
+    })
   }
-  /** What was answered as the machine stopped is done now. */
+  /** The source index survives a crash between committing a Doc deletion and receiving its callback. */
+  async deleted(id: string) {
+    return this.go(async () => {
+      const key = this.key({ pane: docScope, id })
+      if ((await this.sources())[key]) await this.end(key)
+    }).catch(() => {
+      this.retryAt = Date.now() + 5000
+    })
+  }
   async goOn(): Promise<void> {
     if (!this.deps.way) return
-    for (const ask of Object.keys(await this.pending()))
-      await this.settled(ask).catch((error: unknown) =>
-        console.error("a page to share is left:", String(error)),
+    this.retryAt = undefined
+    for (const { pane, id } of Object.values(await this.sources())) {
+      if (
+        pane === docScope &&
+        !(await this.deps.db.get("SELECT 1 FROM docs WHERE id=? AND deleted=0", id))
       )
+        await this.deleted(id)
+    }
+    for (const ask of Object.keys(await this.pending()))
+      await this.settled(ask).catch(() => {
+        this.retryAt = Date.now() + 5000
+      })
   }
 
   readonly actions: ReadonlyArray<ThroneAction> = [
     action({
       name: "share_page",
       description:
-        "Ask the person to share a page of yours (open_page) by a link that anybody can open. They answer in their Inbox; on yes it goes out as it is now. The same again after you changed the page, for the link to show it as it is then. page: its id. A shared page can load nothing from other addresses and send nothing: put all it needs into it.",
+        "Share a page of yours (open_page) by a public link. The first upload and opening a private link need Inbox approval. Updating an already public page publishes immediately without a new question. page: its id. A shared page can load nothing from other addresses and send nothing: put all it needs into it.",
       method: "POST",
       path: "shared/ask",
       input: Schema.Struct({ page: Schema.String }),

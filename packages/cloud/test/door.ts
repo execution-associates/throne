@@ -268,6 +268,9 @@ export class TestShares extends WorkerEntrypoint<Env> implements Shares {
   finish(of: Version) {
     return this.ask<Awaited<ReturnType<Shares["finish"]>>>("finish", of)
   }
+  hide(of: PageOf) {
+    return this.ask<Shared | null>("hide", of)
+  }
   async end(of: PageOf) {
     await this.ask("end", of)
   }

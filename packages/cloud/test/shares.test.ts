@@ -1,7 +1,7 @@
 // A page shared by a link: asked about by an agent, shared by the person, changed, ended. The place
 // that shows it is played here, as far as a machine sees of it (src/share/line.ts).
 import { afterAll, beforeEach, expect, test } from "bun:test"
-import { as, begin, over, start as startAgain, stop } from "./running.ts"
+import { as, begin, onDisk, over, start as startAgain, stop } from "./running.ts"
 import { script, type Step, textOf, vars } from "./outside.ts"
 import { fleet, said, start, stands, tool, until, uses, type Who } from "./agent.ts"
 import { bytes, place, placed, shown } from "./place.ts"
@@ -9,7 +9,7 @@ import { bytes, place, placed, shown } from "./place.ts"
 await begin({ ...vars, ...placed })
 afterAll(over)
 beforeEach(() => {
-  Object.assign(place, { calls: [], no: undefined, down: false })
+  Object.assign(place, { calls: [], no: undefined, down: false, loseFinish: false })
 })
 
 const mine = (title: string) => [...shown.values()].find((one) => one.title === title)
@@ -326,4 +326,112 @@ test("a closed tab leaves a link the client can still find and end", async () =>
   expect(await tool(who, "list_shares", {})).toMatchObject([{ id: at.id, url: link.body.url }])
   expect(await tool(who, "unshare", { page: at.id })).toEqual({ ok: true })
   expect(await tool(who, "list_shares", {})).toEqual([])
+}, 60000)
+
+const pending = (ask: string) =>
+  onDisk("kv").some(
+    (row) => row.key === "cloud:share-asks" && Object.hasOwn(JSON.parse(String(row.value)), ask),
+  )
+
+test("the MCP descriptions and defaults match a first private upload and immediate public page updates", async () => {
+  const who = as("account-public-11", true)
+  const { result } = await who.rpc("tools/list", {})
+  const description = (name: string) =>
+    result.tools.find((one: any) => one.name === name).description
+  expect(description("share")).toContain("New shares default to private")
+  expect(description("share")).toContain("keep existing access")
+  expect(description("share_page")).toContain("already public page publishes immediately")
+  const { id } = await page(who, "Chart", "<p>One</p>")
+  const first = await tool(who, "share", { page: id })
+  await answers(who, { id: first.ask_id }, "share")
+  await until(async () => mine("Chart")?.private)
+  const open = await tool(who, "share_page", { page: id })
+  await answers(who, { id: open.ask_id }, "share")
+  await until(async () => mine("Chart")?.private === false)
+  for (const name of ["share", "share_page"]) {
+    await page(who, "Chart", `<p>${name}</p>`)
+    expect((await tool(who, name, { page: id })).ask_id).toBeUndefined()
+    expect(mine("Chart")?.private).toBe(false)
+    expect(whatIs("Chart")["index.html"]).toContain(name)
+  }
+}, 60000)
+
+test("making a closed page and a changed Doc private needs no new upload or approval, even at the daily limit", async () => {
+  const who = as("account-private-11", true)
+  const { id, pane } = await page(who, "Old chart", "<p>Old</p>")
+  const { doc } = await tool(who, "create_doc", { title: "Swell", text: "Small" })
+  for (const [target, title] of [
+    [{ page: id }, "Old chart"],
+    [{ doc: doc.id }, "Swell"],
+  ] as const) {
+    const result = await tool(who, "share", { ...target, visibility: "public" })
+    await answers(who, { id: result.ask_id }, "share")
+    await until(async () => mine(title))
+  }
+  await tool(who, "update_doc", { id: doc.id, text: "sk-new-unsafe-swell", revision: doc.revision })
+  await who.ask("PUT", "/api/secrets", { name: "NEW_KEY", value: "sk-new-unsafe-swell" })
+  await tool(who, "update_ui_state", { panes: { [pane]: null } })
+  place.no = "today"
+  place.calls = []
+  for (const [target, title] of [
+    [{ page: `p:${id}` }, "Old chart"],
+    [{ doc: doc.id }, "Swell"],
+  ] as const) {
+    const version = mine(title)!.version
+    expect(await tool(who, "share", { ...target, visibility: "private" })).toMatchObject({
+      private: true,
+      version,
+    })
+    expect(mine(title)?.private).toBe(true)
+  }
+  expect(place.calls).toEqual(["hide", "hide"])
+  expect(whatIs("Swell")["index.html"]).toContain("Small")
+}, 60000)
+
+test("a lost finish reply across restart is acknowledged once, even after the source changes", async () => {
+  const who = as("account-repeat-11", true)
+  const { id } = await page(who, "Replay", "<p>Before</p>")
+  const { ask_id } = await tool(who, "share", { page: id, visibility: "public" })
+  place.loseFinish = true
+  await answers(who, { id: ask_id }, "share")
+  await until(async () => mine("Replay"))
+  await page(who, "Replay", "<p>After</p>")
+  await stop()
+  place.down = false
+  await startAgain()
+  await who.ask("GET", "/api/agent-asks")
+  await until(async () => !pending(ask_id))
+  expect(place.calls.filter((one) => one === "begin")).toHaveLength(1)
+  expect(place.calls.filter((one) => one === "finish").length).toBeGreaterThanOrEqual(2)
+  expect(whatIs("Replay")["index.html"]).toContain("Before")
+  const closed = (await who.ask("GET", "/api/agent-asks?state=closed")).body.asks
+  expect(closed.find((one: any) => one.id === ask_id).answer.label).toBe("Share it")
+}, 90000)
+
+test("archiving keeps a Doc link and deletion ends it, retrying when the publisher is unavailable", async () => {
+  const who = as("account-deleted-11", true)
+  const { doc } = await tool(who, "create_doc", { title: "Notes", text: "Clouds" })
+  const { ask_id } = await tool(who, "share", { doc: doc.id, visibility: "public" })
+  await answers(who, { id: ask_id }, "share")
+  await until(async () => mine("Notes"))
+  await tool(who, "archive_doc", { id: doc.id })
+  expect(await tool(who, "list_shares", { doc: doc.id })).toHaveLength(1)
+  place.down = true
+  await tool(who, "delete_doc", { id: doc.id })
+  await until(async () => place.calls.includes("end"))
+  place.down = false
+  await until(async () => !mine("Notes"), 20000)
+  expect(await tool(who, "list_shares", { doc: doc.id })).toEqual([])
+}, 60000)
+
+test("settling and ending the same pending update never restores the proposal", async () => {
+  const who = as("account-race-11", true)
+  const { doc } = await tool(who, "create_doc", { title: "Race", text: "Wind" })
+  const request = () => tool(who, "share", { doc: doc.id, visibility: "public" })
+  await answers(who, { id: (await request()).ask_id }, "share")
+  await until(async () => mine("Race"))
+  const { ask_id } = await request()
+  await Promise.all([answers(who, { id: ask_id }, "no"), tool(who, "unshare", { doc: doc.id })])
+  await until(async () => !pending(ask_id))
+  expect(mine("Race")).toBeUndefined()
 }, 60000)

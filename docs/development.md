@@ -410,9 +410,8 @@ granted to each caller.
       serves installation instructions at `/extension`, hands on `/ws/own-chrome` as it does the page's other sockets, and `/api/me` names the account
       (`user.email`) in the extension's window.
   - `src/share` shares a page by a link that anybody may open. `share.ts` is throne's half: an agent asks
-    with `share_page`, which is a question in the Inbox, and on a yes the page goes out as it was when it
-    was asked about, its title too (`sum`). Of another state it is another question, and the one before is
-    taken back. The person shares one from its tab, where they see first which files go out and which stay
+    with `share_page` for the first upload and to open a private link. The Inbox question covers
+    the title and files (`sum`). Updating a public page publishes immediately. The person shares one from its tab, where they see first which files go out and which stay
     (`GET /api/shared/page`), and nothing goes out that isn't what they saw (`POST`; nobody else may). They
     end it there or in Connections (`ui/src/share/SharedPages.ts`).
     - What goes out are the files that a web page is made of and nothing beside them, no hidden file, key or
@@ -421,8 +420,10 @@ granted to each caller.
     - A page that has no script of its own can run none there; where it has some, the person can have it
       shown without them, which stays so when it is shared again.
     - What shows it is a Worker of the site's own behind `line.ts`, and no visitor reaches the machine. The MCP
-      tools `share`, `list_shares` and `unshare` use the same publisher. The first upload, every
-      Doc and opening a private link to the public require Inbox approval. A Doc is a read-only
+      tools `share`, `list_shares` and `unshare` use the same publisher. The first upload, publishing a Doc
+      snapshot and opening a private link to the public require Inbox approval. Making a link private
+      changes access to the stored version immediately. Omitting visibility keeps current access and
+      defaults to private for a new share. A Doc is a read-only
       snapshot of its Markdown as text. A private link keeps its address and gives no visitor access.
       Ask for `visibility: "public"` to let anyone with the link read it. Named guests and writing
       require a host that supports them.

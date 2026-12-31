@@ -19,6 +19,7 @@ export const place = {
   /** Why it takes nothing. */
   no: undefined as string | undefined,
   down: false,
+  loseFinish: false,
 }
 const view = (at: string) => {
   const of = shown.get(at)!
@@ -58,7 +59,14 @@ const server = Bun.serve({
       })
     }
     if (what === "put") bytes.set(of.hash, of.text)
+    if (what === "hide") {
+      const row = shown.get(at)
+      if (!row) return Response.json(null)
+      shown.set(at, { ...row, private: true })
+      return Response.json(view(at))
+    }
     if (what === "finish") {
+      if (shown.get(at)?.version === of.version) return Response.json(view(at))
       const { title, files, version, scripts } = begun.get(`${at}/${of.version}`)!
       if (files.some(({ hash }) => !bytes.has(hash))) return new Response("lacks", { status: 500 })
       const has = files.some(({ hash }) => bytes.get(hash)!.includes("<script"))
@@ -70,6 +78,11 @@ const server = Bun.serve({
         at: Date.now(),
         scripts: !has ? "none" : scripts ? "run" : "off",
       })
+      if (place.loseFinish) {
+        place.loseFinish = false
+        place.down = true
+        return new Response("reply lost", { status: 503 })
+      }
       return Response.json(view(at))
     }
     if (what === "end") shown.delete(at)

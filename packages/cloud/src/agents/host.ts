@@ -168,6 +168,9 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
   async shareFinish(of: { page: string; version: string }) {
     return this.shares.finish({ ...of, machine: this.ctx.props.machine })
   }
+  async shareHide(page: string) {
+    return this.shares.hide({ page, machine: this.ctx.props.machine })
+  }
   async shareEnd(page: string): Promise<void> {
     await this.shares.end({ page, machine: this.ctx.props.machine })
   }

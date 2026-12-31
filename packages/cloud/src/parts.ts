@@ -108,6 +108,10 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     asker: (address) => agents.asker(address),
     secrets: secrets.known,
   })
+  if (deps.shares)
+    deps.docs.onChange((id, change) => {
+      if (change.origin === "delete") hold(jobs().during(() => shares.deleted(id)))
+    })
   const pages = cloudPages({
     db,
     shares,
@@ -236,7 +240,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     browser: deps.browser,
     ...(deps.own ? { own: deps.own } : {}),
     shares: deps.shares,
-    answered: (ask) => (deps.shares ? shares.settled(ask) : Promise.resolve()),
+    answered: (ask) => (deps.shares ? jobs().during(() => shares.settled(ask)) : Promise.resolve()),
     keepPicture: async (bytes) => {
       const path = `/files/browser/${new Date().toISOString().replaceAll(/[:.]/g, "-")}.jpg`
       await files.store.write(path, bytes)
@@ -326,6 +330,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
       log,
       // The events first: what comes in by one may be pushed on at once.
       [
+        { name: "sharing", next: shares.next, tick: () => shares.goOn() },
         { name: "events", next: apps.next, tick: apps.tick },
         { name: "pushes", next: pushes.next, tick: pushes.tick },
         {
@@ -349,7 +354,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
       await agents.begin()
       await bots.finishAll()
       heard.look()
-      hold(shares.goOn())
+      if (deps.shares) hold(jobs().during(() => shares.goOn()))
     },
     actions: [
       ...agents.actions.map(bots.served),

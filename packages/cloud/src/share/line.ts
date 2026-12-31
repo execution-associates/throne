@@ -56,7 +56,7 @@ export interface Begins extends Version {
  * account waits for one that nothing more is taken. `today`: it shared as often, or as much, as it may in a day.
  */
 export interface Refused {
-  readonly no: "full" | "large" | "stopped" | "held" | "waits" | "today" | "off"
+  readonly no: "superseded" | "full" | "large" | "stopped" | "held" | "waits" | "today" | "off"
 }
 /**
  * `shown`: the link opens. `held`: somebody has to look at it first, or it was reported. `stopped`: it
@@ -92,6 +92,8 @@ export interface Shares {
    * or that somebody has yet to look at. Of a page that isn't shared it does nothing.
    */
   end(of: PageOf): Promise<void>
+  /** Revoke visitor access without replacing the stored version. */
+  hide(of: PageOf): Promise<Shared | null>
   list(machine: string): Promise<ReadonlyArray<Shared>>
   /** All of a machine's end, as its account does. What was stopped stays out of reach, and kept. */
   forget(machine: string): Promise<void>
