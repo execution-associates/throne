@@ -87,7 +87,7 @@ const tests = (database: string | undefined): Array<Job> => [
   {
     kind: "test",
     name: "test-cloud",
-    command: `bun test --parallel=${cloudWorkers} --timings=infra/verify/timings.json --timeout 120000${sharded} packages/cloud/test`,
+    command: `bun test --parallel=${cloudWorkers} --timings=infra/verify/timings.json --timeout 120000${sharded} --update-timings packages/cloud/test`,
   },
   { kind: "test", name: "test-share", command: "cd packages/share && bun run test" },
   ...(database === undefined

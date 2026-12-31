@@ -76,6 +76,11 @@ jobs:
           # One to a CPU: the part has the runner to itself.
           THRONE_CLOUD_WORKERS: 4
         run: bun infra/verify/jobs.ts all ${{ matrix.jobs }}
+      - name: Upload measured timings
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: timings-${{ matrix.part }}
+          path: infra/verify/timings.json
       # The browser journeys' screenshots, the failed ones above all
       # (packages/server/e2e/system.ts): a CI-only failure is otherwise blind.
       - name: Upload journey screenshots
