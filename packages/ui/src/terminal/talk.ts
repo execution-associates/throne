@@ -42,11 +42,15 @@ export const talker = (options: {
   let mode: TalkMode = "hold"
   /** Claude Code asked for the microphone since. */
   let listening = false
+  /** It has, at any time since the press. */
+  let heard = false
+  /** Since when it is awaited. */
+  let since = 0
   const end = (over: boolean) => {
     if (timer === undefined) return
     clearInterval(timer)
     timer = undefined
-    if (listening) ended = performance.now()
+    if (heard) ended = performance.now()
     if (!over && mode === "tap") options.cut()
     options.changed(false)
   }
@@ -57,8 +61,8 @@ export const talker = (options: {
       hush()
       if (!may() || !options.space()) return
       mode = how
-      listening = false
-      const since = performance.now()
+      listening = heard = false
+      since = performance.now()
       timer = setInterval(() => {
         if (document.hidden || !may()) return hush()
         if (!listening && performance.now() - since > unheardMs) {
@@ -74,10 +78,18 @@ export const talker = (options: {
       end(timer !== undefined && mode === "tap" && options.space())
     },
     hush,
-    /** A `mic` notice: it records, or has stopped, as by itself after a silence. */
+    /**
+     * A `mic` notice: it records, or has stopped. Held, it stops when Spaces come late, as over a
+     * slow connection, and takes it for the key let go: the button is still on, so it goes on, and
+     * the microphone has kept what was said meanwhile.
+     */
     notice(on: boolean) {
-      if (on) listening = true
-      else if (listening) end(true)
+      if (on) listening = heard = true
+      else if (listening && mode === "tap") end(true)
+      else if (listening) {
+        listening = false
+        since = performance.now()
+      }
     },
     /** What the microphone says of itself: refused, Space would only be typed. */
     said(status: string) {

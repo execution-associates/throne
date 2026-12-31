@@ -310,7 +310,14 @@ export const AppMessage = UiSchema.TaggedEnum({
     efforts: Schema.optionalKey(Schema.NullOr(ClaudeEfforts)),
   },
   /** A Chat's microphone turned on or off, or has something to say. */
-  ChangedChatVoice: { id: Schema.String, on: Schema.Boolean, status: Schema.String },
+  ChangedChatVoice: {
+    id: Schema.String,
+    on: Schema.Boolean,
+    busy: Schema.Boolean,
+    status: Schema.String,
+    words: Schema.String,
+    fresh: Schema.optionalKey(Schema.Boolean),
+  },
   /** What was said to it, taken from Claude Code's prompt. */
   HeardChatVoice: { id: Schema.String, text: Schema.String },
   /** A Claude Code session's model or effort picked under its Chat: sent as /model or /effort. */

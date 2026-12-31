@@ -83,15 +83,18 @@ async function listen() {
   const quiet = setInterval(() => {
     if (Date.now() - voice.last > 300) recorder.kill("SIGTERM")
   }, 50)
-  let sound = false
-  for await (const bytes of recorder.stdout) sound ||= bytes.some((one) => one !== 0)
-  clearInterval(quiet)
-  // What it shows first is not yet what it makes of it.
+  // What it shows as it listens is not yet what it makes of it.
   const before = voice.prompt
+  let sound = false
   const heard = (words: string) => {
     if (sound) voice.prompt = `${before} ${words}`.trim()
   }
-  heard("Survey the wreath")
+  for await (const bytes of recorder.stdout) {
+    if (sound || bytes.every((one) => one === 0)) continue
+    sound = true
+    heard("Survey the wreath")
+  }
+  clearInterval(quiet)
   await Bun.sleep(900)
   heard("Survey the reef")
   voice.spaces = 0

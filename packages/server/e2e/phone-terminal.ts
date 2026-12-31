@@ -265,9 +265,24 @@ export async function run(s: System) {
         words,
       )
     await chatSays("later Survey the reef")
-    await say(".chat-talk", ".chat-talking")
+    // The words show as they are heard, and then as they were meant.
+    await phone.tap(".chat-talk")
+    await chatSays("later Survey the reef Survey the wreath")
+    await phone.tap(".chat-talk")
     await chatSays("later Survey the reef Survey the reef")
-    assert.equal(await phone.$(".chat-talking"), null)
+    await phone.waitForFunction(() => document.querySelector(".chat-talking") === null)
+    // Sent while it listens, all of it goes.
+    await phone.tap(".chat-talk")
+    await chatSays("later Survey the reef Survey the reef Survey the wreath")
+    await phone.tap(".compose-send")
+    await s.until(
+      async () =>
+        JSON.stringify(await s.api(`terminals/${address}/transcript`)).includes(
+          "later Survey the reef Survey the reef Survey the reef",
+        ),
+      "what was said until Send, sent with the rest",
+    )
+    await chatSays("")
     assert.equal(await bars(), 3)
     const { agentView } = await s.api<{ agentView: Record<string, string> }>("ui-state")
     const views = Object.entries(agentView)

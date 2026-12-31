@@ -28,6 +28,22 @@ it("held, Space repeats until it is let go", () => {
   expect(seen).toEqual({ spaces: 11, cuts: 0, on: false, unheard: 0 })
 })
 
+it("held, it goes on when what listens stopped by itself", () => {
+  const { seen, talk } = pressed("hold")
+  talk.notice(true)
+  vi.advanceTimersByTime(4000)
+  talk.notice(false)
+  const before = seen.spaces
+  vi.advanceTimersByTime(400)
+  expect(seen.on).toBe(true)
+  expect(seen.spaces).toBe(before + 10)
+  talk.notice(true)
+  vi.advanceTimersByTime(4000)
+  expect(seen).toMatchObject({ on: true, unheard: 0 })
+  talk.stop()
+  expect(seen.on).toBe(false)
+})
+
 it("tapped, one Space starts it and one ends it", () => {
   const { seen, talk } = pressed("tap")
   talk.notice(true)

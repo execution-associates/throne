@@ -69,6 +69,7 @@ import { type AppRoute, agentRoute, href } from "../routes.ts"
 import { Icon, type IconName } from "../icons.ts"
 import { Plus } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
+import { joined } from "../terminal/talk.ts"
 import { ChatVoice } from "./ChatVoice.ts"
 import { cx } from "../ui/cx.ts"
 import { MentionList, mentionListId, ScrollsWithField, Words } from "../ui/Mentions.ts"
@@ -1892,7 +1893,9 @@ export const ChatView = (
       ? withWholePlan(mirrored, pendingPlan(events))
       : undefined
   const key = `chat:${id}`
-  const draft = draftOf(model, key)
+  const talking = model.chatVoice?.id === id ? model.chatVoice : null
+  // What is being said shows after what is written, as it is heard.
+  const draft = joined(draftOf(model, key), talking?.words ?? "")
   const slash = /^\/\S*$/.test(draft)
     ? commandsOffered(model, terminal.address)
         .filter((command) => command.name.startsWith(draft))
@@ -1902,7 +1905,6 @@ export const ChatView = (
   const chips = drawn.some((one) => typeof one !== "string")
   const mentions = mentionRows(model, terminal, key)
   const voice = voiceOf(terminal)
-  const talking = model.chatVoice?.id === id ? model.chatVoice : null
   const picked = Math.min(model.mention?.index ?? 0, mentions.length - 1)
   /** What a key does while the @ list is up, or at a chip's end. */
   const mentionKey = (press: Html.KeyPayload): AppMessage | undefined => {
@@ -2276,6 +2278,8 @@ export const ChatView = (
                   .ref(chatInput(peeked ? `behind:${id}` : id))
                   .attr("data-chat-draft", id)
                   .attr("aria-busy", transfer === "pending" ? "true" : "false")
+                  // Its end is still being spoken.
+                  .attrs(talking?.busy === true ? { readonly: "" } : {})
                   .class(
                     cx(
                       "compose-field min-h-control min-w-0 flex-1 resize-none border-0 bg-transparent text-14 text-strong placeholder:text-muted focus:outline-none",
@@ -2345,6 +2349,7 @@ export const ChatView = (
                   .attr("type", "button")
                   .attr("data-talk", "")
                   .attr("data-mode", voice)
+                  .attr("data-sending", talking?.sending === true ? "true" : "false")
                   .attr("data-blocked", blocked ? "true" : "false")
                   .attr("data-cols", `${terminal.cols}`)
                   .attr("data-rows", `${terminal.rows}`)

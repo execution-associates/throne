@@ -2039,14 +2039,20 @@ microphone of another who just typed: the page has to ask that person first then
 It does not work for agents on other machines, or for agents with an account of
 their own (`THRONE_AGENT_MACHINE`): neither reaches the local listener.
 
+Claude Code takes Spaces that come late for the key let go. The button goes on holding, so it
+records again, and the server hands that recording the sound that came too late for the one
+before (`late`, `mic.ts`).
+
 A Chat and a phone's dock have a microphone button for it, held while speaking or tapped to
 start and stop (`ui/src/terminal/talk.ts`). It types Space into the terminal as a held key
 does, or once where `voice.mode` is `tap`, so Claude Code records and transcribes. The dock
 does it on the terminal on screen, and the words stay at Claude Code's prompt until the
 person goes to the Chat, which takes them in after what its field holds, or sends from the
 dock's field, which puts them first in the same message. The Chat's button
-(`agent/ChatVoice.ts`) opens a stream of its own at the size the terminal has, then moves
-the words into its field through the draft exchange (`drafts.ts`).
+(`agent/ChatVoice.ts`) opens a stream of its own at the size the terminal has. It reads the
+prompt as Claude Code writes there and shows the words in its field, which takes no typing
+meanwhile, then moves them in through the draft exchange (`drafts.ts`). Send stops the
+recording and sends all of it.
 The button shows for a terminal labelled `throne.voice`, which it gets when it starts with the
 shim, while `voice` is on in Claude Code's user settings: the fleet a page hears has the mode on that
 label (`shownFleet`). Nothing says when Claude Code has finished writing down what it heard, so

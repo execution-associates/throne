@@ -10,10 +10,21 @@ import { pageMicrophone } from "../terminal/microphone.ts"
 import { talker, talkPresses, unheard, writingMs } from "../terminal/talk.ts"
 
 export type VoiceReport =
-  | { readonly on: boolean; readonly status: string }
+  | {
+      readonly on: boolean
+      /** From the press until the words are the field's own. */
+      readonly busy: boolean
+      readonly status: string
+      /** What is heard so far. */
+      readonly words: string
+      /** The Chat was only just opened: what an earlier one was at is over. */
+      readonly fresh?: boolean
+    }
   | { readonly heard: string }
 
 const readEveryMs = 400
+/** How often its words are read as it listens. */
+const followEveryMs = 150
 /** How long what was said may take to be written at the prompt. */
 const longestMs = 6000
 const noteMs = 5000
@@ -35,10 +46,50 @@ export const ChatVoice = Mount.makeStream(
             let gone = false
             let turn = 0
             let note: ReturnType<typeof setTimeout> | undefined
-            const say = (status: string, stays = true) => {
+            let busy = false
+            let status = ""
+            let words = ""
+            const tell = () => report({ on, busy, status, words })
+            const say = (now: string, stays = true) => {
               clearTimeout(note)
-              report({ on, status })
-              if (!stays) note = setTimeout(() => report({ on, status: "" }), noteMs)
+              status = now
+              tell()
+              if (!stays) note = setTimeout(() => say(""), noteMs)
+            }
+            /** Nothing is on its way to the field any more. */
+            const over = (now: string, stays = true) => {
+              busy = false
+              words = ""
+              say(now, stays)
+            }
+            const show = (text: string) => {
+              if (text === words) return
+              words = text
+              tell()
+              // The newest words are the ones to see, in a field that is full.
+              requestAnimationFrame(() => {
+                const field = node.closest("form")?.querySelector("textarea")
+                if (field) field.scrollTop = field.scrollHeight
+              })
+            }
+            const readPrompt = async () => {
+              const read = await editorDraft(address)
+              return read.ok && read.value.status === "ok" ? read.value.text : undefined
+            }
+            /** Without the Spaces that were typed as it began to listen again. */
+            const wordsOf = (text: string) => text.trim().replace(/ {2,}/g, " ")
+            /** Shows the words as Claude Code hears them. */
+            const follow = async (mine: number) => {
+              const listening = () => on && mine === turn && !gone
+              const had = await before
+              while (listening()) {
+                // Sent as it is said: what was said until now goes.
+                if (node.dataset["sending"] === "true") return stop()
+                const text = await readPrompt()
+                if (!listening()) return
+                if (text !== undefined && text.trim() !== had.trim()) show(wordsOf(text))
+                await new Promise((done) => setTimeout(done, followEveryMs))
+              }
             }
             const close = () => {
               const open = socket
@@ -89,7 +140,7 @@ export const ChatVoice = Mount.makeStream(
               if (!on) return
               on = false
               close()
-              say("")
+              over("")
             }
 
             /** Moves what is at the prompt into the Chat, once it is written there whole. */
@@ -99,19 +150,21 @@ export const ChatVoice = Mount.makeStream(
               const had = await before
               // What Claude Code shows as it listens is not yet what it makes of it.
               const whole = performance.now() + (missed ? 0 : writingMs)
-              const until = whole + (missed ? readEveryMs * 3 : longestMs)
+              const until = whole + (missed && words === "" ? readEveryMs * 3 : longestMs)
               let last: string | undefined
-              let seen = false
+              let seen = words !== ""
               while (current() && performance.now() < until) {
                 await new Promise((done) => setTimeout(done, readEveryMs))
-                const read = await editorDraft(address)
+                const text = await readPrompt()
                 if (!current()) return
-                const text = read.ok && read.value.status === "ok" ? read.value.text : undefined
                 const settled = text !== undefined && text === last && performance.now() > whole
                 last = text
                 if (text === undefined || text === had) continue
                 const said = text.trim() !== had.trim()
-                if (said && text.trim() !== "") seen = true
+                if (said && text.trim() !== "") {
+                  seen = true
+                  show(wordsOf(text))
+                }
                 if (!settled || (said && text.trim() === "")) continue
                 // Spaces alone, typed where nothing listened, are taken back.
                 const left = said ? "" : had
@@ -124,10 +177,11 @@ export const ChatVoice = Mount.makeStream(
                   await editorDraft(address, { expected: "", text, cursor: text.length })
                   return
                 }
-                report({ heard: text.trim() })
+                words = ""
+                report({ heard: wordsOf(text) })
                 if (current()) {
                   close()
-                  say("")
+                  over(missed ?? "", !missed)
                 }
                 return
               }
@@ -135,20 +189,19 @@ export const ChatVoice = Mount.makeStream(
               close()
               // Set to send by itself, Claude Code has sent it, and its prompt is empty.
               const sent = seen || node.dataset["mode"] === "tap"
-              if (!missed) say(sent ? "" : "Nothing was heard.", false)
+              over(missed ?? (sent ? "" : "Nothing was heard."), false)
             }
 
             const start = () => {
               turn += 1
               close()
-              on = true
+              on = busy = true
               missed = undefined
               // In the press itself: a phone gives the microphone to nothing else.
               mic.press()
               say("Starting microphone")
-              before = editorDraft(address).then((read) =>
-                read.ok && read.value.status === "ok" ? read.value.text : "",
-              )
+              before = readPrompt().then((text) => text ?? "")
+              void follow(turn)
               const next = termSocket(
                 new URLSearchParams({
                   t: address,
@@ -180,11 +233,13 @@ export const ChatVoice = Mount.makeStream(
                 on = false
                 talk.hush()
                 close()
-                if (was) say("The connection dropped. Try again.", false)
+                if (!was) return
+                missed = "The connection dropped. Try again."
+                void take(turn)
               }
             }
             // Left as it recorded, it is off now.
-            say("")
+            report({ on, busy, status, words, fresh: true })
             const release = talkPresses(node, {
               on: () => on,
               turn: (now) => (now ? start() : stop()),

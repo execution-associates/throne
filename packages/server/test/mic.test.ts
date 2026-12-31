@@ -147,3 +147,32 @@ test("sound held up by a stalled network arrives at once and is kept", async () 
   state("ended")
   expect((await (await pending).bytes()).length).toBe(401 * 640)
 })
+
+test("sound that comes just after a recorder left is the next one's, and nobody else's", async () => {
+  let now = 0
+  const { mics, viewer, notices } = setup(new Microphones(3000, 60_000, () => now))
+  const record = async (sound: string) => {
+    const recorder = new AbortController()
+    const pending = mics.begin("t1", recorder.signal)
+    const id = notices.at(-1)!.id
+    viewer.receive({ type: "mic", id, state: "live" })
+    viewer.receive({ type: "audio", id, pcm: sound })
+    return { id, recorder, response: await pending }
+  }
+  const heard = async (one: { id: string; response: Response }) => {
+    viewer.receive({ type: "mic", id: one.id, state: "ended" })
+    return [...(await one.response.bytes())]
+  }
+  const first = await record("AQI=")
+  first.recorder.abort()
+  viewer.receive({ type: "audio", id: first.id, pcm: "AwQ=" })
+  viewer.receive({ type: "audio", id: "other", pcm: "CQk=" })
+  now = 300
+  const second = await record("BQY=")
+  expect(await heard(second)).toEqual([3, 4, 5, 6])
+  const third = await record("AQI=")
+  third.recorder.abort()
+  viewer.receive({ type: "audio", id: third.id, pcm: "AwQ=" })
+  now = 2000
+  expect(await heard(await record("BQY="))).toEqual([5, 6])
+})

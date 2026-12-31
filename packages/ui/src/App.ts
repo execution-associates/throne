@@ -92,6 +92,7 @@ import {
   LoadMeeting,
   InterruptTerminal,
   QueueToTerminal,
+  SendSaid,
   SendToTerminal,
   UnqueueFromTerminal,
   MarkSeen,
@@ -4345,20 +4346,31 @@ export const App = Html.component({
           ? shown.run(savePane(page, kept))
           : shown.run(NoteLibrary.make().pipe(Command.asNoop))
       }
-      case "ChangedChatVoice":
-        return $.set({
+      case "ChangedChatVoice": {
+        const { id, on, busy, status, words } = message
+        const was = model.chatVoice?.id === id && message.fresh !== true ? model.chatVoice : null
+        const sending = was?.sending === true
+        const next = $.set({
           ...model,
           chatVoice:
-            message.on || message.status !== ""
-              ? { id: message.id, on: message.on, status: message.status }
+            busy || status !== ""
+              ? { id, on, busy, status, words, sending: sending && busy }
               : null,
         })
+        return sending && !busy ? next.run(SendSaid.make({ id })) : next
+      }
       case "HeardChatVoice": {
-        const key = `chat:${message.id}`
-        return $.set({
+        const { id, text } = message
+        const key = `chat:${id}`
+        const was = model.chatVoice?.id === id ? model.chatVoice : null
+        const next = $.set({
           ...model,
-          drafts: { ...model.drafts, [key]: joined(draftOf(model, key), message.text) },
+          drafts: { ...model.drafts, [key]: joined(draftOf(model, key), text) },
+          chatVoice: was
+            ? { ...was, words: "", sending: false, busy: was.busy && !was.sending }
+            : model.chatVoice,
         })
+        return was?.sending === true ? next.run(SendSaid.make({ id })) : next
       }
       case "ExchangedDraft": {
         const { id, terminal, action, original, text, cursor, status } = message
@@ -4463,6 +4475,10 @@ export const App = Html.component({
       // after the words as today's throne sends them: Claude Code reads each, and loads an image.
       case "SentChat": {
         if (model.draftTransfers[message.id] || model.chatSending[message.id]) return model
+        // Said into this Chat until now: it goes whole, once it is all there.
+        const voice = model.chatVoice
+        if (voice?.id === message.id && voice.busy && message.typed !== true)
+          return $.set({ ...model, chatVoice: { ...voice, sending: true } })
         const key = `chat:${message.id}`
         const files = model.chatFiles[message.id] ?? []
         if (files.some((one) => one.state === "sending")) return model

@@ -308,7 +308,16 @@ export const AppModel = Schema.Struct({
   sdkLive: Schema.Record(Schema.String, SdkLive),
   /** A Chat's microphone, on, or with something to say of itself. */
   chatVoice: Schema.NullOr(
-    Schema.Struct({ id: Schema.String, on: Schema.Boolean, status: Schema.String }),
+    Schema.Struct({
+      id: Schema.String,
+      on: Schema.Boolean,
+      /** Its words are still to be the field's own, which shows them meanwhile. */
+      busy: Schema.Boolean,
+      status: Schema.String,
+      words: Schema.String,
+      /** Send was pressed meanwhile: it goes once they are. */
+      sending: Schema.Boolean,
+    }),
   ),
   /**
    * omp's roles and thinking levels on each machine, by machine ("" for this

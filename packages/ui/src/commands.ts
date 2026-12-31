@@ -527,6 +527,11 @@ export const SendToTerminal = Command.make(
     }),
 )
 
+/** A Chat's Send, pressed while it was still being spoken to. */
+export const SendSaid = Command.make("app/SendSaid", { args: { id: Schema.String } }, ({ id }) =>
+  Effect.succeed(AppMessage.SentChat({ id })),
+)
+
 export const QueueToTerminal = Command.make(
   "app/QueueToTerminal",
   { args: { terminal: Schema.String, text: Schema.String, ...ChatOrigin } },

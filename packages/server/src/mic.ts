@@ -18,12 +18,34 @@ const bytesPerSecond = 16_000 * 2
 const maxFrame = 64 * 1024
 /** Sound a stalled network may hand over at once, and what the recorder may leave unread. */
 const mostBehind = 10 * bytesPerSecond
+/**
+ * Claude Code takes Spaces that come late, as over a slow connection, for the key let go, and
+ * records again at once while it is held. The sound held up with them is for what it asks next.
+ */
+const lateMs = 1500
+interface Late {
+  readonly viewer: MicViewer
+  readonly id: string
+  readonly at: number
+  bytes: number
+  readonly frames: Buffer[]
+}
 const unavailable = (reason: string) => new Response(reason, { status: 503 })
+
+/** At most two seconds of it: with the page's own warm sound it fits what a recorder may leave. */
+const mostLate = 2 * bytesPerSecond
+const soundOf = (pcm: unknown): Buffer | undefined => {
+  if (typeof pcm !== "string" || !pcm || pcm.length > Math.ceil(maxFrame / 3) * 4) return undefined
+  const bytes = Buffer.from(pcm, "base64")
+  const whole = bytes.length <= maxFrame && bytes.length % 2 === 0
+  return whole && bytes.toString("base64") === pcm ? bytes : undefined
+}
 
 /** Only attached, interactive viewers participate. A recording never changes hands. */
 export class Microphones {
   private readonly viewers = new Map<string, Map<MicViewer, Send>>()
   private readonly recording = new Map<string, Recording>()
+  private readonly late = new Map<string, Late>()
 
   constructor(
     private readonly answerMs = 3000,
@@ -45,13 +67,21 @@ export class Microphones {
       },
       receive: (frame) => {
         const active = current()
-        if (active?.viewer === viewer) active.receive(frame)
+        const late = this.late.get(terminal)
+        if (frame.type === "audio" && late?.viewer === viewer && late.id === frame.id) {
+          const bytes = soundOf(frame.pcm)
+          if (!bytes || this.now() - late.at > lateMs || late.bytes + bytes.length > mostLate)
+            return
+          late.bytes += bytes.length
+          late.frames.push(bytes)
+        } else if (active?.viewer === viewer) active.receive(frame)
       },
       detach: () => {
         attached = false
         const viewers = this.viewers.get(terminal)
         viewers?.delete(viewer)
         if (!viewers?.size) this.viewers.delete(terminal)
+        if (this.late.get(terminal)?.viewer === viewer) this.late.delete(terminal)
         const active = current()
         if (active?.viewer === viewer) active.stop("viewer disconnected")
       },
@@ -66,6 +96,7 @@ export class Microphones {
     if (!chosen) return unavailable("no active terminal viewer")
     const [viewer, send] = chosen
     const id = crypto.randomUUID()
+    const began = this.now()
     const notify = (on: boolean) => {
       try {
         return send({ type: "mic", id, on })
@@ -78,7 +109,11 @@ export class Microphones {
     let live = false
     let silence: ReturnType<typeof setInterval> | undefined
     let timer = setTimeout(() => stop("no microphone response"), this.answerMs)
-    const abort = () => stop("recorder disconnected")
+    const abort = () => {
+      const was = live && this.recording.get(terminal) === recording
+      stop("recorder disconnected")
+      if (was) this.late.set(terminal, { viewer, id, at: this.now(), bytes: 0, frames: [] })
+    }
     const stop = (reason: string) => {
       if (this.recording.get(terminal) !== recording) return
       this.recording.delete(terminal)
@@ -102,12 +137,8 @@ export class Microphones {
       if (frame.id !== id) return
       if (frame.type === "audio") {
         if (!live) return
-        const { pcm } = frame
-        if (typeof pcm !== "string" || !pcm || pcm.length > Math.ceil(maxFrame / 3) * 4)
-          return stop("invalid audio frame")
-        const bytes = Buffer.from(pcm, "base64")
-        if (bytes.length > maxFrame || bytes.length % 2 || bytes.toString("base64") !== pcm)
-          return stop("invalid audio frame")
+        const bytes = soundOf(frame.pcm)
+        if (!bytes) return stop("invalid audio frame")
         const now = this.now()
         credit =
           Math.min(mostBehind, credit + ((now - last) * bytesPerSecond) / 1000) -
@@ -154,6 +185,9 @@ export class Microphones {
         clearTimeout(timer)
         clearInterval(silence)
         live = true
+        const late = this.late.get(terminal)
+        this.late.delete(terminal)
+        if (late?.viewer === viewer && began - late.at < lateMs) late.frames.forEach(enqueue)
       }
     }
     const recording = { viewer, receive, stop }
