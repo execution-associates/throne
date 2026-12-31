@@ -13,27 +13,46 @@ export async function adoptWorkFolders(db: Db, state: string) {
   if (existsSync(marker)) return
   const copy = async (source: string, destination: string) => {
     if (!existsSync(source) || realpathSync(source) !== source) return false
+    const stage = join(agentHome, `.work-${crypto.randomUUID()}`)
+    const asAgents = (script: string, stdin: ReadableStream<Uint8Array> | "ignore" = "ignore") =>
+      Bun.spawn([...agentLauncher.split(" "), script], {
+        cwd: "/",
+        env: {},
+        stdin,
+        stdout: "ignore",
+        stderr: "ignore",
+      }).exited
+    const transferred = join(destination, ".throne-transferred")
+    if ((await asAgents(`test -f '${transferred}'`)) === 0) return true
     const archive = Bun.spawn(["/usr/bin/tar", "-cf", "-", "."], {
       cwd: source,
       stdout: "pipe",
       stderr: "ignore",
     })
-    const receive = Bun.spawn(
-      [
-        ...agentLauncher.split(" "),
-        `set -eu
-      umask 077
-      mkdir -p "$(dirname '${destination}')"
-      stage=$(mktemp -d "$HOME/.work.XXXXXXXX")
-      trap 'rm -rf "$stage"' EXIT
-      tar --no-same-owner -xf - -C "$stage"
-      [ -d '${destination}' ] || mv -Tn "$stage" '${destination}'`,
-      ],
-      { cwd: "/", env: {}, stdin: archive.stdout, stdout: "ignore", stderr: "ignore" },
-    )
-    const codes = await Promise.all([archive.exited, receive.exited])
-    if (codes.some((code) => code !== 0)) throw new Error("Could not transfer a work folder")
-    return true
+    try {
+      const codes = await Promise.all([
+        archive.exited,
+        asAgents(
+          `umask 077 && mkdir '${stage}' && tar --no-same-owner -xf - -C '${stage}'`,
+          archive.stdout,
+        ),
+      ])
+      if (codes.some((code) => code !== 0)) throw new Error("Could not transfer a work folder")
+      // A destination is ready only once both tar processes have succeeded.
+      // A retry accepts our atomic rename but never discards an existing folder.
+      const published = await asAgents(`set -eu
+        umask 077
+        mkdir -p "$(dirname '${destination}')"
+        test ! -e '${destination}'
+        touch '${stage}/.throne-transferred'
+        mv -Tn '${stage}' '${destination}'
+        test ! -d '${stage}'`)
+      if (published !== 0)
+        throw new Error(`Check the destination before transferring ${destination}`)
+      return true
+    } finally {
+      await asAgents(`rm -rf -- '${stage}'`)
+    }
   }
   for (const { id } of await db.all<{ id: string }>("SELECT id FROM jobs")) {
     if (/^job_[a-f0-9]{16}$/.test(id))
