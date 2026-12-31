@@ -24,37 +24,39 @@ async function file(command: string[], question: string) {
 
 // Match Claude Code's discovery, probe and recording sequence on Linux.
 const recorderAvailable = () => Bun.spawnSync(["arecord", "--version"]).success
-async function hear() {
+async function hear(input: string) {
   if (!recorderAvailable()) return "Recorder missing"
   const args = ["arecord", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "raw"]
   const probe = Bun.spawn([...args, "/dev/null"])
-  await Bun.sleep(150)
+  // Model the hold before Claude starts listening. The warm recording must
+  // include sound from this interval, even before the recorder exists.
+  await Bun.sleep(input === "RECORD WARM" ? 550 : 150)
   if (probe.exitCode !== null) return "Recorder probe failed"
   probe.kill("SIGTERM")
   await probe.exited
   if (!recorderAvailable()) return "Recorder disappeared"
   const recorder = Bun.spawn([...args, "-q", "-"], { stdout: "pipe" })
-  const hash = new Bun.CryptoHasher("sha256")
+  const chunks: Uint8Array[] = []
   let heard = 0
-  try {
-    for await (const bytes of recorder.stdout) {
-      hash.update(bytes)
-      heard += bytes.length
-      if (heard >= 48_000) break
+  for await (const bytes of recorder.stdout) {
+    chunks.push(bytes)
+    heard += bytes.length
+    if (heard >= 32_000) {
+      recorder.kill("SIGTERM")
+      break
     }
-  } finally {
-    recorder.kill("SIGTERM")
-    await recorder.exited
   }
-  return `Heard ${heard} bytes ${hash.digest("hex")}`
+  const code = await recorder.exited
+  await Bun.write(`${process.env.HOME}/${input}.pcm`, Buffer.concat(chunks))
+  return `${input} heard ${heard ? "audio" : "0 bytes"} (${recorder.signalCode ?? code})`
 }
 
 // The agent asks through throne's ask command, by its link's name (ASK:) or as
 // `throne ask` (THRONE ASK:). The answer comes back over the PTY.
 async function respond(input: string) {
   status("working")
-  if (input === "RECORD") {
-    turn(input, await hear())
+  if (/^RECORD (COLD|WARM|STALE)$/.test(input)) {
+    turn(input, await hear(input))
   } else if (input.startsWith("ASK: ")) {
     turn(input, `Filed ${await file(["throne-ask"], input.slice(5))}`)
   } else if (input.startsWith("THRONE ASK: ")) {
