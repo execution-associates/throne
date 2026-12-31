@@ -552,7 +552,13 @@ await api(
   },
   "PUT",
 )
-type Heard = { host: string; authorization: string | null; session: string | null; body: string }
+type Heard = {
+  host: string
+  path: string
+  authorization: string | null
+  session: string | null
+  body: string
+}
 const hearings = (): Heard[] =>
   existsSync(heard)
     ? readFileSync(heard, "utf8")
@@ -643,8 +649,18 @@ assert(
     (one) => one.host === "proof.example.test" && one.authorization === `Bearer ${sent}`,
   ),
 )
-assert.equal(through("https://local.example.test/v1").code, "502")
-assert(!hearings().some((one) => one.host === "local.example.test"))
+// The name answers, to whoever is not the tap: there the kernel drops what it sends.
+run(
+  "curl",
+  "-sf",
+  "--max-time",
+  "10",
+  "--cacert",
+  `${standIn}/ca.crt`,
+  "https://local.example.test/",
+)
+assert.notEqual(through("https://local.example.test/v1", "--max-time", "10").code, "200")
+assert(!hearings().some((one) => one.host === "local.example.test" && one.path === "/v1"))
 console.log("a sent secret reached its host, and the kernel refuses the tap loopback")
 asWork(
   "bash",
