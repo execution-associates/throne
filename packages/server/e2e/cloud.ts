@@ -229,7 +229,7 @@ export async function run(s: System) {
       requests.findLast((one) => textOf(one).includes(prompt))?.body.output_config?.effort
     assert.equal(sentEffort("Check the tide"), "max")
     await page.waitForSelector("select.chat-effort", { visible: true })
-    await page.select("select.chat-effort", "none")
+    await page.select("select.chat-effort", "off")
     const saved = async (value: string) => {
       const { body } = await person.ask("GET", "/api/fleet")
       return body.terminals.some(
@@ -237,11 +237,11 @@ export async function run(s: System) {
           one.labels["throne.kind"] === "agent" && (one.labels["throne.effort"] ?? "") === value,
       )
     }
-    await s.until(() => saved("none"), "the agent to turn thinking off")
+    await s.until(() => saved("off"), "the agent to turn thinking off")
     await page.type(".chat-compose textarea.compose-field", "Check again")
     await page.keyboard.press("Enter")
     await shows(page, "The tide is out.", 30_000)
-    assert.equal(sentEffort("Check again"), "none")
+    assert.equal(sentEffort("Check again"), "off")
     await page.select("select.chat-effort", "")
     await s.until(() => saved(""), "the agent to use the model default")
 
@@ -260,12 +260,12 @@ export async function run(s: System) {
     await go("#/jobs/new/agent")
     const job = `.job-new ${effort}`
     await page.waitForSelector(job, { visible: true })
-    await page.select(job, "none")
-    await shows(page, 'effort: "none"')
+    await page.select(job, "off")
+    await shows(page, 'effort: "off"')
     await press(page, "Make the job")
     await s.until(async () => {
       const { body } = await person.ask("GET", "/api/jobs/start-an-agent")
-      return body.job?.spec.code.includes('effort: "none"')
+      return body.job?.spec.code.includes('effort: "off"')
     }, "the job to keep its agent's effort")
     await page.waitForFunction(() => location.hash.includes("/jobs/start-an-agent/code"))
 

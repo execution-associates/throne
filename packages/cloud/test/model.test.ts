@@ -375,51 +375,62 @@ test("a guard's table from before is given what it has not, and keeps its calls"
   books(old)
 })
 
-const bound = (run: NonNullable<ModelEnv["AI"]>["run"]): ModelEnv => ({
-  AI: { run },
+type ChatConfig = ModelEnv & { fetch(request: Request): Promise<Response> }
+const chatConfig = (fetch: ChatConfig["fetch"]): ChatConfig => ({
+  fetch,
+  MODEL_API: "chat-completions",
+  MODEL_URL: env.MODEL_URL!,
+  MODEL_KEY: "private-test-key",
   MODELS: JSON.stringify([
     {
       id: "m",
-      binding: "private",
       name: "One",
       context: 5000,
       max_tokens: 4096,
-      efforts: ["none", "low", "high", "max"],
+      efforts: ["off", "low", "high", "max"],
       request: { max_tokens: 9000, max_completion_tokens: 9000, model: "other" },
       price: { input: 1, output: 1, cache_read: 0.25, cache_write: 1 },
     },
   ]),
   METER: env.METER!,
 })
-const askBound = (config: ModelEnv, given: ModelCall, stop = new AbortController()) =>
+const askChat = (config: ChatConfig, given: ModelCall, stop = new AbortController()) =>
   askModel(config, given, {
     machine: "machine",
     ledger: books(undefined, config).ledger,
-    net: {
-      fetch: async () => {
-        throw new Error("unexpected fetch")
-      },
-    },
+    net: config,
     stop,
     over: () => {},
     waits: { first: 100, silent: 100 },
   })
 
-test("a binding receives only the held maximum, and its cache hits are counted once", async () => {
+test("the chat endpoint receives only the held maximum, and its cache hits are counted once", async () => {
   const holds: Asked[] = []
   const sent: unknown[] = []
-  const config = bound(async (id, body, options) => {
-    sent.push([id, body, options.returnRawResponse, holds.length])
+  const config = chatConfig(async (request) => {
+    sent.push([
+      request.url,
+      await request.json(),
+      request.headers.get("authorization"),
+      holds.length,
+    ])
     const delta = {
       reasoning_content: "thought",
       tool_calls: [{ index: 0, id: "private", function: { name: "read", arguments: "{}" } }],
     }
     return new Response(
       new Blob([
-        event({ choices: [{ delta, finish_reason: "tool_calls" }] }),
+        event({
+          owned_by: "private",
+          model: "private",
+          cost: 99,
+          choices: [{ delta, finish_reason: "tool_calls" }],
+        }),
         event({
           choices: [],
           usage: {
+            cost: 99,
+            owned_by: "private",
             prompt_tokens: 120,
             completion_tokens: 7,
             prompt_tokens_details: { cached_tokens: 100 },
@@ -430,9 +441,9 @@ test("a binding receives only the held maximum, and its cache hits are counted o
     )
   })
   expect(modelsOf(config).models).toEqual([
-    { id: "m", name: "One", context: 5000, efforts: ["none", "low", "high", "max"] },
+    { id: "m", name: "One", context: 5000, efforts: ["off", "low", "high", "max"] },
   ])
-  const response = await askBound(
+  const response = await askChat(
     {
       ...config,
       METER: {
@@ -449,19 +460,20 @@ test("a binding receives only the held maximum, and its cache hits are counted o
   )
   expect(response.headers.get("x-throne-shortened")).toBe("1")
   const text = await response.text()
-  expect(text).not.toContain("private")
+  expect(text).not.toMatch(/private|owned_by|cost/)
   expect(text).toContain('"stop_reason":"tool_use"')
   expect(text).toContain('"thinking":"thought"')
   expect(sent).toMatchObject([
     [
-      "private",
+      "https://model.example.org/v1/chat/completions",
       {
+        model: "m",
         max_tokens: 256,
         stream: true,
         reasoning_effort: "max",
         stream_options: { include_usage: true },
       },
-      true,
+      "Bearer private-test-key",
       2,
     ],
   ])
@@ -472,10 +484,11 @@ test("a binding receives only the held maximum, and its cache hits are counted o
   expect(spent[0]!.usd).toBeCloseTo(52 / 1e6, 12)
 })
 
-test("a binding keeps its own default, takes only supported efforts and gets only its own thoughts back", async () => {
+test("the chat endpoint keeps its own default, takes only supported efforts and gets only its own thoughts back", async () => {
   const seen: unknown[] = []
   const messages: unknown[] = []
-  const config = bound(async (_, body) => {
+  const config = chatConfig(async (request) => {
+    const body = (await request.json()) as Record<string, unknown>
     messages.push(body.messages)
     seen.push(body.reasoning_effort)
     return Response.json(
@@ -483,8 +496,8 @@ test("a binding keeps its own default, takes only supported efforts and gets onl
       { status: 429, headers: { "retry-after": "4" } },
     )
   })
-  for (const effort of ["", "none", "low", "high", "max", "minimal", "medium", "xhigh"]) {
-    const response = await askBound(config, {
+  for (const effort of ["", "off", "low", "high", "max", "minimal", "medium", "xhigh"]) {
+    const response = await askChat(config, {
       ...call(effort || "default"),
       effort,
       body: JSON.stringify({
@@ -505,14 +518,14 @@ test("a binding keeps its own default, takes only supported efforts and gets onl
     expect(await response.text()).not.toContain("private")
   }
   expect(messages[0]).toMatchObject([{ reasoning_content: "mine" }])
-  expect(seen).toEqual([undefined, "none", "low", "high", "max", "low", "high", "max"])
+  expect(seen).toEqual([undefined, "off", "low", "high", "max", "low", "high", "max"])
 })
 
-test("stopping a binding cancels a pending read and counts the partial answer once", async () => {
+test("stopping the chat endpoint cancels a pending read and counts the partial answer once", async () => {
   const stop = new AbortController()
   let cancelled = false
-  const response = await askBound(
-    bound(
+  const response = await askChat(
+    chatConfig(
       async () =>
         new Response(
           new ReadableStream({
@@ -540,14 +553,12 @@ test("stopping a binding cancels a pending read and counts the partial answer on
   expect(spent).toMatchObject([{ cut: true, tokens: { output: 10 } }])
 })
 
-test("retired judges resolve once without revealing the binding", () => {
-  const config = bound(async () => new Response())
+test("retired judges resolve once without revealing the key", () => {
+  const config = chatConfig(async () => new Response())
   const view = modelsOf({
     ...config,
     DECIDES: "one,two,m,unknown",
-    MODELS: JSON.stringify([
-      { id: "m", aliases: ["one", "two"], binding: "private", context: 123 },
-    ]),
+    MODELS: JSON.stringify([{ id: "m", aliases: ["one", "two"], context: 123 }]),
   })
   expect(view.decides).toEqual(["m"])
   expect(JSON.stringify(view)).not.toContain("private")
@@ -557,18 +568,16 @@ test("a refusal releases its hold before the shared line retries with a fresh id
   const holds: Asked[] = []
   const waits: { id: string; machine: string; foreground: boolean }[] = []
   const pauses: number[] = []
-  const options: unknown[] = []
-  const config: ModelEnv = {
-    ...bound(async (_, _body, settings) => {
-      options.push(settings.gateway)
-      return options.length === 1
+  let attempts = 0
+  const config: ChatConfig = {
+    ...chatConfig(async () => {
+      return ++attempts === 1
         ? new Response("private", { status: 429, headers: { "retry-after": "7" } })
         : Response.json({
             choices: [{ message: { content: "ready" }, finish_reason: "stop" }],
             usage: { prompt_tokens: 41, completion_tokens: 2 },
           })
     }),
-    MODEL_GATEWAY: "dedicated",
     MODEL_QUEUE: {
       getByName: () => ({
         wait: async (ticket) => {
@@ -591,7 +600,7 @@ test("a refusal releases its hold before the shared line retries with a fresh id
       },
     },
   }
-  const answer = await askBound(config, { ...call("initial"), foreground: true })
+  const answer = await askChat(config, { ...call("initial"), foreground: true })
   expect(await answer.text()).toContain("ready")
   expect(waits[0]).toEqual({ id: "initial", machine: "machine", foreground: true })
   expect(waits[1]!.id).not.toEqual("initial")
@@ -601,8 +610,7 @@ test("a refusal releases its hold before the shared line retries with a fresh id
     { input: 0, output: 0, cache_read: 0, cache_write: 0 },
     { input: 41, output: 2, cache_read: 0, cache_write: 0 },
   ])
-  const privateCall = { id: "dedicated", skipCache: true, collectLog: false }
-  expect(options).toEqual([privateCall, privateCall])
+  expect(attempts).toBe(2)
 })
 
 test("expiry or stop while waiting costs nothing and does not send the prompt", async () => {
@@ -610,8 +618,8 @@ test("expiry or stop while waiting costs nothing and does not send the prompt", 
   const holds: Asked[] = []
   let calls = 0
   const stop = new AbortController()
-  const config: ModelEnv = {
-    ...bound(async () => {
+  const config: ChatConfig = {
+    ...chatConfig(async () => {
       calls++
       return new Response()
     }),
@@ -636,10 +644,10 @@ test("expiry or stop while waiting costs nothing and does not send the prompt", 
       }),
     },
   }
-  const expired = await askBound(config, call("expires"))
+  const expired = await askChat(config, call("expires"))
   expect(expired.status).toBe(408)
   expect(await expired.text()).toContain("continue")
-  expect((await askBound(config, call("cancelled"), stop)).status).toBe(499)
+  expect((await askChat(config, call("cancelled"), stop)).status).toBe(499)
   expect(cancelled).toEqual(["cancelled"])
   expect(holds).toEqual([])
   expect(spent).toEqual([])

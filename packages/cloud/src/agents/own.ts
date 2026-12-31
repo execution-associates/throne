@@ -565,7 +565,11 @@ export class Accounts {
         provider: await this.refresh(name),
       }),
       set_model_available: async ({ model, available }: { model: string; available: boolean }) => {
-        await setModelAvailable(this.deps.db, this.aliases.qualified(model), available)
+        const id = this.aliases.qualified(model)
+        const models = this.deps.included
+        if (!available && models.length === 1 && id === `${included}/${models[0]!.id}`)
+          throw new ProviderError("The model that comes with Throne stays available.")
+        await setModelAvailable(this.deps.db, id, available)
         await this.load()
         return { unavailable: [...this.off] }
       },

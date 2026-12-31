@@ -11,9 +11,9 @@ const program = as("account-models")
 test("a model change keeps conversations, settings and usage, with effort set between calls", async () => {
   const saved = await person.ask("POST", "/api/agents/defaults", {
     claudeModel: "former-large",
-    claudeEffort: "none",
+    claudeEffort: "off",
   })
-  expect(saved.body).toMatchObject({ claudeModel: "model-large", claudeEffort: "none" })
+  expect(saved.body).toMatchObject({ claudeModel: "model-large", claudeEffort: "off" })
   const settings = (await person.ask("GET", "/api/fallbacks")).body
   expect(
     (
@@ -45,7 +45,7 @@ test("a model change keeps conversations, settings and usage, with effort set be
   const choose = (effort: string, who = person) =>
     who.ask("POST", "/api/agents/effort", { agent, effort })
   try {
-    expect(first.body.output_config?.effort).toBe("none")
+    expect(first.body.output_config?.effort).toBe("off")
     expect((await choose("high", program)).status).toBe(403)
     expect((await choose("unknown")).status).toBe(400)
     expect((await choose("medium")).body).toEqual({ address: agent, effort: "high" })
@@ -57,6 +57,10 @@ test("a model change keeps conversations, settings and usage, with effort set be
   const old = await start(person, "a note to resume", { model: "model-small" })
   await stands(person, old, "done")
   const { parked } = (await person.ask("POST", "/api/terminals/park", { terminal: old })).body
+  await person.ask("POST", "/api/providers/available", {
+    model: "included/current",
+    available: false,
+  })
   await cut()
   // A legacy answer predates the explicit author field. Its original model still identifies it.
   change(`UPDATE cloud_lines SET record=json_insert(json_remove(record,'$.asked'),
@@ -71,14 +75,19 @@ test("a model change keeps conversations, settings and usage, with effort set be
         aliases: ["model-large", "model-small"],
         context: 200_000,
         max_tokens: 4000,
-        efforts: ["none", "low", "high", "max"],
+        efforts: ["off", "low", "high", "max"],
       },
     ]),
   })
   await restart()
+  const disable = await person.ask("POST", "/api/providers/available", {
+    model: "included/model-large",
+    available: false,
+  })
+  expect(disable.body.error).toContain("stays available")
   expect((await person.ask("GET", "/api/agents/defaults")).body).toMatchObject({
     claudeModel: "current",
-    claudeEffort: "none",
+    claudeEffort: "off",
   })
   expect((await person.ask("GET", "/api/fallbacks")).body.chains).toEqual({
     "included/current": ["mine/large"],

@@ -58,6 +58,11 @@ export class ModelAliases {
     if (await db.get("SELECT 1 FROM kv WHERE key=? AND value=?", key, value)) return
     await db.tx(async () => {
       const off = await unavailableModels(db)
+      // The remaining model may itself have been off when there was a choice.
+      if (this.models.length === 1) {
+        const only = `${included}/${this.models[0]!.id}`
+        if (off.has(only)) await setModelAvailable(db, only, true)
+      }
       for (const [former, id] of this.names) {
         for (const old of [former, `${included}/${former}`]) {
           await db.run("UPDATE cloud_sessions SET model=? WHERE model=?", id, old)

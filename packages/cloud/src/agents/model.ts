@@ -3,7 +3,7 @@
 // (ledger.ts), also when whoever asked stops listening. Nothing else would outlive that.
 // Which models there are, where they are and what they cost is the deployment's to say (`ModelEnv`).
 //
-// The guard counts and hands on Messages events. A binding speaks chat completions, translated
+// The guard counts and hands on Messages events. Chat completions are translated
 // by the same wire as a person's own model.
 import { signatureFor, type Json } from "../../../server/src/llm/anthropic.ts"
 import { toChatRequest, reasoningEffort } from "../../../server/src/llm/openai.ts"
@@ -21,20 +21,8 @@ export interface ModelQueue {
 
 export interface ModelEnv {
   readonly MODEL_QUEUE?: { getByName(name: string): ModelQueue }
-  readonly MODEL_GATEWAY?: string
-  /** A keyless, streaming chat model. Only the guard receives this binding. */
-  readonly AI?: {
-    run(
-      id: string,
-      body: Json,
-      options: {
-        returnRawResponse: true
-        signal: AbortSignal
-        gateway?: { id: string; skipCache: true; collectLog: false }
-      },
-    ): Promise<Response>
-  }
-  /** The Messages base address, without `/v1/messages`. Takes precedence over AI. */
+  /** Messages by default. Both formats use the base address without the /v1 path. */
+  readonly MODEL_API?: string
   readonly MODEL_URL?: string
   readonly MODEL_KEY?: string
   /** The models as JSON: a list of `ModelSpec`, the first the default. */
@@ -52,12 +40,10 @@ interface ModelSpec {
   readonly id: string
   readonly name?: string
   readonly aliases?: readonly string[]
-  /** Private model identifier on the binding. */
-  readonly binding?: string
   /** How many tokens it reads at most, and writes in one answer. */
   readonly context: number
   readonly max_tokens: number
-  /** The `output_config.effort` it takes; none: it is never sent one. */
+  /** Supported thinking levels. An empty choice leaves the model’s default alone. */
   readonly efforts?: ReadonlyArray<string>
   /** Sent with each of its requests as it is, such as how it thinks. */
   readonly request?: Readonly<Record<string, unknown>>
@@ -123,6 +109,8 @@ export type ModelView = Pick<ModelSpec, "id" | "context" | "efforts" | "aliases"
 /** A script may use the effort scale of another harness. Save the level this model actually takes. */
 export function effortFor(model: ModelView | undefined, effort: string): string | undefined {
   if (!effort || model?.efforts?.includes(effort)) return effort
+  if ((effort === "off" || effort === "none") && model?.efforts)
+    return model.efforts.find((level) => level === "off" || level === "none")
   if (model && !model.account && /^(minimal|low|medium|high|xhigh|max)$/.test(effort))
     return reasoningEffort(
       { thinking: { type: "adaptive" }, output_config: { effort } },
@@ -142,11 +130,7 @@ export interface ModelCall {
 }
 
 const specs = (env: ModelEnv): ReadonlyArray<ModelSpec> =>
-  env.MODELS
-    ? (JSON.parse(env.MODELS) as ModelSpec[]).filter(
-        (spec) => env.MODEL_URL || (env.AI && spec.binding),
-      )
-    : []
+  env.MODEL_URL && env.MODELS ? (JSON.parse(env.MODELS) as ModelSpec[]) : []
 
 export function modelsOf(env: ModelEnv) {
   const models = specs(env).map(({ id, context, efforts, aliases, name }): ModelView => ({
@@ -323,8 +307,9 @@ export interface Calling {
   readonly waits?: typeof waits
 }
 
-async function askBinding(
+async function askChat(
   env: ModelEnv,
+  net: Calling["net"],
   spec: ModelSpec,
   call: ModelCall,
   asked: Asked,
@@ -347,20 +332,27 @@ async function askBinding(
     parallel_tool_calls,
     stream_options,
     reasoning_effort: effort,
+    model: spec.id,
     stream: true,
     max_tokens: asked.max_tokens,
   }
-  // A second spelling must not raise the held cap, or a model field redirect the request.
+  // A second spelling must not raise the held cap.
   delete body.max_completion_tokens
-  delete body.model
   const quit = new AbortController()
   const ended = AbortSignal.any([signal, quit.signal])
-  const gateway = env.MODEL_GATEWAY?.trim()
-  const answer = await env.AI!.run(spec.binding!, body, {
-    returnRawResponse: true,
-    signal: ended,
-    ...(gateway ? { gateway: { id: gateway, skipCache: true, collectLog: false } } : {}),
-  })
+  const answer = await net.fetch(
+    new Request(`${env.MODEL_URL!.replace(/\/$/, "")}/v1/chat/completions`, {
+      method: "POST",
+      signal: ended,
+      redirect: "manual",
+      headers: {
+        "content-type": "application/json",
+        accept: "text/event-stream",
+        authorization: `Bearer ${env.MODEL_KEY ?? ""}`,
+      },
+      body: JSON.stringify(body),
+    }),
+  )
   if (signal.aborted) {
     void answer.body?.cancel().catch(() => undefined)
     throw new Error("it was stopped")
@@ -372,7 +364,7 @@ async function askBinding(
     ended,
     { ...chatWaits, ...wait },
     { model: spec.id, signature, inputEstimate: asked.about },
-    (text) => text,
+    (text) => (env.MODEL_KEY ? text.replaceAll(env.MODEL_KEY, "[key]") : text),
   )
   return new Response(
     shown(events, () => quit.abort()),
@@ -467,7 +459,7 @@ async function attempt(
   spec: ModelSpec,
 ): Promise<Response | "retry"> {
   const { machine, ledger, net, stop, waits: wait = waits } = calling
-  const base = env.MODEL_URL
+  const base = env.MODEL_URL!
   const { price } = spec
   // No text is more tokens than it has bytes, and none costs more than one written to the cache.
   const bytes = new TextEncoder().encode(call.body).byteLength
@@ -526,9 +518,9 @@ async function attempt(
   let answer: Response
   try {
     // The guard sets the held cap last. Even a body with its own max_tokens cannot override it.
-    if (!base) {
+    if (env.MODEL_API === "chat-completions") {
       answer = await inTime(
-        askBinding(env, spec, call, asked, stop.signal, wait),
+        askChat(env, net, spec, call, asked, stop.signal, wait),
         wait.first,
         stop.signal,
       )

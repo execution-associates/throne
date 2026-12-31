@@ -672,8 +672,8 @@ test("what needs a machine is refused in one plain sentence, and is not offered"
     {
       id: "claude-sdk",
       models: ["model-large", "model-small", "model-tiny"],
-      effortLevels: ["none", "low", "high", "max"],
-      modelEfforts: { "model-large": ["none", "low", "high", "max"], "model-small": [] },
+      effortLevels: ["off", "low", "high", "max"],
+      modelEfforts: { "model-large": ["off", "low", "high", "max"], "model-small": [] },
       modelNames: { "model-large": "Large" },
     },
   ])

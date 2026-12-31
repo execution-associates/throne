@@ -3,7 +3,7 @@ import type { Harness } from "../client.ts"
 export const effortName = (level: string) =>
   level === ""
     ? "Model default"
-    : level === "none"
+    : level === "none" || level === "off"
       ? "No thinking"
       : level.charAt(0).toUpperCase() + level.slice(1)
 

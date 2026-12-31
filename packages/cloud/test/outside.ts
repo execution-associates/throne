@@ -273,7 +273,7 @@ export const vars = {
       max_tokens: 8000,
       name: "Large",
       aliases: ["former-large"],
-      efforts: ["none", "low", "high", "max"],
+      efforts: ["off", "low", "high", "max"],
       price: { input: 10, output: 50, cache_read: 1, cache_write: 12.5 },
     },
     { id: "model-small", aliases: ["former-small"], context: 200_000, max_tokens: 4000 },
