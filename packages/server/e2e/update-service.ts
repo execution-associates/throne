@@ -1,5 +1,6 @@
 // A real server, gateway and worker on the journey's database and herdr-core.
 // The test owns their PIDs and supervises them instead of installing system units.
+import { rawBytes } from "../test/release-certificate.ts"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { cpSync, existsSync, mkdirSync, unlinkSync, symlinkSync, writeFileSync } from "node:fs"
@@ -106,6 +107,7 @@ export async function updateService(s: System) {
       `/v${version}/checksums.txt.sigstore.json`,
       JSON.stringify({
         fixture: true,
+        verificationMaterial: { certificate: { rawBytes } },
         dsseEnvelope: {
           payloadType: "application/vnd.in-toto+json",
           payload: Buffer.from(JSON.stringify(statement)).toString("base64"),
