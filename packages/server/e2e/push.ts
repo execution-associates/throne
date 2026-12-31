@@ -604,6 +604,13 @@ async function chats(
     (asked.asks[0] as unknown as { rows: Array<{ value: string }> }).rows.map((one) => one.value),
     ["Hi", "Sam", "Eve", "send"],
   )
+  // The page takes the card only whole: ids and the tool are marked to fold.
+  assert.deepEqual(
+    (asked.asks[0] as unknown as { rows: Array<{ detail: boolean }> }).rows.map(
+      (one) => one.detail,
+    ),
+    [false, true, false, true],
+  )
   assert.equal(asked.busy, "waiting")
   const answer = (session: string) =>
     fetch(`${at}/chan_doors/answer`, {

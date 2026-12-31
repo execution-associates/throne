@@ -55,7 +55,12 @@ export interface ClaudeAsk {
   readonly request: string
   readonly session: string
   readonly title: string
-  readonly rows: ReadonlyArray<{ readonly label: string; readonly value: string }>
+  /** A `detail` one is an id or the tool's own name: folded away until asked for. */
+  readonly rows: ReadonlyArray<{
+    readonly label: string
+    readonly value: string
+    readonly detail: boolean
+  }>
   /** Allow and Decline answer it; a question of several choices is answered in claude.ai. */
   readonly answerable: boolean
 }
@@ -83,11 +88,20 @@ export function askOf(session: string, pending: Row): ClaudeAsk {
     session,
     title: text(shown.title) || text(pending.display_tool_name) || text(pending.tool_name),
     rows: [
-      ...listed.map((row) => ({ label: text(row.label), value: said(input[text(row.id)]) })),
+      ...listed.map((row) => ({
+        label: text(row.label),
+        value: said(input[text(row.id)]),
+        detail: false,
+      })),
       ...Object.entries(input)
         .filter(([key]) => !seen.has(key))
-        .map(([key, value]) => ({ label: routes.get(key) || key, value: said(value) })),
-      { label: "Tool", value: text(pending.tool_name) },
+        .map(([key, value]) => ({
+          label: routes.get(key) || key,
+          value: said(value),
+          // What Claude's own card calls an id is one; anything it left out is shown.
+          detail: routes.has(key),
+        })),
+      { label: "Tool", value: text(pending.tool_name), detail: true },
     ],
     answerable: pending.tool_name !== "AskUserQuestion",
   }
