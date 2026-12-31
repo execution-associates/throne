@@ -292,7 +292,8 @@ granted to each caller.
     (`browser-mac`, `browser-iphone`, `browser-mac-2`), for good. A page tells the guard when its person
     is at it (`{here}`, by their own presses and keys), so a terminal comes in the browser where they
     ask for it, and an agent's in the one that they last wrote to it from; else where a Linux runs, else
-    in any other that answers within five seconds (`Shell.where`). A terminal stays in its browser. In
+    in any other that answers within five seconds (`Shell.where`). The page's request says which browser
+    it is (`?shell=`), so that one which hasn't offered its shell yet is waited for those five seconds. A terminal stays in its browser. In
     another it is listed, and says where it is.
   - A page names its machine on both sockets. One whose browser has become
     another person's is closed with 4409, ends its Linux and loads anew.

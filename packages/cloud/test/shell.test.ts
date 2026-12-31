@@ -1754,6 +1754,45 @@ test("a bot has the shell as an agent has: its terminal is a tab beside its chat
   await until(async () => !(await terminals()).some((one: any) => one.address === mine.address))
 }, 240_000)
 
+test("a terminal asked for before this page has offered its shell waits for it, not another browser", async () => {
+  const hal = as("account-hal-88888", true)
+  const at = `http://127.0.0.1:${site.port}`
+  const other = await puppeteer.launch({
+    executablePath: browser.process()!.spawnfile,
+    userDataDir: mkdtempSync(join(tmpdir(), "throne-shell-late-")),
+    args: ["--no-sandbox"],
+  })
+  try {
+    const cookie = { name: "as", value: "account-hal-88888", url: at }
+    const desk = await browser.newPage()
+    await desk.setCookie(cookie)
+    let before = joined
+    await desk.goto(`${at}/open/`)
+    await until(async () => joined > before)
+    const phone = await other.newPage()
+    await phone.setUserAgent({
+      userAgent:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1",
+    })
+    await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await phone.setCookie(cookie)
+    // Longer than the page waits to be let in before it asks, and less than the machine waits for it.
+    late = 8_000
+    before = joined
+    await phone.goto(`${at}/open/#/agents`)
+    await press(phone, "New terminal")
+    await press(phone, "Open terminal")
+    expect(joined).toBe(before)
+    await until(async () => (await terminals(hal)).length > 0, startMs)
+    expect((await terminals(hal)).map((one: any) => one.address)).toEqual(["browser-iphone/t1"])
+    await desk.close()
+    await phone.close()
+  } finally {
+    late = 0
+    await other.close()
+  }
+}, 240_000)
+
 test("a terminal comes in the browser where it was asked for, and one that sleeps is passed over", async () => {
   const gus = as("account-gus-77777", true)
   const at = `http://127.0.0.1:${site.port}`

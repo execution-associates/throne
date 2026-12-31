@@ -26,7 +26,7 @@ import type { AgentHost } from "./agents/host.ts"
 import { asClient, asPage, asProgram } from "./apps/secrets.ts"
 import type { Offer } from "./shell/link.ts"
 import { Own } from "./browser/own.ts"
-import { Shell } from "./shell/shell.ts"
+import { askedFrom, Shell } from "./shell/shell.ts"
 import { askerOf, type Here } from "./address.ts"
 import { asked } from "./ask.ts"
 import { letsMark, letsYes } from "./agents/who.ts"
@@ -226,7 +226,7 @@ export class Machine extends DurableObject<Env> {
       const { request, url } = entry
       const asker = askerOf(url)
       if (asker === "nobody" || (asker === "person" && entry.person))
-        return asPage(async () => app(entry))
+        return asPage(async () => askedFrom(url.searchParams.get("shell"), () => app(entry)))
       if (asker === "person" || url.pathname === "/mcp") return asProgram(async () => app(entry))
       // Whole, or a part might end in the middle of what is to be hidden.
       const whole = new Request(request)

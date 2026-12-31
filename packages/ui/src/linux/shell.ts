@@ -515,6 +515,12 @@ export async function askedHere(): Promise<void> {
   await Promise.race([known, new Promise((done) => setTimeout(done, mine ? 3000 : 300))])
 }
 
+/**
+ * What a request for a new terminal adds to its address, so that it comes to this browser also while
+ * this page has yet to offer its shell. Nothing where this one couldn't have it.
+ */
+export const fromHere = (): string => (about && couldRun() ? `?shell=${idOf(`${disk()}:id`)}` : "")
+
 let offering: ReturnType<typeof setTimeout> | undefined
 /** Offers this browser's shell to the throne in front, where that has a use for one. Asked again, it does nothing. */
 export function offerShell(wait = 1000): void {

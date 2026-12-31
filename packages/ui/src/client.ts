@@ -485,16 +485,20 @@ export const forkAgent = (parent: string) =>
  * `throne.kind=terminal`, `throne.command`, and `throne.parent` and `throne.by=you`
  * when it is a child of `parent`, a tab beside it. Answers `{address}`.
  */
-export const startTerminal = (body: {
-  readonly cwd: string
-  readonly command: string
-  readonly title: string
-  readonly machine: string | null
-  readonly parent: string | null
-}) =>
+export const startTerminal = (
+  body: {
+    readonly cwd: string
+    readonly command: string
+    readonly title: string
+    readonly machine: string | null
+    readonly parent: string | null
+  },
+  /** Which browser asks, where the shell is in one (linux/shell.ts, `fromHere`). */
+  from = "",
+) =>
   read(Schema.decodeUnknownSync(Schema.Struct({ address: Schema.NullOr(Schema.String) })))(
     "POST",
-    "/api/terminals",
+    `/api/terminals${from}`,
     body,
   )
 
