@@ -336,7 +336,7 @@ granted to each caller.
     The guard hands what it asks to the page of Throne in that Chrome (`/ws/own-chrome`,
     `src/browser/own.ts`), the page to the extension (`ui/src/browser/own.ts`), and neither decides
     anything. What holds is the extension's own (`rules.ts`), looked at before each step:
-    - On a tab the agent opened, the toolbar button opens Chrome’s side panel. The signed-in Throne tab connects to `extension/bridge.ts` through a private extension port. `ui/src/browser/panel.ts` uses the chat’s transcript and streaming helpers there. Only display text and choices for that tab’s agent cross the port. Switching tabs clears drafts and chat. Locking or closing Throne leaves a way back. The extension stores no conversation and takes no pictures.
+    - On a tab the agent opened, the toolbar button opens Chrome’s side panel. The signed-in Throne tab connects to `extension/bridge.ts` through a private extension port. `ui/src/browser/panel.ts` uses the chat’s transcript and streaming helpers there. Only display text and choices for that tab’s agent cross the port. Switching tabs hides the conversation. Unsent text stays in the open panel’s memory for that account, agent and tab alone. A lock, sign-out or account change clears all drafts. Locking or closing Throne leaves a way back. The extension stores no conversation and takes no pictures.
     - Only tabs of the group Throne, with a frame around the page while an agent is at it. Only sites of
       the person's list, each Read only or May act. Chrome itself lets it have no other: each site is
       asked for with Chrome's own question as it comes on the list, and given back as it goes. Chrome
