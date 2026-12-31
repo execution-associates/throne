@@ -1599,6 +1599,13 @@ away, and its pushes wait. `send_to_duet` and `send_to_claude_project` write to 
 `list_coordinators` lists both. `THRONE_CLAUDE_SESSIONS_URL` puts a stand-in in place of Claude's API, for the
 end-to-end tests.
 
+The Claude page (`ui/src/claude/`, `/claude`) has the same channels and projects as chats: their timelines,
+threads and a composer, over `/api/claude-chats` (`claude-chats.ts`), which calls the channel API claude.ai's
+own app does. A Duet channel is found by its coordinator's session, which says the channel it is for. The page
+reads the open chat every 4 seconds. A message posted there is the person's own, so the routes are no actions:
+no agent has them as a tool, and a call naming a terminal or carrying a token is refused. Cards and questions
+waiting on the person link to claude.ai to be answered.
+
 A job's binding (`settings.hooks`, `{"ORDERS": "shop-orders"}`) names a webhook, kept by its id, so either may
 be renamed. `create_job` and `update_job` refuse one that is not there, or make it when given as `{name, to}`.
 In the script `push("ORDERS", item)` is a call of the library's like `tellBot`: kept with the run, made once

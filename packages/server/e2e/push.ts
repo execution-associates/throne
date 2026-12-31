@@ -156,6 +156,7 @@ export async function run(s: System) {
     assert.ok(to("session_project")[0]!.text.includes("Tickets plover"))
     assert.ok(to("session_duet")[0]!.text.includes("Doors plover"))
     assert.equal(claude.refused, 1)
+    await chats(s, claude.posted)
     const said = await s.tool<{ session: string; project: string }>("send_to_claude_project", {
       project: "chan_ticket",
       message: "a godwit",
@@ -561,6 +562,52 @@ export default Script.make("other till", {
   assert.equal((await post(s.base, deploys.secret, {}, "3")).status, 404)
 }
 
+/** The person's chats, as the Claude page asks for them; an agent is refused. */
+async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
+  const at = `${s.base}/api/claude-chats`
+  const read = async <T>(path: string) => (await (await fetch(`${at}${path}`)).json()) as T
+  const say = (path: string, text: string, headers: Record<string, string> = {}) =>
+    fetch(`${at}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify({ text }),
+    })
+  type Page = { messages: Array<{ text: string; note: string; mine: boolean; replies: number }> }
+  const listed = await read<{ chats: Array<{ id: string; name: string; kind: string }> }>("")
+  assert.deepEqual(
+    listed.chats.map((one) => [one.kind, one.name, one.id]),
+    [
+      ["duet", "ticket-500", "chan_doors"],
+      ["project", "Ticket 500", "chan_ticket"],
+    ],
+  )
+  assert.deepEqual(
+    (await read<Page>("/chan_doors")).messages.map((one) => [
+      one.mine,
+      one.text || one.note,
+      one.replies,
+    ]),
+    [
+      [true, "Open the doors", 1],
+      [false, "Created a thread.", 0],
+    ],
+  )
+  assert.equal((await read<Page>("/chan_doors/cmsg_1")).messages[0]!.text, "They are open.")
+  assert.equal((await say("/chan_doors", "Thanks")).status, 200)
+  assert.equal((await say("/chan_doors/cmsg_1", "Good")).status, 200)
+  assert.deepEqual(
+    posted.map((one) => [one.body, one.reply_to_message_id]),
+    [
+      ["Thanks", undefined],
+      ["Good", "cmsg_1"],
+    ],
+  )
+  // Neither an agent's terminal nor a tool speaks as the person.
+  assert.equal((await say("/chan_doors", "me too", { "x-throne-terminal": "t1" })).status, 403)
+  await assert.rejects(s.tool("post_claude_chat", { chat: "chan_doors", text: "me too" }))
+  assert.equal(posted.length, 2)
+}
+
 /** Claude's sessions API, stood in for: a project and a Duet channel whose names differ by capitals. */
 /** A route to a job: a chat's burst is one run with every item whole, and a job turned off is waited for. */
 async function toJob(s: System) {
@@ -656,7 +703,16 @@ export async function claudeStandIn(s: System) {
   const got: Array<{ session: string; text: string }> = []
   /** Each session's events by id, which it keeps once, as Claude's do. */
   const events = new Map<string, Set<string>>()
-  const state = { got, refused: 0, lost: 0, untrusted: false, stop: () => server.stop(true) }
+  /** What was posted in a chat, as the person. */
+  const posted: Array<Record<string, string>> = []
+  const state = {
+    got,
+    posted,
+    refused: 0,
+    lost: 0,
+    untrusted: false,
+    stop: () => server.stop(true),
+  }
   const project = {
     id: "chan_ticket",
     name: "Ticket 500",
@@ -689,6 +745,36 @@ export async function claudeStandIn(s: System) {
           },
           { status: 403 },
         )
+      // The Duet channel as a chat: its coordinator's session says which it is.
+      if (pathname === "/v1/code/sessions/cse_duet")
+        return Response.json({ session: { created_for_hearth_channel_id: "chan_doors" } })
+      if (pathname === "/v1/code/channels/chan_doors")
+        return Response.json({ channel: { id: "chan_doors", has_unread: true } })
+      if (pathname === "/v1/code/channels/chan_doors/timeline")
+        return Response.json({
+          data: [
+            {
+              id: "cmsg_2",
+              created_at: "2026-12-24T00:00:02Z",
+              body: JSON.stringify({ kind: "activity", text: "Created a thread." }),
+            },
+            {
+              id: "cmsg_1",
+              created_at: "2026-12-24T00:00:01Z",
+              author_account_id: "user_me",
+              body: "Open the doors",
+              reply_count: "1",
+            },
+          ],
+        })
+      if (pathname === "/v1/code/channels/chan_doors/threads/cmsg_1")
+        return Response.json({
+          data: [{ id: "cmsg_3", created_at: "2026-12-24T00:00:03Z", body: "They are open." }],
+        })
+      if (pathname === "/v1/code/channels/chan_doors/messages") {
+        posted.push((await request.json()) as Record<string, string>)
+        return Response.json({ message_id: "cmsg_4" })
+      }
       if (pathname === "/v1/code/channels") return Response.json({ data: [project] })
       if (pathname === "/v1/code/channels/chan_ticket") return Response.json({ channel: project })
       if (pathname === "/v1/sessions")
