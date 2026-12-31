@@ -43,7 +43,7 @@ export const actionsHere = table({
   list_job_revisions list_jobs list_link_vaults list_machines list_mcp_event_subscriptions
   list_mcp_events list_mod_panes list_naming_models list_omp_models list_pages list_profiles
   list_projects list_providers list_push_deliveries list_pushes list_remote_controls list_repos
-  list_runs list_secret_links list_secrets list_shares list_subagents list_terminals list_themes
+  list_runs list_secret_links list_secrets list_shared_pages list_shares list_subagents list_terminals list_themes
   list_webhook_log list_webhooks model_gateway move_agent name_agent name_archived notify
   open_file open_page page_events page_state pin_doc pin_page press_dialog_key
   preview_bot_job_schedule probe_provider_models put_mod_commands put_mod_frame put_mod_pane
@@ -62,7 +62,7 @@ export const actionsHere = table({
   set_gateway_grant set_gateway_principal set_gateway_server set_gateway_settings
   set_gateway_skill_roots set_log_settings set_mcp_event_policy set_mcp_event_server
   set_model_available set_profile set_project_roots set_secret set_server_settings
-  set_setup_default set_subagent set_subagent_provider share start_bot start_first_agent
+  set_setup_default set_subagent set_subagent_provider share share_page end_shared_page start_bot start_first_agent
   start_terminal stop_bot subscribe_mcp_event sync_secret_links test_alert_channel
   test_alert_draft test_decision_model test_naming test_push test_webhook trust_folder
   unarchive_doc unlink_vault unmask_secret unqueue_message unshare unsubscribe_mcp_event
@@ -98,7 +98,7 @@ export const routesHere = table({
   /page-files/* /api/agent-asks/* /api/chat-queue/mine/take /api/chat-queue/mine/turn
   /api/terminals/:address/transcript/image /api/parked/:id/transcript/image
   /api/secrets/values /api/secrets/import /api/secrets/links /api/secrets/links/* /api/secrets/login
-  /api/secrets/unmask /api/shares /api/cloudflare /api/browser /api/browser/forget
+  /api/secrets/unmask /api/shares /api/shared/page /api/cloudflare /api/browser /api/browser/forget
   /api/chat/* /api/push/apns
   /hooks/in/* /hooks/in/:source /hooks/jobs/* /hooks/jobs/:trigger /hooks/mcp-events/* /hooks/mcp-events/:route
   /bot-mcp /bot/v1/* /hooks/bots/*

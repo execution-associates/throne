@@ -26,7 +26,7 @@ import type { AgentHost } from "./agents/host.ts"
 import { asClient, asPage, asProgram } from "./apps/secrets.ts"
 import type { Offer } from "./shell/link.ts"
 import { Own } from "./browser/own.ts"
-import { Shell } from "./shell/shell.ts"
+import { askedFrom, Shell } from "./shell/shell.ts"
 import { askerOf, type Here } from "./address.ts"
 import { asked } from "./ask.ts"
 import { letsMark, letsYes } from "./agents/who.ts"
@@ -57,6 +57,8 @@ export interface Env {
   readonly BROWSER: boolean
   /** The extension for the person's own Chrome, by its id; "" where there is none. */
   readonly EXTENSION: string
+  /** Whether there is a place that shows shared pages. */
+  readonly SHARES: boolean
   /** Where its pages' frames are loaded from; SITE where they have no place of their own. */
   readonly PAGES: string
   /** What it cannot do itself: its alarm, and the isolates its jobs run in. */
@@ -224,7 +226,7 @@ export class Machine extends DurableObject<Env> {
       const { request, url } = entry
       const asker = askerOf(url)
       if (asker === "nobody" || (asker === "person" && entry.person))
-        return asPage(async () => app(entry))
+        return asPage(async () => askedFrom(url.searchParams.get("shell"), () => app(entry)))
       if (asker === "person" || url.pathname === "/mcp") return asProgram(async () => app(entry))
       // Whole, or a part might end in the middle of what is to be hidden.
       const whole = new Request(request)
@@ -362,7 +364,9 @@ export class Machine extends DurableObject<Env> {
   private async actionsOver(db: Db): Promise<ReadonlyArray<ThroneAction>> {
     const sealer = new Sealer(() => Buffer.from(this.env.SEALING_KEY, "base64"))
     const here: Here = { machine: this.env.MACHINE, key: this.env.SEALING_KEY }
+    const docs = (this.docs = new DocStore(db, { writer: true, tight: () => this.tight() }))
     this.parts = await parts({
+      docs,
       db,
       sealer,
       here,
@@ -374,13 +378,13 @@ export class Machine extends DurableObject<Env> {
       net: this.env.AGENTS,
       browser: this.env.BROWSER,
       ...(this.own ? { own: this.own } : {}),
+      shares: this.env.SHARES,
       ...(this.env.SHELL ? { shell: await this.shellOver(db) } : {}),
       most: this.most,
       full: () => this.full(),
       actions: () => actions,
     })
     const { log, secrets } = this.parts
-    const docs = (this.docs = new DocStore(db, { writer: true, tight: () => this.tight() }))
     const jobs = (this.jobs = new Jobs({
       db,
       sealer,

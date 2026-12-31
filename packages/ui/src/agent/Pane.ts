@@ -1,4 +1,4 @@
-import { hasTerminals, offers } from "../machines/machines.ts"
+import { hasTerminals, offers, says } from "../machines/machines.ts"
 import { Html } from "effect/ui/html"
 import { ariaKeys, withKeyInBrackets } from "../domain/shortcuts.ts"
 import type { View as Drawn } from "effect/ui"
@@ -35,6 +35,7 @@ import { AskCard } from "../now/Cards.ts"
 import { Badge } from "../ui/Badge.ts"
 import { cx } from "../ui/cx.ts"
 import { ShareDialog, ShareHost } from "../share/ShareDialog.ts"
+import { SharedPage } from "../share/SharedPages.ts"
 import { PageView, type PageSaid } from "./PageView.ts"
 import { Screen } from "./Screen.ts"
 import { Segmented } from "../ui/Segmented.ts"
@@ -298,20 +299,27 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
   const selectedPage = selected && pageIdOf(selected)
   const opened = selectedPage ? pages[selectedPage] : undefined
   const share = () =>
-    selectedPage && opened && offers("GET shares")
-      ? ShareDialog(h, {
+    // A throne in the cloud shares by a link alone.
+    selectedPage && opened && says("GET shared")
+      ? opened.url === undefined &&
+        SharedPage(h, {
           key: JSON.stringify([page, selectedPage]),
-          onEmit: { Closed: () => undefined },
-          props: {
-            mode: "trigger",
-            phone: model.narrow,
-            page,
-            id: selectedPage,
-            title: opened.title,
-            address: opened.url !== undefined,
-          },
+          props: { page, id: selectedPage, title: opened.title, phone: model.narrow },
         })
-      : false
+      : selectedPage && opened && offers("GET shares")
+        ? ShareDialog(h, {
+            key: JSON.stringify([page, selectedPage]),
+            onEmit: { Closed: () => undefined },
+            props: {
+              mode: "trigger",
+              phone: model.narrow,
+              page,
+              id: selectedPage,
+              title: opened.title,
+              address: opened.url !== undefined,
+            },
+          })
+        : false
   const phone = model.narrow
   const add = addOf(model, page, o.host !== undefined && hasTerminals())
   const horizontal = !phone && horizontalOf(pane, model.atLeast1024)

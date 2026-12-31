@@ -7,6 +7,7 @@ import type { Env } from "../guard.ts"
 import { counted } from "../jobs/host.ts"
 import { isPublic } from "../public.ts"
 import { foreign } from "../settings.ts"
+import type { Begins, SharingMeter } from "../share/line.ts"
 import type { Live } from "./pages.ts"
 import type { Offer } from "../shell/link.ts"
 import { type ModelCall, modelsOf } from "./model.ts"
@@ -136,6 +137,45 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
   }
   async tellOwn(page: string, text: string): Promise<boolean> {
     return this.guard.tellOwn(page, text)
+  }
+  // Its shared pages (share/line.ts): whose they are, and how many there may be, is said here.
+  private get shares() {
+    const { SHARES } = this.env
+    if (!SHARES) throw new Error("nothing is shared here")
+    return SHARES
+  }
+  async shareMost() {
+    const meter = this.env.METER as SharingMeter | undefined
+    // A meter of before there was sharing gives none.
+    const most = await meter?.sharing?.({ machine: this.ctx.props.machine })
+    return { pages: most?.pages ?? 0, bytes: (most?.mb ?? 0) * 2 ** 20, opened: most?.opened ?? 0 }
+  }
+  async shareBegin(of: Omit<Begins, "machine" | "most">) {
+    return this.shares.begin({
+      page: of.page,
+      version: of.version,
+      title: of.title,
+      files: of.files,
+      scripts: of.scripts,
+      private: of.private === true,
+      machine: this.ctx.props.machine,
+      most: await this.shareMost(),
+    })
+  }
+  async sharePut(of: { page: string; version: string; hash: string }, bytes: Uint8Array) {
+    await this.shares.put({ ...of, machine: this.ctx.props.machine }, bytes)
+  }
+  async shareFinish(of: { page: string; version: string }) {
+    return this.shares.finish({ ...of, machine: this.ctx.props.machine })
+  }
+  async shareHide(page: string) {
+    return this.shares.hide({ page, machine: this.ctx.props.machine })
+  }
+  async shareEnd(page: string): Promise<void> {
+    await this.shares.end({ page, machine: this.ctx.props.machine })
+  }
+  async shareList() {
+    return this.shares.list(this.ctx.props.machine)
   }
 
   /** The pages that could run the shell, the newest first (shell/link.ts), and a word to one of them. */

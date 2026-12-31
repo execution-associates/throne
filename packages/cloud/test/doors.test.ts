@@ -6,6 +6,7 @@ import { fleet, start as startAgent, tool, until } from "./agent.ts"
 import { chat, make, plays, say } from "./bot.ts"
 import { type ModelRequest, requests, textOf, vars } from "./outside.ts"
 import { as, base, change, cut, onDisk, start, useMachines } from "./running.ts"
+import { placed } from "./place.ts"
 
 /** What answers for the person or allows something, with the tool that it would be: only the page and connected assistants may use these. */
 const persons: Record<string, string> = {
@@ -61,7 +62,7 @@ const decided: Record<"says" | "file" | "person" | "none", string> = {
     POST bots/:name/restart;POST bots/:name/connect;POST agents/get;POST agents/whoami;POST replies;
     POST bots/:name/chat;DELETE bot-jobs/:bot/:job;POST bot-job-schedule;POST open-file;DELETE file;
     POST export/docs;POST library/pages/:page/:id/reopen;POST library/pages/:page/:id/pin;
-    DELETE library/pages/:page/:id;POST open-page;POST page-events;
+    DELETE library/pages/:page/:id;POST open-page;POST page-events;POST share;POST unshare;POST list-shares;POST shared/ask;POST shared/end;
     POST gateway/settings/check-client-metadata;PUT gateway/settings;POST gateway/detect-auth;
     PUT gateway/servers/:id;DELETE gateway/servers/:id;POST gateway/servers/:id/connect;
     POST gateway/servers/:id/complete;POST gateway/servers/:id/disconnect;
@@ -74,7 +75,7 @@ const decided: Record<"says" | "file" | "person" | "none", string> = {
 }
 const paths = (which: keyof typeof decided) => decided[which].split(";").map((one) => one.trim())
 
-useMachines({ ...vars, SHELL: "/shell/1/" })
+useMachines({ ...vars, ...placed, SHELL: "/shell/1/" })
 const ann = as("account-ann-1", true)
 const program = as("account-ann-1")
 const bo = as("account-bo-22", true)

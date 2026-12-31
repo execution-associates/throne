@@ -18,6 +18,7 @@ import { plays } from "./bot.ts"
 import { extension, extensionId } from "../scripts/extension.ts"
 import { as, base, hosts, useMachines } from "./running.ts"
 import { release, script, vars } from "./outside.ts"
+import { bytes, placed, shown as sharedNow } from "./place.ts"
 
 const whose = { "x-test-account": "account-ann-1", "x-test-person": "1" }
 
@@ -112,6 +113,7 @@ const site = Bun.serve<{ to: string; peer?: WebSocket }>({
 useMachines({
   ...vars,
   EXTENSION: extensionId,
+  ...placed,
   SITE: `http://127.0.0.1:${site.port}`,
   PAGES: `http://127.0.0.1:${frames.port}`,
 })
@@ -270,6 +272,68 @@ document.querySelector("h1").textContent = "Seen " + n
   expect(await shown("Seen 2")).toEqual(["Seen 2", "rgb(1, 2, 3)", from, "null"])
   await page.close()
 }, 60_000)
+
+test("the person shares a page from its tab, and ends it in Connections", async () => {
+  const ann = as("account-ann-1", true)
+  const { body } = await ann.ask("POST", "/api/agents", { prompt: "another one", scratch: true })
+  const agent = String(body.address)
+  script("show the tides", [
+    { use: [["open_page", { title: "Tides", html: "<h1>High at 9</h1>" }]] },
+    "It is beside you.",
+  ])
+  await ann.ask("PUT", "/api/agents/allowed-tools", { ask: false })
+  await ann.ask("POST", `/api/terminals/${agent}/send`, { text: "show the tides" })
+  const page = await browser.newPage()
+  const wrong: unknown[] = []
+  page.on("pageerror", (error) => wrong.push(error))
+  const look = async (name: string) => {
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` })
+  }
+  await page.goto(`http://127.0.0.1:${site.port}/agent/${agent}`)
+  await shows(page, "It is beside you.")
+  const click = (label: string) =>
+    page
+      .waitForFunction(
+        (label) =>
+          [...document.querySelectorAll("button")].find(
+            (one) =>
+              (one.innerText.trim() === label || one.getAttribute("aria-label") === label) &&
+              one.checkVisibility(),
+          ),
+        { timeout: 20_000 },
+        label,
+      )
+      .then((one) => (one as ElementHandle<HTMLButtonElement>).click())
+  await click("Share")
+  await shows(page, "Anybody who has the link will see this page, as it is now.")
+  await Bun.sleep(500)
+  await look("share-asks")
+  await click("Share this page")
+  await shows(page, "Opened 12 times, 3 of them today.")
+  await Bun.sleep(300)
+  await look("share-shown")
+  const [one] = [...sharedNow.values()]
+  expect(one).toMatchObject({ title: "Tides" })
+  expect(bytes.get(one!.files[0]!.hash)).toBe("<h1>High at 9</h1>")
+  await click("Close")
+  await page.setViewport({ width: 390, height: 780 })
+  await click("Tides")
+  await click("Shared")
+  await shows(page, "Share it as it is now")
+  await Bun.sleep(700)
+  await look("share-phone")
+  await page.setViewport({ width: 1300, height: 850 })
+  await page.goto(`http://127.0.0.1:${site.port}/connections/throne/shared-pages`)
+  await shows(page, "Opened 12 times")
+  await Bun.sleep(300)
+  await look("share-settings")
+  await click("End Tides")
+  await shows(page, "Nothing is shared.")
+  expect(sharedNow.size).toBe(0)
+  await ann.ask("PUT", "/api/agents/allowed-tools", { ask: true })
+  expect(wrong).toEqual([])
+  await page.close()
+}, 90_000)
 
 test("the page offers what a machine in the cloud can do, and nothing of what it cannot", async () => {
   const page = await browser.newPage()

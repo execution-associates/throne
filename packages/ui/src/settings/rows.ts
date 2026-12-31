@@ -164,6 +164,10 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     needs: "GET browser",
   },
   {
+    ...page("connections", "shared-pages", "Shared pages", ["Link", "End it"]),
+    needs: "GET shared",
+  },
+  {
     ...page("connections", "own-chrome", "Your own Chrome", ["Extension"]),
     needs: "GET own-chrome",
   },

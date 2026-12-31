@@ -5,6 +5,7 @@ import { accountOf, machineUrl, openUrl } from "../src/address.ts"
 import { times } from "../src/browser/browser.ts"
 import { outside } from "../src/shell/relay.ts"
 import type { Asked, ModelQueue, Spent } from "../src/agents/model.ts"
+import type { Begins, PageOf, Shared, Shares, Version } from "../src/share/line.ts"
 import type { OwnTerms } from "../src/limits.ts"
 import { Net as Real } from "../src/jobs/host.ts"
 import { reached } from "./reached.ts"
@@ -72,6 +73,7 @@ interface Env {
   readonly TCP?: string
   /** Where its browsers are, and how long they last (browser.test.ts). */
   readonly CHROME?: string
+  readonly SHARED?: string
   readonly TIMES?: string
 }
 /** An external queue the test releases one call at a time. */
@@ -223,6 +225,9 @@ export class TestMeter extends WorkerEntrypoint<Env> {
   async browsed(of: object) {
     await this.tell("browsed", of)
   }
+  async sharing() {
+    return this.env.SHARED ? { pages: 2, mb: 20, opened: 100 } : null
+  }
   async limited(of: object) {
     await this.tell("limited", of)
   }
@@ -244,6 +249,38 @@ export class PlainMeter extends WorkerEntrypoint<Env> {
   spent() {}
 }
 
+/** Stands for what shows shared pages: the test keeps them (shares.test.ts). */
+export class TestShares extends WorkerEntrypoint<Env> implements Shares {
+  private async ask<A>(what: string, body: unknown): Promise<A> {
+    const got = await fetch(`${this.env.SHARED}/${what}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    })
+    if (!got.ok) throw new Error("the place for shared pages is down")
+    return (await got.json()) as A
+  }
+  begin(of: Begins) {
+    return this.ask<Awaited<ReturnType<Shares["begin"]>>>("begin", of)
+  }
+  async put(of: Version & { hash: string }, bytes: Uint8Array) {
+    await this.ask("put", { ...of, text: new TextDecoder().decode(bytes) })
+  }
+  finish(of: Version) {
+    return this.ask<Awaited<ReturnType<Shares["finish"]>>>("finish", of)
+  }
+  hide(of: PageOf) {
+    return this.ask<Shared | null>("hide", of)
+  }
+  async end(of: PageOf) {
+    await this.ask("end", of)
+  }
+  list(machine: string) {
+    return this.ask<Shared[]>("list", { machine })
+  }
+  async forget(machine: string) {
+    await this.ask("forget", { machine })
+  }
+}
 /** Stands for Browser Run: each browser is a Chrome of the test's. */
 export class TestBrowsers extends WorkerEntrypoint<Env> {
   private ask(what: string): Promise<Response> {

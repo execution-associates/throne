@@ -125,6 +125,9 @@ export interface AgentsDeps {
   readonly browser: boolean
   /** The person's own Chrome, where the deployment has the extension for it (browser/own.ts). */
   readonly own?: Own
+  /** Whether a page can be shared by a link, and what an answer to an ask does before its asker hears it. */
+  readonly shares: boolean
+  readonly answered: (ask: string) => Promise<void>
   readonly keepPicture: (bytes: Uint8Array) => Promise<string>
   /** What the connected apps give the agent at an address (apps/tools.ts); "" for any agent. */
   readonly apps: (address: string, bot?: string) => Promise<ReadonlyArray<Tool>>
@@ -319,6 +322,7 @@ export class Agents {
       shell: deps.shell !== undefined,
       browser: deps.browser ? "cloud" : undefined,
       own: deps.own !== undefined,
+      shares: deps.shares,
       wrote: (session) => {
         const agent = core.agentOf(session)
         if (agent) void deps.shell?.wrote(agent).catch(() => undefined)
@@ -359,7 +363,12 @@ export class Agents {
       refused: async () => (mayAnswer() ? undefined : onlyThem),
       changed: (ask) => {
         deps.hold(this.prompts.settled(ask).catch(() => undefined))
-        this.delivery.kick()
+        deps.hold(
+          deps
+            .answered(ask.id)
+            .catch((error: unknown) => console.error("an answer is not done:", String(error)))
+            .then(() => this.delivery.kick()),
+        )
         this.moved()
         // An open page shows it at once.
         const frame = `event: ask\ndata: ${JSON.stringify({ ask })}\n\n`
@@ -1125,7 +1134,7 @@ export class Agents {
     const bot = one?.labels["throne.bot"]
     return bot === undefined ? (one ? `${titleOf(one)} (${address})` : address) : `the bot ${bot}`
   }
-  private asker(address: string) {
+  asker(address: string) {
     const terminal = this.core.fleet().terminals.find((one) => one.address === address)
     const session = this.core.sessionAt(address)
     return {

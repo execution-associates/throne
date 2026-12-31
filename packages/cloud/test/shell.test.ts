@@ -36,6 +36,10 @@ const signedIn = (request: Request) => ({
 })
 /** How long a page's shell takes to be let in. */
 let late = 0
+/** While set, no shell is let in until a terminal was asked for, and a second after that. */
+let kept: ReturnType<typeof Promise.withResolvers<void>> | undefined
+/** How many shells had been let in as that terminal was asked for. */
+let askedFirst = -1
 /** A reload can drop the page before it answers, with or without the guard hearing of the close. */
 let probing: { phone: string; pause: (peer: WebSocket) => void } | undefined
 /** Whether the site has the machine locked: it lets nobody in, and says why. */
@@ -88,7 +92,11 @@ const site = Bun.serve<Peer>({
     if (pathname === "/api/cloud/touch") return Response.json({ open: true })
     if (pathname.startsWith("/api/link/")) return Response.json({ machines: [] }, { status: 404 })
     if (process.env.SAY && pathname === "/ws/term") console.log("term", search)
-    if (pathname === "/ws/shell") await Bun.sleep(late)
+    if (pathname === "/ws/shell") await (kept?.promise ?? Bun.sleep(late))
+    if (kept && pathname === "/api/terminals" && request.method === "POST") {
+      askedFirst = joined
+      setTimeout(kept.resolve, 1000)
+    }
     if (pathname.startsWith("/ws/"))
       return server.upgrade(request, {
         data: { to: `${base.replace("http", "ws")}${pathname}${search}`, who, early: [] },
@@ -290,7 +298,8 @@ const opened = async (path = "/agents"): Promise<Page> => {
   page.on("pageerror", (error) => wrong.push(String(error)))
   page.on("console", (one) => {
     const text = one.text().slice(0, 300)
-    if (text.startsWith("shell:")) lines.push(`${new Date().toISOString().slice(14, 23)} ${text}`)
+    if (text.startsWith("shell:") || one.type() === "error")
+      lines.push(`${new Date().toISOString().slice(14, 23)} ${text}`)
     if (process.env.SAY) console.log("page:", text)
   })
   await page.evaluateOnNewDocument(() => {
@@ -342,7 +351,7 @@ const shows = (page: Page, what: RegExp, ms = startMs) =>
   }, ms).catch(async () => {
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/stuck.png` })
     throw new Error(
-      `the screen never showed ${what}:\n${await screen(page)}\n${await page.evaluate(() => document.body.innerText)}`,
+      `the screen never showed ${what}:\n${await screen(page)}\n${await page.evaluate(() => document.body.innerText)}\n${[...wrong, ...lines.slice(-30)].join("\n")}`,
     )
   })
 const terminals = async (who = ann) =>
@@ -1752,6 +1761,45 @@ test("a bot has the shell as an agent has: its terminal is a tab beside its chat
   expect(mine).toBeDefined()
   await tool(ann, "delete_bot", { name: "harbor" })
   await until(async () => !(await terminals()).some((one: any) => one.address === mine.address))
+}, 240_000)
+
+test("a terminal asked for before this page has offered its shell waits for it, not another browser", async () => {
+  const hal = as("account-hal-88888", true)
+  const at = `http://127.0.0.1:${site.port}`
+  const other = await puppeteer.launch({
+    executablePath: browser.process()!.spawnfile,
+    userDataDir: mkdtempSync(join(tmpdir(), "throne-shell-late-")),
+    args: ["--no-sandbox"],
+  })
+  try {
+    const cookie = { name: "as", value: "account-hal-88888", url: at }
+    const desk = await browser.newPage()
+    await desk.setCookie(cookie)
+    let before = joined
+    await desk.goto(`${at}/open/`)
+    await until(async () => joined > before)
+    const phone = await other.newPage()
+    await phone.setUserAgent({
+      userAgent:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1",
+    })
+    await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await phone.setCookie(cookie)
+    kept = Promise.withResolvers<void>()
+    before = joined
+    await phone.goto(`${at}/open/#/agents`)
+    await press(phone, "New terminal")
+    await press(phone, "Open terminal")
+    await until(async () => (await terminals(hal)).length > 0, startMs)
+    expect(askedFirst).toBe(before)
+    expect((await terminals(hal)).map((one: any) => one.address)).toEqual(["browser-iphone/t1"])
+    await desk.close()
+    await phone.close()
+  } finally {
+    kept?.resolve()
+    kept = undefined
+    await other.close()
+  }
 }, 240_000)
 
 test("a terminal comes in the browser where it was asked for, and one that sleeps is passed over", async () => {
