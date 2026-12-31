@@ -1231,7 +1231,7 @@ const ChatGroup = (
     .children(
       h.button
         .class(
-          "claude-chatgroup mx-row flex min-h-row cursor-pointer items-center gap-2 rounded-control pl-6 text-13 text-ink hover:bg-hover",
+          "claude-chatgroup mx-row flex min-h-row cursor-pointer items-center gap-1 rounded-control pl-8 text-13 text-ink hover:bg-hover",
         )
         .attr("type", "button")
         .attr("aria-expanded", open ? "true" : "false")
