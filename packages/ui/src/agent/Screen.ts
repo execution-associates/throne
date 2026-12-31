@@ -51,6 +51,8 @@ const Dock = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
       blocked: terminal.status?.state === "blocked",
       files: files.some((one) => one.state === "sending") ? "uploading" : files.length,
       ownSend,
+      // The recorder it is given reaches this machine's throne alone.
+      voice: terminal.program === "claude" && !terminal.address.includes("/"),
     },
     onEmit: {
       Edited: ({ value }) => AppMessage.UpdatedDraft({ key, value }),

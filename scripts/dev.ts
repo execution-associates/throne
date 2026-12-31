@@ -19,6 +19,10 @@
 // production's. herdr-core is still production's, so the agents and terminals
 // are real.
 //
+// `bun run dev --server --tap` runs this checkout's tap (`throne tap`) as well,
+// for a change to it: agents started from this page go out through it, and
+// this server hands it the secrets to mask. They lose it when this run ends.
+//
 // Vite runs in a sandbox of its own (isb.dev-web.yaml), as that sandbox's
 // `command:` under a FOREGROUND `isb up`, so the sandbox lives exactly as long
 // as this run: isb stops it when Vite exits, on a signal, or when whoever
@@ -174,17 +178,19 @@ const prepareData = async (): Promise<Record<string, string>> => {
 main(async () => {
   if (!Bun.which("tailscale")) fail("dev: tailscale is required")
   let withServer = env.THRONE_DEV_SERVER ?? ""
+  let withTap = false
   for (const arg of process.argv.slice(2)) {
     if (arg === "--server") withServer = "1"
     else if (arg === "--own-data") ownData = true
+    else if (arg === "--tap") withTap = true
     else
       fail(
-        `dev: unknown argument ${arg} (--server runs the server with hot reload too, --own-data runs it on data of its own)`,
+        `dev: unknown argument ${arg} (--server runs the server with hot reload too, --own-data runs it on data of its own, --tap runs its tap)`,
         2,
       )
   }
   if (withServer === "0") withServer = ""
-  if (ownData) withServer = "1"
+  if (ownData || withTap) withServer = "1"
   const share = (name: string) => {
     const path = join(root, "packages/share/dist", name)
     return existsSync(path) && statSync(path).size > 0
@@ -236,6 +242,17 @@ main(async () => {
       THRONE_RUNNER: "0",
       THRONE_DEV_MOD_DIR: join(root, "mod"),
     })
+    delete serverEnv.THRONE_TAP_DIR
+    if (withTap) {
+      const tapPort = freePort(18380, 18480) ?? fail("dev: no free loopback port for the tap")
+      const dir = join(root, ".dev/tap")
+      mkdirSync(dir, { recursive: true, mode: 0o700 })
+      serverEnv.THRONE_TAP_DIR = dir
+      const tapEnv = { ...serverEnv, THRONE_TAP_PORT: String(tapPort) }
+      // It is what others go out through: never through production's itself.
+      for (const name of ["HTTPS_PROXY", "https_proxy"]) delete tapEnv[name as keyof typeof tapEnv]
+      child(["bun", "packages/server/src/cli.ts", "tap"], { env: tapEnv, prefix: "tap: " })
+    }
     const server = child(["bun", "--watch", "packages/server/src/main.ts"], {
       env: serverEnv,
       prefix: "server: ",

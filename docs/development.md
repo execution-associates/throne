@@ -2018,6 +2018,27 @@ for inherited defaults under the archive id, independent of address reuse.
 Resuming restores that selection to the new terminal. Deleting an agent, bot
 or archive clears its own saved access.
 
+## Claude Code voice input
+
+What throne starts in a local terminal has `~/.throne/mic/bin` first on `PATH`. A shell
+keeps its own `PATH`: a `claude` typed there is a function that adds the folder for it alone.
+Claude Code probes `arecord` there. When it records, the shim streams `GET /api/mic`
+from this server's local listener using `THRONE_MIC_URL` and `HC_TERMINAL_ID`.
+Other invocations fall through to the system recorder. Restart an existing agent to pick up the shim.
+
+The last interactive viewer to type in that terminal gets a `mic` notice over
+`/ws/term`. Only that viewer can answer for the recording ID. While the browser
+asks permission, the server feeds silence for up to a minute. Live `audio` frames
+carry base64 mono 16 kHz signed 16-bit little-endian PCM. Throne forwards the bytes
+without saving them. Closing either end stops the stream.
+
+The browser records only within 3 seconds of a key pressed in that pane. Anything on the
+machine may ask, so once a machine can have several people, one's agent could ask for the
+microphone of another who just typed: the page has to ask that person first then.
+
+It does not work for agents on other machines, or for agents with an account of
+their own (`THRONE_AGENT_MACHINE`): neither reaches the local listener.
+
 ## Working on it
 
 Installs, checks, tests and builds run in this directory's isb sandbox
@@ -2056,6 +2077,7 @@ bun run build      # the UI, then one binary with the UI inside: dist/throne, an
 bun run dev        # the UI with hot reload at https://<tailnet name>:<port>/, talking to the throne on 127.0.0.1:8390
 bun run dev --server       # the same, plus this checkout's server with hot reload (bun --watch)
 bun run dev --own-data     # --server on a database of this checkout's own, with samples in it
+bun run dev --server --tap # --server with this checkout's tap, which agents started there use until the run ends
 bun run plan       # what a deploy would change
 bun run deploy     # install what dist/ holds; the host restarts what changed
 bun run deploy:script  # build in the sandbox (checks first unless verified), then deploy
@@ -3055,6 +3077,7 @@ What it covers and what it does not:
 | `THRONE_THEMES_DIR`     | the person's own themes (default `$XDG_CONFIG_HOME/throne/themes`, i.e. `~/.config/throne/themes`)                                                                                                              |
 | `THRONE_TAP`            | `0`: Claude Code agents and bots start without the tap, even while it runs (their Chats then show each reply once it is whole, and network secrets are not added)                                               |
 | `THRONE_TAP_PORT`       | `throne tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                          |
+| `THRONE_TAP_DIR`        | where the tap keeps its socket and certificates (default `tap` in the state folder). Only `bun run dev --tap` sets it, and that server then hands its tap the secrets                                           |
 | `THRONE_RUNNER`         | `0` for a throne beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                                  |
 | `THRONE_OWN_DATA_SINCE` | when the data of a dev server with its own was made (ms): it writes docs and leaves the home folder's themes alone. Only `bun run dev --own-data` sets it                                                       |
 | `THRONE_UI_DIR`         | serve the UI from a folder; a release binary carries it inside                                                                                                                                                  |

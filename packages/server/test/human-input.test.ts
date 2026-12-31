@@ -117,3 +117,12 @@ test("a dialog key counts as activity only and another viewer cannot finish a te
   input.keys("t1", Buffer.from("\r"), 2, true)
   expect(input.read("t1").typing).toBe(true)
 })
+
+test("only actual keys choose a viewer, even with a terminal reply in the same millisecond", () => {
+  const input = new HumanInput(() => 1)
+  expect(input.keys("t1", Buffer.from(" "), 1)).toBe(true)
+  expect(input.keys("t1", Buffer.from("\x1b[1;3R"), 2)).toBe(false)
+  expect(input.keys("t1", Buffer.from("\x1b]11;"), 2)).toBe(false)
+  expect(input.keys("t1", Buffer.from("rgb:00/00/00\x07"), 2)).toBe(false)
+  expect(input.keys("t1", Buffer.from(" "), 2)).toBe(true)
+})

@@ -25,6 +25,8 @@ import {
 /** Held this long a key begins to repeat, and then this often. */
 const repeatAfterMs = 400
 const repeatEveryMs = 70
+/** A press of the microphone shorter than this is a tap. */
+const tapMs = 400
 
 const Modifier = Schema.Literals(["ctrl", "alt", "shift"])
 type Modifier = typeof Modifier.Type
@@ -36,6 +38,7 @@ export const TouchDockMessage = UiSchema.TaggedEnum({
   SpentModifiers: {},
   ToggledFull: {},
   ChangedTyping: { on: Schema.Boolean },
+  ChangedTalking: { on: Schema.Boolean },
   Typed: { value: Schema.String },
   Submitted: {},
   TookText: {},
@@ -58,6 +61,7 @@ export const TouchDockEvents = UiSchema.TaggedEnum({
 type DockReport =
   | { readonly spent: true }
   | { readonly typing: boolean }
+  | { readonly talking: boolean }
   | { readonly key: DockKeyId }
 
 /**
@@ -78,7 +82,24 @@ export const DockPresses = Mount.makeStream(
             const withdraw = offerDock(address, {
               spent: () => report({ spent: true }),
               typing: (on) => report({ typing: on }),
+              talking: (on) => {
+                talking = on
+                report({ talking: on })
+              },
             })
+            // Held, it records until it is let go; tapped, until it is tapped again.
+            let talking = false
+            let heldSince: number | undefined
+            const talk = (on: boolean) =>
+              terminalAt(address)?.talk(on, () => node.dataset["blocked"] !== "true")
+            const isTalk = (event: Event) =>
+              event.target instanceof Element && event.target.closest("[data-dock-talk]") !== null
+            const letGo = (event: Event) => {
+              if (heldSince === undefined) return
+              const tapped = event.type === "pointerup" && performance.now() - heldSince < tapMs
+              heldSince = undefined
+              if (!tapped) talk(false)
+            }
             let timer: ReturnType<typeof setTimeout> | undefined
             const stop = () => {
               clearTimeout(timer)
@@ -95,6 +116,11 @@ export const DockPresses = Mount.makeStream(
             const repeats = (id: DockKeyId) => "repeats" in dockKeys[id]
             const onDown = (event: PointerEvent) => {
               stop()
+              if (isTalk(event) && event.isTrusted && event.button === 0) {
+                if (talking) return talk(false)
+                heldSince = performance.now()
+                return talk(true)
+              }
               const id = keyOf(event)
               if (id === undefined || !repeats(id) || event.button !== 0) return
               report({ key: id })
@@ -108,6 +134,11 @@ export const DockPresses = Mount.makeStream(
               if (event.target instanceof Element && event.target.closest("[data-dock-type]")) {
                 const on = node.dataset["typing"] !== "true"
                 terminalAt(address)?.typing(on)
+                return
+              }
+              // Pressed by no finger: a screen reader's press, the keyboard's.
+              if (isTalk(event)) {
+                if (event.isTrusted && event.detail === 0) talk(!talking)
                 return
               }
               const id = keyOf(event)
@@ -129,15 +160,22 @@ export const DockPresses = Mount.makeStream(
                 event.preventDefault()
             }
             node.addEventListener("contextmenu", onMenu)
-            for (const kind of ends) window.addEventListener(kind, stop)
+            for (const kind of ends) {
+              window.addEventListener(kind, stop)
+              window.addEventListener(kind, letGo)
+            }
             return () => {
               stop()
+              if (talking) talk(false)
               withdraw()
               node.removeEventListener("pointerdown", onDown)
               node.removeEventListener("click", onClick)
               node.removeEventListener("mousedown", onMouseDown)
               node.removeEventListener("contextmenu", onMenu)
-              for (const kind of ends) window.removeEventListener(kind, stop)
+              for (const kind of ends) {
+                window.removeEventListener(kind, stop)
+                window.removeEventListener(kind, letGo)
+              }
             }
           }),
           (end) => Effect.sync(end),
@@ -209,6 +247,8 @@ const TouchDockModel = Schema.Struct({
   full: Schema.Boolean,
   /** The phone's keyboard types straight into the program. */
   typing: Schema.Boolean,
+  /** The microphone's button holds Space. */
+  talking: Schema.Boolean,
   /** The terminal's stream was not there to take the text. */
   /** Why the last text did not go; empty when it did. */
   missed: Schema.String,
@@ -259,6 +299,8 @@ export const TouchDock = Html.component({
     files: Schema.Union([Schema.Number, Schema.Literal("uploading")]),
     /** The caller sends it (`Sent`), checked, as a dialog may be open; else it goes on the terminal's stream. */
     ownSend: Schema.Boolean,
+    /** Claude Code runs in it here, whose voice input listens while Space is held. */
+    voice: Schema.Boolean,
   }),
   model: TouchDockModel,
   message: TouchDockMessage,
@@ -270,6 +312,7 @@ export const TouchDock = Html.component({
     shift: "off" as const,
     full: false,
     typing: false,
+    talking: false,
     missed: "",
     text: null,
     copied: false,
@@ -308,6 +351,7 @@ export const TouchDock = Html.component({
     },
     ToggledFull: ($) => $.evolve({ full: !$.model.full }),
     ChangedTyping: ($, { on }) => $.evolve({ typing: on }),
+    ChangedTalking: ($, { on }) => $.evolve({ talking: on }),
     Typed: ($, { value }) => $.evolve({ missed: "" }).emit(TouchDockEvents.Edited({ value })),
     Submitted: ($) => {
       const { address, text, blocked, ownSend, files } = $.props
@@ -382,6 +426,7 @@ export const TouchDock = Html.component({
       .attr("role", "group")
       .attr("aria-label", "Terminal keys")
       .attr("data-typing", model.typing ? "true" : "false")
+      .attr("data-blocked", blocked ? "true" : "false")
       .onMount(
         DockPresses({ address }).pipe(
           Mount.map((report) =>
@@ -389,7 +434,9 @@ export const TouchDock = Html.component({
               ? M.Pressed({ key: report.key })
               : "typing" in report
                 ? M.ChangedTyping({ on: report.typing })
-                : M.SpentModifiers(),
+                : "talking" in report
+                  ? M.ChangedTalking({ on: report.talking })
+                  : M.SpentModifiers(),
           ),
         ),
       )
@@ -438,6 +485,16 @@ export const TouchDock = Html.component({
               .attr("enterkeyhint", "enter")
               .value(draft)
               .on("input", ({ value }) => M.Typed({ value })),
+            h.props.voice &&
+              h.button
+                .key("talk")
+                .class(buttonClass("icon", model.talking), "dock-talk min-h-touch touch-none")
+                .attr("type", "button")
+                .attr("data-dock-talk", "")
+                .attr("aria-pressed", model.talking ? "true" : "false")
+                .attr("aria-label", "Talk: hold, or tap to start and stop")
+                .disabled(blocked)
+                .children(Icon(h, "microphone")),
             Button(h, {
               kind: "primary",
               hook: "dock-send min-h-touch",

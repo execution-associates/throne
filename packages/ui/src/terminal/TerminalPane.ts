@@ -21,6 +21,7 @@ import { createTerminal } from "./createTerminal.ts"
 import { installKittyPlaceholders } from "./kittyPlaceholders.ts"
 import { installKittyPlacementTracking } from "./kittyPlacements.ts"
 import { pixelsAfter, toToldPixels } from "./mousePixels.ts"
+import { pageMicrophone } from "./microphone.ts"
 import { openLink } from "./links.ts"
 import {
   afterKey,
@@ -97,9 +98,16 @@ export const xtermColours = (painting: Painting) => ({
 
 /** What an attach stream reports: it is flowing, it dropped and is being rejoined, or it is over. */
 export type StreamReport =
+  | { readonly state: "microphone"; readonly status: string }
   | { readonly state: "live" }
   | { readonly state: "reconnecting"; readonly why?: string }
   | { readonly state: "ended"; readonly reason: string }
+
+/** How often a key held on a keyboard repeats. */
+const spaceEveryMs = 40
+/** Space held this long, and nothing asked for the microphone: the agent has no voice input. */
+const unheardMs = 2500
+const unheard = "It isn't listening. An agent started before voice was turned on needs a restart."
 
 /** Close reasons that say the stream dropped while the terminal lives on. */
 const dropped = new Set(["disconnected", "restarted", "herdr-core is not connected"])
@@ -395,6 +403,32 @@ export const AttachTerminal = Mount.makeStream(
             for (const kind of ["wheel", "touchstart", "keydown"])
               node.addEventListener(kind, claim, { capture: true, passive: true })
 
+            const mic = pageMicrophone.attach({
+              send: control,
+              buffered: () =>
+                socket && "bufferedAmount" in socket ? Number(socket.bufferedAmount) : 0,
+              show: (status) => {
+                report({ state: "microphone", status })
+                // Refused, or not to be had: Space would only be typed.
+                if (status && status !== "Recording" && status !== "Starting microphone") hush()
+              },
+            })
+            // Space held down by the dock's microphone, as a keyboard's own repeats do it.
+            let talking: ReturnType<typeof setInterval> | undefined
+            /** Claude Code asked for the microphone since. */
+            let listening = false
+            const hush = () => {
+              if (talking === undefined) return
+              clearInterval(talking)
+              talking = undefined
+              dockAt(current?.address)?.talking(false)
+            }
+            const gesture = (event: Event) => {
+              if (!watching && socket?.readyState === WebSocket.OPEN && !isLocal(current?.address))
+                mic.input(event)
+            }
+            const gestures = ["keydown", "beforeinput", "input"]
+            for (const kind of gestures) node.addEventListener(kind, gesture, true)
             const layout = () => {
               const screen = node.querySelector<HTMLElement>(".xterm")
               if (!watching) {
@@ -474,6 +508,7 @@ export const AttachTerminal = Mount.makeStream(
                 if (again) {
                   // Another came meanwhile, or this pane is gone.
                   if (socket !== previous) return next.close()
+                  mic.reset()
                   socket = next
                   previous?.close()
                 } else if (next !== socket) return
@@ -494,6 +529,12 @@ export const AttachTerminal = Mount.makeStream(
                 if (typeof event.data === "string") {
                   const notice = JSON.parse(event.data) as TerminalNotice
                   if (notice.type === "closed") reason = notice.reason
+                  if (notice.type === "mic" && !watching && !isLocal(args.address)) {
+                    if (notice.on) listening = true
+                    // It ended by itself, as after a silence.
+                    else if (listening) hush()
+                    mic.notice(notice)
+                  }
                   return
                 }
                 settled()
@@ -502,6 +543,8 @@ export const AttachTerminal = Mount.makeStream(
               next.onclose = () => {
                 if (next !== socket) return
                 socket = undefined
+                hush()
+                mic.reset()
                 takesKeys(false)
                 clearTimeout(settle)
                 const why = reason !== undefined && passes(reason) ? reason : undefined
@@ -611,6 +654,32 @@ export const AttachTerminal = Mount.makeStream(
                 // At once, so that no line is left at the prompt for the next to be joined to.
                 return reach.press("Enter", noModifiers)
               },
+              talk: (on, may) => {
+                hush()
+                if (!on || isLocal(current?.address)) return
+                const space = () => term.input(" ", true)
+                if (may?.() === false || !asDock(space)) return
+                mic.press()
+                listening = false
+                const since = performance.now()
+                talking = setInterval(() => {
+                  if (document.hidden || may?.() === false) return hush()
+                  if (!listening && performance.now() - since > unheardMs) {
+                    hush()
+                    mic.reset()
+                    report({ state: "microphone", status: unheard })
+                    return
+                  }
+                  mic.held()
+                  pressing = true
+                  try {
+                    space()
+                  } finally {
+                    pressing = false
+                  }
+                }, spaceEveryMs)
+                dockAt(current?.address)?.talking(true)
+              },
               typing: (on) => {
                 const field = term.textarea
                 if (!field) return
@@ -662,6 +731,8 @@ export const AttachTerminal = Mount.makeStream(
               if (!moved && !watching && args.cols > 0 && !given.has(args.cols))
                 found = { cols: args.cols, rows: args.rows }
               if (same) return
+              hush()
+              mic.reset()
               watching = args.watching
               if (moved) {
                 opened = false
@@ -761,6 +832,9 @@ export const AttachTerminal = Mount.makeStream(
               connect,
               dispose: () => {
                 withdraw?.()
+                for (const kind of gestures) node.removeEventListener(kind, gesture, true)
+                hush()
+                mic.reset()
                 observer.disconnect()
                 clearTimeout(sliding)
                 for (const kind of ["wheel", "touchstart", "keydown"])
@@ -834,6 +908,7 @@ const typingElsewhere = (node: HTMLElement): boolean => {
 
 export const TerminalPaneMessage = UiSchema.TaggedEnum({
   JoinedStream: {},
+  Microphone: { status: Schema.String },
   LostStream: { why: Schema.String },
   EndedStream: { reason: Schema.String },
   TriedAgain: {},
@@ -853,6 +928,7 @@ const TerminalPaneProps = Schema.Struct({
 })
 
 const TerminalPaneModel = Schema.Struct({
+  microphone: Schema.String,
   stream: Schema.Literals(["joining", "live", "reconnecting", "ended"]),
   reason: Schema.String,
   /** How often the person had it tried again. */
@@ -870,8 +946,9 @@ export const TerminalPane = Html.component({
   model: TerminalPaneModel,
   message: TerminalPaneMessage,
 }).make({
-  init: ($) => $.set({ stream: "joining", reason: "", round: 0 }),
+  init: ($) => $.set({ stream: "joining", reason: "", round: 0, microphone: "" }),
   update: {
+    Microphone: ($, { status }) => $.evolve({ microphone: status }),
     JoinedStream: ($) => $.evolve({ stream: "live" }),
     LostStream: ($, { why }) => $.evolve({ stream: "reconnecting", reason: why }),
     EndedStream: ($, { reason }) => $.evolve({ stream: "ended", reason }),
@@ -899,14 +976,32 @@ export const TerminalPane = Html.component({
               round: model.round,
             }).pipe(
               Mount.map((report) =>
-                report.state === "live"
-                  ? TerminalPaneMessage.JoinedStream()
-                  : report.state === "reconnecting"
-                    ? TerminalPaneMessage.LostStream({ why: report.why ?? "" })
-                    : TerminalPaneMessage.EndedStream({ reason: report.reason }),
+                report.state === "microphone"
+                  ? TerminalPaneMessage.Microphone({ status: report.status })
+                  : report.state === "live"
+                    ? TerminalPaneMessage.JoinedStream()
+                    : report.state === "reconnecting"
+                      ? TerminalPaneMessage.LostStream({ why: report.why ?? "" })
+                      : TerminalPaneMessage.EndedStream({ reason: report.reason }),
               ),
             ),
           ),
+        !h.props.watching &&
+          h.div
+            .class(
+              "pointer-events-none absolute top-2 right-4 z-10",
+              model.microphone
+                ? "xterm-note rounded-control border border-line bg-surface-deep px-2 py-1 text-12 text-muted"
+                : "sr-only",
+            )
+            .attr("role", "status")
+            .children(
+              model.microphone === "Recording" &&
+                h.span.class(
+                  "mr-1 inline-block size-2 rounded-full bg-accent motion-safe:animate-pulse",
+                ),
+              model.microphone,
+            ),
         model.stream === "reconnecting" &&
           h.div
             .class(

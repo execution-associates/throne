@@ -145,6 +145,8 @@ export interface TerminalReach {
   readonly press: (key: string, held: Modifiers) => boolean
   /** Pastes the text, then presses Enter; false when it could not go. */
   readonly submit: (text: string) => boolean
+  /** Holds Space down, as Claude Code's voice input asks, or lets it go; `may` is asked before each. */
+  readonly talk: (on: boolean, may?: () => boolean) => void
   /** The on-screen keyboard types into it, or goes. Only inside a tap does a phone show it. */
   readonly typing: (on: boolean) => void
   /** Held for what the keyboard types into it next. */
@@ -159,6 +161,7 @@ export interface TerminalReach {
 export interface DockEars {
   /** A typed character took what was held. */
   readonly spent: () => void
+  readonly talking: (on: boolean) => void
   readonly typing: (on: boolean) => void
 }
 
