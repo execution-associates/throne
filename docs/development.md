@@ -2580,7 +2580,10 @@ or a socket does not answer, all of it is put back, also after a reboot in the m
 so. Restarting the cores keeps terminals, whose programs are held by processes of their own.
 Nothing waits for the core of `agents`: it restarts in a unit of its own with 30 seconds. What
 is kept to go back stays until every step of going back has worked, and is tried again. While
-the database is not back, Throne stays stopped. A release without herdr-core is passed over.
+the database is not back, Throne stays stopped. While an update is half done, Throne and its
+gateway start only once the updater makes `/run/throne-update-go`, so never by themselves after
+a reboot. A socket that will not start means a program of `agents` has its port: all of theirs
+are ended and it is started once more. A release without herdr-core is passed over.
 Bun is not updated. A two-user install made before this has no updater: install it anew.
 
 The updater on a machine is the old release's, so **every later release must keep**:

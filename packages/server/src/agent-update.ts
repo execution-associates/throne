@@ -30,6 +30,7 @@ import {
   bin,
   type LayoutFile,
   updateFolder,
+  updateGo,
   updateState,
 } from "./agent-layout.ts"
 import { releaseBuild, stable, upgrades } from "./throne-updates.ts"
@@ -216,6 +217,31 @@ function pause(uid: string): () => void {
   }
 }
 
+/** `start`, and should it fail, once more after `clear`. */
+export function orAfter(start: () => void, clear: () => void) {
+  try {
+    start()
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error)
+    clear()
+    start()
+  }
+}
+
+/** Every process of an account at once, by the kernel: a fork can't slip between. */
+function endAll(name: string) {
+  const [uid, gid] = [account(name), run(["id", "-g", name])]
+  tried([
+    "setpriv",
+    `--reuid=${uid}`,
+    `--regid=${gid}`,
+    "--clear-groups",
+    "sh",
+    "-c",
+    "kill -KILL -1",
+  ])
+}
+
 /** Puts a set of root's files in place of another and brings the units to match. */
 function apply(before: Map<string, string>, after: LayoutFile[]) {
   const changed = new Set(
@@ -237,9 +263,16 @@ function apply(before: Map<string, string>, after: LayoutFile[]) {
     try {
       // systemd won't start a socket whose service runs, and a connection that
       // waits would start it again: each pair stops together.
-      systemctl("stop", ...sockets.flatMap((one) => [one, one.replace(".socket", ".service")]))
-      systemctl("enable", ...sockets)
-      systemctl("start", ...sockets)
+      const pairs = sockets.flatMap((one) => [one, one.replace(".socket", ".service")])
+      orAfter(
+        () => {
+          systemctl("stop", ...pairs)
+          systemctl("enable", ...sockets)
+          systemctl("start", ...sockets)
+        },
+        // One of theirs outran the pause and has the port: all of theirs end.
+        () => endAll("agents"),
+      )
     } finally {
       resume()
     }
@@ -373,6 +406,15 @@ function dumpDatabase() {
     closeSync(fd)
   }
 }
+/** Ubuntu's unit does not restart Postgres by itself, as after a full disk. */
+function startPostgres() {
+  const up = () => tried(postgres("psql", "-XAtq", "-c", "SELECT 1")).ok
+  if (up()) return
+  systemctl("restart", "postgresql.service")
+  for (let i = 0; i < 60; i++, Bun.sleepSync(1000)) if (up()) return
+  throw new Error("Postgres does not answer.")
+}
+
 /** Into a second database, which takes the live one's name only when it is whole. */
 function restoreDatabase() {
   run(postgres("dropdb", "--if-exists", "--force", "throne_restore"))
@@ -421,6 +463,10 @@ function forget() {
   rmSync(work, { recursive: true, force: true })
 }
 
+/** throne stays stopped, over a reboot too, until `letRun`. */
+const hold = () => rmSync(updateGo, { force: true })
+const letRun = () => writeFileSync(updateGo, "")
+
 /** Back to what the journal kept. Safe to run again from the start at any
  * point: the journal stays until every step has worked. */
 async function restore(journal: Journal, why: string, bad: boolean, home = false) {
@@ -437,8 +483,13 @@ async function restore(journal: Journal, why: string, bad: boolean, home = false
       return false
     }
   }
-  const note = () => step("the journal", () => writeJournal(journal))
-  note()
+  // Only a note for a later try: a full disk must not make a failure of it.
+  try {
+    writeJournal(journal)
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error)
+  }
+  hold()
   tried(["systemctl", "stop", ...services])
   // Each by itself: a full disk must not keep the program from going back.
   step("the program", () => putBack(join(work, "updater"), `${bin}/throne`))
@@ -463,6 +514,7 @@ async function restore(journal: Journal, why: string, bad: boolean, home = false
   // a later try never puts it over what was written since. While it is not
   // back, throne stays stopped: it must not write to what the copy will replace.
   const waiting = () => journal.database && existsSync(dump())
+  step("Postgres", startPostgres)
   if (waiting())
     step("the database", () => {
       restoreDatabase()
@@ -477,6 +529,7 @@ async function restore(journal: Journal, why: string, bad: boolean, home = false
     })
     throw new Error("The database is not back.")
   }
+  letRun()
   step("its services", () => systemctl("restart", ...services))
   const back = await healthy(journal.from)
   // The journal goes before anything that waits for `agents`: a power cut then
@@ -509,6 +562,14 @@ export function refusal(error: unknown) {
     : `${why.slice(0, 200)} Nothing was changed.`
 }
 
+/** Whether throne says the switch may happen now. No answer is no. */
+export async function switchReady(ask: () => Promise<Response | undefined>) {
+  const answer = (await (await ask())?.json().catch(() => undefined)) as
+    | { ready?: boolean }
+    | undefined
+  return answer?.ready === true
+}
+
 async function install(version: string) {
   if (!stable(version) || !upgrades(version, throneVersion, false))
     return report(version, { ok: false, message: "Only a newer version can be installed." })
@@ -536,6 +597,15 @@ async function install(version: string) {
     console.error(error instanceof Error ? error.message : error)
     return report(version, { ok: false, message: refusal(error) })
   }
+  // Asked again now the release is here: work may have begun during the download.
+  if (!(await switchReady(() => answers(agentPorts.local, "/api/throne-updates?switch=1")))) {
+    rmSync(work, { recursive: true, force: true })
+    return report(version, {
+      ok: false,
+      later: true,
+      message: "Waiting for agents and jobs to finish.",
+    })
+  }
   // A release that may change the database's tables keeps a copy of it, so
   // that the old one can be put back with it.
   const schema = layout.build.split(".")[1] !== releaseBuild().split(".")[1]
@@ -557,6 +627,7 @@ async function install(version: string) {
   let switched = false
   let cores = false
   try {
+    hold()
     systemctl("stop", ...services)
     if (schema) {
       dumpDatabase()
@@ -572,6 +643,7 @@ async function install(version: string) {
     apply(current, layout.files)
     if (cores) restartThroneCore()
     run(["sync"])
+    letRun()
     systemctl("start", ...services)
     if (!(await healthy(version)))
       return restore(journal, `Throne ${version} did not start.`, true, home)

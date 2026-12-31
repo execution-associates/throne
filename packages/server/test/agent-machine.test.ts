@@ -11,7 +11,7 @@ import {
   updateFolder,
   updateState,
 } from "../src/agent-layout.ts"
-import { checkedLayout, owned, refusal } from "../src/agent-update.ts"
+import { checkedLayout, orAfter, owned, refusal, switchReady } from "../src/agent-update.ts"
 import { NoCore } from "../src/update-download.ts"
 import { join } from "node:path"
 import { expect, test } from "bun:test"
@@ -171,4 +171,44 @@ test("a herdr-core that can't be had leaves the release without both, after thre
   }
   expect(refusal(new NoCore())).toContain("isn't ready for machines with two accounts yet")
   expect(refusal(new Error("x/throne agent-layout 1 2: unknown"))).toContain("can't update")
+})
+
+test("a half-done update holds throne and its gateway, a finished one holds nothing", () => {
+  const files = new Map(agentLayout("1001", "1002").map((file) => [file.path, file.content]))
+  for (const unit of ["throne", "throne-llm"]) {
+    const text = files.get(`/etc/systemd/system/${unit}.service`)!
+    // Either is enough: no journal, or the updater's own word since this boot.
+    expect(text).toContain(`ConditionPathExists=|!${updateFolder}/journal.json\n`)
+    expect(text).toContain("ConditionPathExists=|/run/throne-update-go\n")
+  }
+})
+
+test("the switch waits unless throne says it may", async () => {
+  expect(await switchReady(async () => Response.json({ ready: true }))).toBe(true)
+  for (const answer of [Response.json({ ready: false }), new Response("no"), undefined])
+    expect(await switchReady(async () => answer)).toBe(false)
+})
+
+test("a socket that will not start is tried once more, after its port is cleared", () => {
+  const done: string[] = []
+  let taken = true
+  orAfter(
+    () => {
+      done.push("start")
+      if (taken) throw new Error("Address already in use")
+    },
+    () => {
+      done.push("clear")
+      taken = false
+    },
+  )
+  expect(done).toEqual(["start", "clear", "start"])
+  expect(() =>
+    orAfter(
+      () => {
+        throw new Error("still")
+      },
+      () => {},
+    ),
+  ).toThrow("still")
 })

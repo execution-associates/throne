@@ -6,6 +6,7 @@
 //
 //   bun scripts/two-user-update-vm.ts --disposable            updates and a failed one
 //   bun scripts/two-user-update-vm.ts --disposable --full-disk
+//   bun scripts/two-user-update-vm.ts --disposable --forker
 //   bun scripts/two-user-update-vm.ts --disposable --half     leaves one half done; reboot then
 //   bun scripts/two-user-update-vm.ts --disposable --after-reboot
 import assert from "node:assert/strict"
@@ -86,6 +87,8 @@ const state = async (body?: object): Promise<State | undefined> => {
 // The stand-in: what GitHub would answer, from files made by the test.
 let listed: string[] = []
 let forged = ""
+/** Run once, while the updater waits for a release's herdr-core. */
+let during: (() => Promise<void>) | undefined
 Bun.serve({
   hostname: "127.0.0.1",
   port: 9999,
@@ -108,6 +111,11 @@ Bun.serve({
     let manifest = ""
     for (const archive of archives)
       manifest += `${sha(await Bun.file(`/root/releases/${archive}`).bytes())}  ${archive}\n`
+    if (name === `throne-core-${version}-linux-x64.tar.gz` && during) {
+      const work = during
+      during = undefined
+      await work()
+    }
     if (name === "checksums.txt") return new Response(manifest)
     if (name === "checksums.txt.sigstore.json")
       return new Response(`stand-in ${version === forged ? sha("another") : sha(manifest)}`)
@@ -165,6 +173,12 @@ if (process.argv.includes("--after-reboot")) {
   assert(now.failed && now.result?.includes("interrupted"), now.result ?? "")
   assert.deepEqual(installed(), before.installed)
   assert.equal(marker(), "f")
+  // Neither started by itself on the database that was about to be replaced.
+  for (const unit of ["throne.service", "throne-llm.service"])
+    assert(
+      run("journalctl", "-b", "-u", unit, "--no-pager").includes("unmet condition"),
+      `${unit} started on a half-done update`,
+    )
   for (const role of ["local", "bots", "models", "access"])
     run("systemctl", "is-active", `throne-${role}-proxy.socket`)
   assert.equal(run("ss", "-Hlnt", "sport = :5432"), "", "Postgres listens on TCP")
@@ -221,16 +235,57 @@ for (;;) {
   )
   assert.equal(Bun.spawnSync(["systemctl", "is-active", "--quiet", "throne"]).success, false)
   console.log("with the disk full the program went back, the journal stayed, Throne stayed stopped")
+  // Down for good, as a full disk leaves it: only the updater may bring it back.
+  run("systemctl", "stop", "postgresql@18-main")
   filler.kill("SIGKILL")
   await filler.exited
   run("rm", "-f", "/home/agents/fill")
-  Bun.spawnSync(["systemctl", "restart", "postgresql@18-main"])
   await wait("the next try", () => !existsSync(journal), 300)
   const now = await finished()
   assert(now.failed && now.result?.includes(`Restored ${version}`), now.result ?? "")
   assert.deepEqual(installed(), whole)
   assert.equal(marker(), "f", "the database is the one from before")
-  console.log("with room again the next try put the database back, on its own")
+  run("systemctl", "is-active", "postgresql@18-main")
+  console.log("with room again the next try started Postgres and put the database back")
+  process.exit(0)
+}
+
+// A program of `agents` that outruns the pause and takes the owner's port while
+// its socket is made again: one process waits to bind, another keeps waking it.
+if (process.argv.includes("--forker")) {
+  const whole = installed()
+  const asAgents = (code: string) =>
+    Bun.spawn(["setpriv", "--reuid=agents", "--regid=agents", "--init-groups", "bun", "-e", code], {
+      cwd: "/",
+      stdout: "ignore",
+      stderr: "ignore",
+    })
+  const taker = asAgents(`for (;;) {
+  try { Bun.listen({ hostname: "127.0.0.1", port: 8290, socket: { data() {} } }); break }
+  catch { await Bun.sleep(1) }
+}
+setInterval(() => {}, 1000)`)
+  await Bun.sleep(500)
+  const waker = asAgents(`for (;;) {
+  try { process.kill(${taker.pid}, "SIGCONT") } catch { process.exit() }
+}`)
+  await manual(broken)
+  const now = await finished()
+  assert(now.failed && now.result?.includes("Restored"), now.result ?? "")
+  await wait("their two processes to be ended", () => taker.killed || taker.exitCode !== null, 30)
+  waker.kill("SIGKILL")
+  assert.deepEqual(installed(), whole)
+  assert(run("ss", "-Hlntp", "sport = :8290").includes('"systemd"'), "systemd lost the port")
+  assert(
+    run("journalctl", "-u", "throne-update", "--since=-10min", "--no-pager").includes(
+      "Address already in use",
+    ) ||
+      run("journalctl", "-u", "throne-update", "--since=-10min", "--no-pager").includes(
+        "Job failed",
+      ),
+    "their program never had the port, so nothing was proved",
+  )
+  console.log("a program of theirs that took the port was ended and systemd took it back")
   process.exit(0)
 }
 
@@ -269,11 +324,47 @@ assert(coreVersion().includes("0.1.21"), coreVersion())
 sql(
   "SET ROLE throne; CREATE TABLE kept_by_the_update (word text); INSERT INTO kept_by_the_update VALUES ('here')",
 )
+// A job that begins while the release downloads: the switch waits for it.
+const busy = `busy-${Date.now()}`
+const api = async (path: string, body?: object) => {
+  const response = await fetch(`${base}/api/${path}`, {
+    ...(body && {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+    signal: AbortSignal.timeout(120_000),
+  })
+  const answer = await response.json()
+  assert(response.ok, `${path} ${answer.error}`)
+  return answer
+}
+const made = await api("jobs", {
+  name: busy,
+  code: `import {Effect} from 'effect'
+import {Script} from 'throne'
+export default Script.make('${busy}',{run:()=>Effect.sleep('90 seconds').pipe(Effect.as(1))})`,
+})
+assert(made.job.build.ok, made.job.build.error)
+let run_: string | undefined
+during = async () => {
+  run_ = (await api(`jobs/${busy}/runs`, {})).run.id
+  await wait("the job to run", async () => (await api(`runs/${run_}`)).run.status === "running", 60)
+}
 listed = ["14.0.0", good]
 await state({ action: "check" })
 const at = new Date(Date.now() - 60_000).toISOString().slice(11, 16)
 await state({ action: "save", enabled: true, time: at, zone: "UTC", days: [0, 1, 2, 3, 4, 5, 6] })
+await wait(
+  "the switch to wait for the job",
+  async () => !!(await state())?.result?.includes("Waiting for agents and jobs"),
+  200,
+)
+assert.equal((await state())!.current, first.current)
+assert.equal((await api(`runs/${run_}`)).run.status, "running", "the job was cut off")
+console.log("a job that began during the download held the switch back")
 await wait("the automatic update", async () => (await state())?.current === good, 420)
+assert.equal((await api(`runs/${run_}`)).run.status, "succeeded")
 now = await finished()
 assert(!now.failed, now.result ?? "")
 assert.equal(now.latest, "14.0.0", "a major waits for the owner")

@@ -15,6 +15,10 @@ export const agentSockets = Object.keys(agentPorts).map((role) => `throne-${role
 
 export const updateFolder = "/usr/local/lib/throne-update"
 export const updateState = "/var/lib/throne-update"
+/** While an update is half done, throne and its gateway start only once the
+ * updater has made this, so never by themselves after a reboot. It is in
+ * memory, and counts for nothing without a journal. */
+export const updateGo = "/run/throne-update-go"
 
 export interface LayoutFile {
   readonly path: string
@@ -148,7 +152,7 @@ WantedBy=multi-user.target
       text
         .replace(
           "[Unit]",
-          `[Unit]\nRequires=throne-boundary.service throne-core.service\nAfter=throne-boundary.service throne-core.service postgresql.service`,
+          `[Unit]\nRequires=throne-boundary.service throne-core.service\nAfter=throne-boundary.service throne-core.service postgresql.service\nConditionPathExists=|!${updateFolder}/journal.json\nConditionPathExists=|${updateGo}`,
         )
         // Room for every connection its proxies pass on.
         .replace("[Service]", `[Service]\nLimitNOFILE=${files}`),
