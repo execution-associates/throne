@@ -62,10 +62,15 @@ export class ManagedLink {
   private telling: ReturnType<typeof setTimeout> | undefined
   private syncAfter = 0
   private syncing = false
+  private guestNotice: string | undefined
   private async syncGuests(identity: Identity) {
     if (this.syncing || (!identity.sharing && !identity.people?.length && !this.syncAfter)) return
     this.syncing = true
     const guests = snapshot(identity)
+    const previous = this.guestNotice
+    this.guestNotice =
+      previous ??
+      "Waiting for the site to confirm the list. Refresh to check before sending a link."
     this.syncAfter = Date.now() + 15000
     try {
       const result = await fetch(`${identity.site}/api/link/machine/guests`, {
@@ -78,13 +83,21 @@ export class ManagedLink {
         },
         body: JSON.stringify({ guests }),
       })
+      this.guestNotice = result.ok
+        ? undefined
+        : result.status === 429
+          ? "The site’s invitation limit has been reached. Cancel the invitation or try again tomorrow."
+          : "The site did not confirm the list. Check that sharing is enabled there and refresh."
       if (result.ok) this.syncAfter = identity.sharing || guests.length ? Date.now() + 60000 : 0
       await result.body?.cancel()
     } catch {
-      /* The next tick retries. */
+      this.guestNotice = "The site could not be reached. This machine will try again."
     } finally {
       this.syncing = false
-      if (this.identity !== identity) this.syncAfter = 1
+      if (this.identity !== identity) {
+        this.syncAfter = 1
+        this.guestNotice = "The list changed. Refresh to check that the site has it."
+      }
     }
   }
   private askedGone = 0
@@ -300,6 +313,7 @@ export class ManagedLink {
       this.file.admit(identity, identity, device)
       return device
     },
+    guestStatus: () => this.guestNotice,
     current: () => {
       this.look()
       return this.identity

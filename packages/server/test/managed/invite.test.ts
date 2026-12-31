@@ -52,10 +52,10 @@ test("somebody invited waits with nothing open until the owner says yes, and is 
   })()
 
   // Off until the machine's own shell turns it on.
-  expect((await shell(machine, "people", "invite", "Ann")).code).toBe(1)
+  expect((await shell(machine, "people", "invite", "Ann@example.test")).code).toBe(1)
   expect(machine.file.read()!.invitations).toBeUndefined()
   expect((await shell(machine, "people", "on")).code).toBe(0)
-  const invited = await shell(machine, "people", "invite", "Ann")
+  const invited = await shell(machine, "people", "invite", "Ann@example.test")
   expect(invited.code).toBe(0)
   const link = JSON.parse(
     Buffer.from(/#join=([\w-]+)/.exec(invited.said)![1]!, "base64url").toString(),
@@ -101,6 +101,7 @@ test("somebody invited waits with nothing open until the owner says yes, and is 
   expect((await open(link.s)).at(-1)).toMatchObject({ t: "waiting" })
   const [waiting] = machine.file.read()!.waiting!
   expect(waiting!.name).toBe("Ann")
+  expect(waiting!.email).toBe("ann@example.test")
   expect(waiting!.words).toHaveLength(6)
   // Nothing is open to her, the invitation is spent, and she is nobody yet.
   expect(machine.file.read()!.people ?? []).toEqual([])

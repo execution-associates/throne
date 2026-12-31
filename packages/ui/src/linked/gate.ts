@@ -1059,6 +1059,7 @@ interface Entry {
   until?: number
 }
 interface Roster {
+  notice?: string
   sharing: boolean
   people: Entry[]
   waiting: Entry[]
@@ -1078,7 +1079,17 @@ export function managePeople(
     done.disabled = true
     void owner(action, args)
       .then(
-        (value) => draw(value as Roster),
+        (value) => {
+          const list = value as Roster
+          if (
+            action === "list_people" &&
+            lastLink &&
+            list.invitations.some((one) => one.id === lastLink?.id)
+          )
+            list.link = lastLink.url
+          else lastLink = undefined
+          draw(list)
+        },
         (error: unknown) => {
           wrong.textContent = said(error)
         },
@@ -1088,7 +1099,11 @@ export function managePeople(
         done.disabled = false
       })
   }
+  let lastLink: { id: string; url: string } | undefined
   function draw(list: Roster) {
+    const invited = list.invitations.at(-1)
+    if (!lastLink && list.link && invited) lastLink = { id: invited.id, url: list.link }
+
     const name = element("input", { placeholder: "Name", className: fieldClass(), maxLength: 60 })
     const email = element("input", {
       placeholder: "Email address",
@@ -1136,6 +1151,7 @@ export function managePeople(
     show(
       "page",
       title("People"),
+      ...(list.notice ? [element("p", { role: "status", textContent: list.notice })] : []),
       ...(list.link
         ? [
             words(

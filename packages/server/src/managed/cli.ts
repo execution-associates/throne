@@ -373,8 +373,8 @@ async function people(file: IdentityFile, [verb, ...rest]: ReadonlyArray<string>
   if (verb === "invite" && given !== "") {
     let secret = ""
     const code = change((now) => {
-      const email = given.includes("@") ? given.toLowerCase() : undefined
-      const made = invite(now, plainName(email?.split("@")[0] ?? given), Date.now(), email)
+      const email = given.toLowerCase()
+      const made = invite(now, plainName(given.split("@")[0]), Date.now(), email)
       secret = made.secret
       return made.identity
     })

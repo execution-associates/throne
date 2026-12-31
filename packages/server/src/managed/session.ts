@@ -113,6 +113,7 @@ interface Live {
 /** What this machine decided, as it is now: it may have changed since a channel began. */
 export interface Trust {
   readonly current: () => Identity | undefined
+  readonly guestStatus: () => string | undefined
   readonly change: (apply: (now: Identity) => Identity) => void
   readonly devices: () => ReadonlyArray<Device>
   /** Whose one of them is; undefined for somebody who is not let in. */
@@ -254,6 +255,8 @@ export class ManagedSession {
     asked.busy = true
     const given = (message.passkey ?? {}) as { id?: unknown; publicKey?: unknown }
     const passkey = { id: String(given.id), publicKey: String(given.publicKey) }
+    if (!/^[\w-]{1,1400}$/.test(passkey.id) || !/^[\w-]{1,4096}$/.test(passkey.publicKey))
+      return this.end("unproved")
     const yes =
       this.now() < asked.until &&
       (await provesPasskey(message.proof as PasskeyProof, {
@@ -546,7 +549,8 @@ export class ManagedSession {
     this.pendingOwner = undefined
     if (message.t === "owner") {
       const action = String(message.action)
-      if (action === "list_people") return reply(roster(current))
+      if (action === "list_people")
+        return reply({ ...roster(current), notice: this.trust.guestStatus() })
       if (action === "access_view") return this.accessView()
       const args = (message.args ?? {}) as Record<string, unknown>
       const challenge = newChallenge(
@@ -598,7 +602,7 @@ export class ManagedSession {
         link = changed.link
         return changed.identity
       })
-      return reply({ link, ...roster(this.trust.current()!) })
+      return reply({ link, ...roster(this.trust.current()!), notice: this.trust.guestStatus() })
     } catch (error) {
       return refuse(
         error instanceof IdentityError

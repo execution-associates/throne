@@ -324,6 +324,13 @@ export class IdentityFile {
           "This machine left its site, or joined one anew, while you were asked. Nothing was changed: run throne join again.",
         )
       const base = now ?? joining
+      // A second channel may have claimed this key while the passkey prompt was open.
+      if (
+        device.kind === "assistant" &&
+        (base.devices.some((one) => one.key === device.key) ||
+          (device.person !== undefined && !whose(base, device)))
+      )
+        throw new IdentityError("This assistant cannot be added.")
       if (device.kind && base.appsOnly)
         throw new IdentityError("This machine takes apps only. Nothing was changed.")
       return { ...base, devices: [...base.devices.filter((one) => one.key !== device.key), device] }
