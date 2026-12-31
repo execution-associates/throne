@@ -29,16 +29,18 @@ const site = vi.hoisted(() => {
   const fetch = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>()
   window.fetch = fetch as unknown as typeof window.fetch
   const sockets = vi.fn<(url: URL, socket: WebSocket) => void>()
+  // A link's timer may close its socket when the file is over and the page's own Event is gone.
+  const Happened = Event
   class Socket extends EventTarget {
     constructor(url: URL) {
       super()
       queueMicrotask(() => {
         sockets(url, this as unknown as WebSocket)
-        this.dispatchEvent(new Event("open"))
+        this.dispatchEvent(new Happened("open"))
       })
     }
     close() {
-      this.dispatchEvent(new Event("close"))
+      this.dispatchEvent(new Happened("close"))
     }
   }
   window.WebSocket = Socket as unknown as typeof WebSocket
