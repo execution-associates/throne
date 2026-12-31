@@ -2315,8 +2315,33 @@ on` leaves only that one.
 - **Updates.** The app updates itself as it does everywhere, each update checked
   against the key it was built with. Its Machines page has a box that holds them
   until the person says otherwise.
-- **What it does not protect from.** Agents run as throne's own user, so any of
-  them can read the machine's key and let an app in. `throne join` says so.
+- **Who can change devices.** On an ordinary install agents run as throne’s own user.
+  They can read the machine key and let an app in. `throne join` says so.
+
+### Separate accounts on a fresh Ubuntu machine
+
+As root, with PostgreSQL running, sudo, nftables, Git and a user session bus installed,
+place the pinned Bun and herdr-core binaries in `/usr/local/bin`. Set `THRONE_RELEASE_SHA256`
+to the expected archive digest and run `bun infra/install.ts --agents --release` from the
+matching checkout. `THRONE_RELEASE_FILE` can supply the archive locally. The installer
+refuses existing accounts and services. It creates a local database, a private `throne`
+home and an unprivileged `agents` account. The root-owned launcher reaches the latter
+as the `home` machine. Keep the `inet throne` nftables table in place when reloading firewall rules.
+
+At first boot root runs `throne enrol <file>` with the private JSON file and destroys it
+on exit. The file contains HTTPS origins `site` and `passkeyOrigin`, `browserKey` and
+`secret` (32 bytes each in unpadded base64url), public `passkeys` (id and publicKey),
+and `expiresAt` in Unix milliseconds, at most a day ahead. The ordering browser must
+prove its key and a listed passkey for this handshake. A successful enrolment stays
+spent even after leaving. Use `sudo -Hu throne throne devices` or `sudo -Hu throne throne join`
+for later changes from an administrator’s shell.
+
+Agents share their account with each other. They use the separate model gateway on
+loopback. Their terminals, file access and transcripts use the remote machine path.
+Live omp streams, draft transfer, local usage windows and stdio MCP handoff are unavailable
+for these agents. Bots (including omp bots) and jobs remain trusted service-user programs.
+Keep their code and credentials out of agent-writable folders. Administrators with access
+to the machine or its disk can still read it.
 
 `packages/server/test/managed` has the relay in hostile hands and a browser that
 lies; the `link` and `link-browser` journeys have the rest of throne behind them,
