@@ -456,7 +456,9 @@ export const ClaudePage = Html.component({
             // Passing the words on is all this one says: one line.
             one.note === "Sent to" && "Sent to",
             thread_ !== undefined && stateMark(h, thread_.state),
-            h.span.class("truncate-1 min-w-0").children(thread_?.title ?? "A thread"),
+            h.span
+              .class("truncate-1 min-w-0")
+              .children(thread_?.title ?? (one.note === "Sent to" ? "a thread" : "A thread")),
           )
       if (one.note === "Sent to" && tag)
         return h.div.key(one.id).class("flex min-w-0").children(tag)
