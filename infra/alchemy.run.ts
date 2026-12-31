@@ -54,7 +54,7 @@ import { IsbDatabase } from "./src/IsbDatabase.ts"
 import * as Throne from "./src/providers.ts"
 import { updateFiles } from "./src/update-unit.ts"
 import { account, envLines, host, installDir, optional, required } from "./src/settings.ts"
-import { unit } from "./src/units.ts"
+import { installKind, unit } from "./src/units.ts"
 import { programs, type Target } from "./src/targets.ts"
 import { formerLinks } from "./src/former-name.ts"
 
@@ -166,11 +166,8 @@ const machine = (runtime?: {
 }) =>
   Effect.gen(function* () {
     const user = { root: false, owner: account.user, group: account.user } as const
-    const managed =
-      optional("THRONE_PUBLISHED_INSTALL") === "1" &&
-      installDir === `${account.home}/.local/share/throne` &&
-      account.uid !== 0
-    if (managed) {
+    const kind = installKind(optional("THRONE_PUBLISHED_INSTALL") === "1", account, installDir)
+    if (kind === "service") {
       const triggers = []
       for (const { id, ...props } of updateFiles(account.user, account.home)) {
         const file = yield* Host.File(`Update${id}`, {
@@ -284,13 +281,7 @@ const machine = (runtime?: {
       Host.SystemdUnit(`Unit-${name}`, {
         host,
         name: `${name}.service`,
-        content: unit(required("THRONE_UNITS"), name)
-          .replace(
-            "[Service]",
-            `[Service]\nEnvironment=THRONE_INSTALL_KIND=${managed ? "service" : "source"}`,
-          )
-          .replace("[Unit]", managed ? "[Unit]\nStartLimitIntervalSec=0" : "[Unit]")
-          .replace("Restart=on-failure", managed ? "Restart=always" : "Restart=on-failure"),
+        content: unit(required("THRONE_UNITS"), name, account, installDir, kind),
         restartOn: restartOn as Array<string>,
       }).pipe(adopt(true))
     yield* service("throne", [throne.sha256, mod.tree, envFile.sha256])
