@@ -19,8 +19,9 @@ const operations = {
       overlay: await prepareOmpBotOverlay(undefined, model),
     }
   },
-  buildRevision,
-  built,
+  buildRevision: (dir: string, spec: Parameters<typeof buildRevision>[1], lock?: string) =>
+    buildRevision(dir, spec, lock ?? undefined),
+  built: (dir: string, lock: string | undefined) => built(dir, lock ?? undefined),
   checkOf,
   copyBuild,
   dropBuild,

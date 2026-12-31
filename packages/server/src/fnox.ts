@@ -370,8 +370,12 @@ const findFnox = 'f=$(command -v fnox || echo "$HOME/.local/bin/fnox"); exec "$f
  * `identity` installs when that machine has none, and the store file read
  * and written there.
  */
-export function remotePlace(folder: BotFolder, identity: () => Promise<string>): FnoxPlace {
-  const env = { FNOX_NON_INTERACTIVE: "1" }
+export function remotePlace(
+  folder: BotFolder,
+  identity: () => Promise<string>,
+  keyFile?: string,
+): FnoxPlace {
+  const env = { FNOX_NON_INTERACTIVE: "1", ...(keyFile ? { FNOX_AGE_KEY_FILE: keyFile } : {}) }
   const fnox = ["sh", "-c", findFnox, "fnox"]
   return {
     config: `${folder.path.replace(/\/+$/, "")}/fnox.toml`,
@@ -383,7 +387,9 @@ export function remotePlace(folder: BotFolder, identity: () => Promise<string>):
         [
           "sh",
           "-c",
-          'k="$HOME/.config/fnox/age.txt"; test -e "$k" && exit 0; umask 077 && mkdir -p "$(dirname "$k")" && cat > "$k"',
+          'k="${1:-$HOME/.config/fnox/age.txt}"; test -e "$k" && exit 0; umask 077 && mkdir -p "$(dirname "$k")" && cat > "$k"',
+          "fnox",
+          keyFile ?? "",
         ],
         `${await identity()}\n`,
       )

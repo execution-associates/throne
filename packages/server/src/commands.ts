@@ -83,7 +83,6 @@ const limit = 16384
 // Throne dies, so the watcher can reap even a detached, silent pipeline.
 /** Runs "$1" in its own process group, killed whole if throne dies (its stdin closes). */
 export const supervise = `
-read -r start || exit 1
 exec 3<&0
 (read -r stop <&3 || kill -9 0) >/dev/null 2>&1 &
 exec /bin/sh -c "$1" </dev/null 3<&-

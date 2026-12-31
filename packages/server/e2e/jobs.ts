@@ -24,7 +24,7 @@ interface Run {
 // stop does, together with throne. Its second try (after the restart) answers.
 const cutOff = `import { Effect, Schema } from "effect"
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
-import { Script, Step } from "throne"
+import { Command, Script, Step } from "throne"
 
 export default Script.make("cut off", {
   input: Schema.Struct({ dir: Schema.String }),
@@ -49,7 +49,8 @@ export default Script.make("cut off", {
       }
       return n
     }))
-    return { tries, branches }
+    const child = yield* Effect.orDie(Command.run(["/bin/sh", "-c", 'test -z "$THRONE_DATABASE_URL" && printf clean']))
+    return { tries, branches, clean: process.env.THRONE_DATABASE_URL === undefined && child.out === "clean" }
   }),
 })
 `
@@ -429,7 +430,7 @@ export default Service.make("greet", {
     return got.run.ended_at === null ? undefined : got
   }, "the cut-off run to end after the restart")
   assert.equal(resumed.run.status, "succeeded")
-  assert.deepEqual(resumed.output, { tries: 2, branches: [0, 10, 20] })
+  assert.deepEqual(resumed.output, { tries: 2, branches: [0, 10, 20], clean: true })
   // The step that finished before the restart was answered, not run again.
   assert.equal(await readFile(join(cutDir, "before"), "utf8"), "x")
 

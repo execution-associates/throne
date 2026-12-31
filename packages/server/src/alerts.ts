@@ -1,3 +1,4 @@
+import { agentMachine } from "./agent-machine.ts"
 // Bot liveness alerts: whether each bot that is meant to be running can do
 // its job, decided on the runner's tick from what throne already sees (its
 // terminal, herdr-core's status for it, chat's record of its channel's
@@ -1403,7 +1404,7 @@ export class Alerts {
       }
       return {
         name: r.name,
-        machine: r.machine,
+        machine: r.machine ?? agentMachine,
         autostart: r.autostart === 1,
         held: r.held === 1,
         hold_until: r.hold_until,

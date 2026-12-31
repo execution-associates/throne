@@ -16,7 +16,13 @@ test("only a split install redirects local work to the agents' core", () => {
 
 test("the split launcher receives job values only through stdin and changes directory after sudo", async () => {
   const value = "a '$HOME'\nsecond line\n"
-  const work = supervisedWork(supervise, 'printf %s "$VALUE"', "/", { VALUE: value }, "home")
+  const work = supervisedWork(
+    supervise,
+    'printf %s "$value$command$line$VALUE"',
+    "/",
+    { value: "a", command: "b", line: "c", VALUE: value },
+    "home",
+  )
   expect(work.argv.slice(0, -1)).toEqual(agentLauncher.split(" "))
   expect(work.argv.join(" ")).not.toContain(value)
   const child = Bun.spawn(["/bin/sh", "-c", work.argv.at(-1)!], {
@@ -28,12 +34,12 @@ test("the split launcher receives job values only through stdin and changes dire
     child.stdin.write(work.start)
     await child.stdin.flush()
     expect(await child.exited).toBe(0)
-    expect(await new Response(child.stdout).text()).toBe(value)
+    expect(await new Response(child.stdout).text()).toBe("abc" + value)
   } finally {
     child.stdin.end()
   }
   expect(supervisedWork(supervise, "true", "/here", {}, null)).toEqual({
-    argv: ["/bin/sh", "-c", supervise, "throne", "true"],
+    argv: ["/bin/sh", "-c", "read -r start || exit 1\n" + supervise, "throne", "true"],
     cwd: "/here",
     start: "start\n",
   })

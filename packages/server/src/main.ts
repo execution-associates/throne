@@ -888,7 +888,13 @@ const environmentOf = (bot: BotSpec): BotEnvironment | undefined => {
   const recipient = async () => (await botKeys.ensure(bot.name)).recipient
   if (bot.machine !== null) {
     return new BotEnvironment(
-      remotePlace(folderOf(bot), async () => (await botKeys.ensure(bot.name)).identity),
+      remotePlace(
+        folderOf(bot),
+        async () => (await botKeys.ensure(bot.name)).identity,
+        isAgentMachine(bot.machine)
+          ? join(agentHome, ".config", "fnox", `${bot.name}.txt`)
+          : undefined,
+      ),
       recipient,
     )
   }
@@ -990,9 +996,16 @@ const bots = new Bots(store, {
 // Bots' names are read before anything asks for them (pins, nesting, bot tokens).
 if (agentMachine) {
   const { adoptWorkFolders } = await import("./work-folders.ts")
-  await adoptWorkFolders(store, stateDir()).catch(() =>
-    console.error("Check the ownership of work folders. Transfer will retry on restart."),
-  )
+  // herdr-core outlives the server. Retire old local bots before a new
+  // session can start or any files they were using are copied.
+  for (let i = 0; i < 300 && !fleet.snapshot().connected; i++) await Bun.sleep(100)
+  const snapshot = fleet.snapshot()
+  if (!snapshot.connected) throw new Error("Cannot check the work account without herdr-core")
+  for (const terminal of snapshot.terminals) {
+    if (terminal.live && terminal.labels[botLabel] && !terminal.address.includes("/"))
+      await coreCall("terminal.kill", { terminal: terminal.address })
+  }
+  await adoptWorkFolders(store, stateDir())
 }
 await bots.load()
 // Bot liveness (alerts.ts): judged, alerted and heartbeaten only by the

@@ -35,13 +35,21 @@ read_value() {
 read_value
 cd "$value" || exit 1
 read_value
-command=$value
+set -- "$value"
 while true; do
   read_value
   [ -n "$value" ] || break
-  export "$value" || exit 1
+  set -- "$@" "$value"
 done
-set -- "$command"
+apply_env() {
+  shift
+  while [ "$#" -gt 0 ]; do
+    export "$1" || exit 1
+    shift
+  done
+}
+IFS= read -r start || exit 1
+apply_env "$@"
 `
 export function supervisedWork(
   supervisor: string,
@@ -51,7 +59,11 @@ export function supervisedWork(
   machine = agentMachine,
 ) {
   if (!machine)
-    return { argv: ["/bin/sh", "-c", supervisor, "throne", command], cwd, start: "start\n" }
+    return {
+      argv: ["/bin/sh", "-c", "read -r start || exit 1\n" + supervisor, "throne", command],
+      cwd,
+      start: "start\n",
+    }
   const entries = Object.entries(env)
   if (entries.some(([key]) => !/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(key)))
     throw new Error("Invalid work environment")
