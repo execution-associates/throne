@@ -58,6 +58,9 @@ test("a release is as old as the certificate that signed it", () => {
   expect(signedAt({ verificationMaterial: { certificate: { rawBytes } } })).toBe(at)
   const chain = { certificates: [{ rawBytes }] }
   expect(signedAt({ verificationMaterial: { x509CertificateChain: chain } })).toBe(at)
+  // sigstore would check the one and this read the other
+  const both = { certificate: { rawBytes }, x509CertificateChain: chain }
+  expect(() => signedAt({ verificationMaterial: both })).toThrow("Two")
   for (const bad of [{}, { verificationMaterial: { certificate: { rawBytes: "AAAA" } } }])
     expect(() => signedAt(bad)).toThrow()
 })

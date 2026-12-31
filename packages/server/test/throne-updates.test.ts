@@ -271,7 +271,12 @@ test("a split machine takes the newest release that is three days old, unless it
       published_at: new Date(Date.now() - age * day).toISOString(),
     })
     const many = Array.from({ length: 100 }, (_, i) => release(9999 - i, 0.02 * i))
-    let old = [release(9001, 2.9), release(9000, 3.1), release(8999, 3.2)]
+    // old by its own date, with a file put in it yesterday
+    const swapped = {
+      ...release(9002, 3.05),
+      assets: [{ name: "checksums.txt", updated_at: release(0, 1).published_at }],
+    }
+    let old = [swapped, release(9001, 2.9), release(9000, 3.1), release(8999, 3.2)]
     globalThis.fetch = (async (url: string) => {
       pages.push(new URL(url).search)
       return Response.json(url.endsWith("page=1") ? many : old)

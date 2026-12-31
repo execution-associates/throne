@@ -185,11 +185,14 @@ export async function downloadUpdate(
     const manifest = Buffer.from(await Bun.file(checksums).arrayBuffer())
     if (await download("checksums.txt.sigstore.json", mib)) {
       const proof = await Bun.file(`${checksums}.sigstore.json`).text()
-      // A test's stand-in signs nothing: its proof is the digest, spelled out.
+      // A test's stand-in signs nothing: its proof is the digest, spelled out, and when it was signed.
       if (!standIn()) signed = await verifyRelease(manifest, proof, tag)
-      else if (proof.trim() !== `stand-in ${createHash("sha256").update(manifest).digest("hex")}`)
-        throw new Error("Throne could not verify the release. Nothing was installed.")
-      else signed = 1
+      else {
+        const [name, digest, at] = proof.trim().split(" ")
+        if (name !== "stand-in" || digest !== createHash("sha256").update(manifest).digest("hex"))
+          throw new Error("Throne could not verify the release. Nothing was installed.")
+        signed = Number(at ?? 1)
+      }
     }
     const matches = manifest
       .toString("utf8")

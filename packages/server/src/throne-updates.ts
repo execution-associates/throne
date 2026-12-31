@@ -153,11 +153,15 @@ interface Release {
   prerelease: boolean
   published_at?: string
   body?: string
-  assets?: { name: string }[]
+  assets?: { name: string; updated_at?: string }[]
 }
 const usable = (r: Release) =>
   !r.draft && !r.prerelease && r.tag_name.startsWith("v") && stable(r.tag_name.slice(1))
-const old = (r: Release) => settled(Date.parse(r.published_at ?? ""))
+// Its files too: one put in an old release later makes that release new again.
+const old = (r: Release) =>
+  [r.published_at, ...(r.assets ?? []).map((a) => a.updated_at)].every((at) =>
+    settled(Date.parse(at ?? "")),
+  )
 /** The newest releases. For a machine that waits, as many pages as it takes to reach an old one. */
 async function published(): Promise<Release[]> {
   const all: Release[] = []

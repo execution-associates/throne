@@ -592,14 +592,36 @@ async function install(version: string) {
   mkdirSync(release)
   let layout: Layout
   let signed: number | undefined
+  const may = () =>
+    switchReady(() =>
+      answers(agentPorts.local, `/api/throne-updates?switch=1&signed=${signed ?? ""}`),
+    )
+  const wait = (young: boolean) => {
+    rmSync(work, { recursive: true, force: true })
+    return report(
+      version,
+      young
+        ? {
+            ok: false,
+            message:
+              "This release was signed too recently to install by itself. Nothing was changed.",
+          }
+        : { ok: false, later: true, message: "Waiting for agents and jobs to finish." },
+    )
+  }
   try {
     // Never without its proof: the signature is what lets root run it.
     signed = await downloadUpdate(version, release, false, true, false)
+    // Before anything of it runs: root is about to start its program.
+    const early = await may()
+    if (early !== "ready") return wait(early === "young")
     const uid = account("throne")
     const agents = account("agents")
     layout = checkedLayout(run([join(release, "throne"), "agent-layout", uid, agents]), version)
     mkdirSync(join(work, "core"))
-    await downloadUpdate(version, join(work, "core"), false, false, false, true)
+    // Fetched with a proof of its own, which must be the same one.
+    if ((await downloadUpdate(version, join(work, "core"), false, false, false, true)) !== signed)
+      throw new Error("The release changed while it was fetched.")
     for (const [i, file] of layout.files.entries()) {
       if (!file.path.startsWith("/etc/sudoers.d/") && file.path !== "/etc/throne.nft") continue
       const check = join(work, `check-${i}`)
@@ -612,23 +634,8 @@ async function install(version: string) {
     return report(version, { ok: false, message: refusal(error) })
   }
   // Asked again now the release is here: work may have begun during the download.
-  const may = await switchReady(() =>
-    answers(agentPorts.local, `/api/throne-updates?switch=1&signed=${signed ?? ""}`),
-  )
-  if (may !== "ready") {
-    rmSync(work, { recursive: true, force: true })
-    if (may === "young")
-      return report(version, {
-        ok: false,
-        bad: true,
-        message: "This release was signed too recently to install by itself. Nothing was changed.",
-      })
-    return report(version, {
-      ok: false,
-      later: true,
-      message: "Waiting for agents and jobs to finish.",
-    })
-  }
+  const ready = await may()
+  if (ready !== "ready") return wait(ready === "young")
   // A release that may change the database's tables keeps a copy of it, so
   // that the old one can be put back with it.
   const schema = layout.build.split(".")[1] !== releaseBuild().split(".")[1]

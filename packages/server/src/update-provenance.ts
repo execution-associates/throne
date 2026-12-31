@@ -53,7 +53,8 @@ export function matchesManifest(
 }
 
 /** When a verified release was signed: its certificate was made for that one signing. GitHub's own
- * date says less, since the files of an old release can be replaced. */
+ * date says less, since the files of an old release can be replaced. A proof that names two
+ * certificates is refused: sigstore checks one of them, and the other could carry any date. */
 export function signedAt(bundle: unknown) {
   const material = (
     bundle as {
@@ -63,8 +64,9 @@ export function signedAt(bundle: unknown) {
       }
     }
   ).verificationMaterial
-  const raw =
-    material?.certificate?.rawBytes ?? material?.x509CertificateChain?.certificates?.[0]?.rawBytes
+  const { certificate, x509CertificateChain: chain } = material ?? {}
+  if (certificate !== undefined && chain !== undefined) throw new Error("Two certificates.")
+  const raw = certificate?.rawBytes ?? chain?.certificates?.[0]?.rawBytes
   const at = Date.parse(new X509Certificate(Buffer.from(raw ?? "", "base64")).validFrom)
   if (!Number.isFinite(at)) throw new Error("No signing time.")
   return at

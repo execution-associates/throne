@@ -2590,10 +2590,11 @@ are ended and it is started once more. A release without herdr-core is passed ov
 Bun is not updated. A two-user install made before this has no updater: install it anew.
 
 An automatic update takes the newest release that is three days old (`settleDays`), so that a
-bad or forged one can be found and deleted first. Throne picks it by GitHub's date and looks
-again as the hour comes. The root updater then passes on when the release was signed, from the
-certificate of its proof, and Throne refuses one signed later than that: the files of an old
-release can be replaced. The Update button doesn't wait. To take a release back, delete it at
+bad or forged one can be found and deleted first. Throne picks it by GitHub's dates for the
+release and each of its files, and looks again as the hour comes. Before it runs anything of
+the release, the root updater passes on when it was signed, from the certificate of its proof,
+and Throne refuses one signed later than that. Left open: files replaced in the minutes between
+that look and the download, with a signature made in secret three days before. The Update button doesn't wait. To take a release back, delete it at
 GitHub.
 
 The updater on a machine is the old release's, so **every later release must keep**:
