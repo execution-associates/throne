@@ -7,7 +7,7 @@ describe("Settings › Connections › Your own Chrome", () => {
   it.effect("says where the extension is had, and how it stands once it is there", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(OwnChromePanel, {})
-      const get = "https://chromewebstore.google.com/detail/abc"
+      const get = "/extension"
       s.resolve(LookAtChrome, OwnChromeMessage.Looked({ own: { stands: "missing", get } }))
       s.expect(HtmlLocator.role("link", { name: "Get the extension" })).toHaveAttribute("href", get)
       s.resolve(LookAgain, OwnChromeMessage.Looked({ own: { stands: "off", get } }))

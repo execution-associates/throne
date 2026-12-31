@@ -1,6 +1,6 @@
 # Trying Throne's extension by hand
 
-The extension lets your agents use your own Chrome, where you are signed in, on the sites you allow. Tests press everything in it but one thing: Chrome's own question, which only a person can answer. So one person goes through this list before customers have the extension, and again when what it may do changes.
+The extension lets your agents use your own Chrome, where you are signed in, on the sites you allow. Go through this list before customers have the extension, and again when what it may do changes.
 
 It takes about an hour. Do the steps in their order, as each builds on the one before. After each step stands what you should see. **If you see something else, write down the number of the step, the time, and what you saw, and go on.**
 
@@ -34,7 +34,7 @@ If you are given a newer folder later: put its files in place of the old ones, p
 
 2. **Connect it.** Go to the tab with Throne, wait a few seconds, and press Throne's button. If it only says "Open Throne in this browser and sign in", go back to Throne's tab for half a minute and press it again.
    - _You see:_ a button "Let the agents of … use this browser", with your own e-mail in it. Press it. Now it says "The agents of … can use the tabs of the group Throne here."
-   - In Throne, Settings › Connections › Your own Chrome says "On in this browser".
+   - In Throne, Connections › Apps › Your own Chrome says "On in this browser".
 
 3. **A new site, to read.** Ask your agent: "Open _site A_ in my own Chrome and tell me what is on it." Write the site's address in place of _site A_.
    - _You see:_ a small window with your agent's name and the address of site A. Press **Read only**. Then Chrome asks as well, and names the same site: press **Allow**. Chrome says "read and change" there whatever you pressed before. What you pressed in Throne's window is what holds.
@@ -116,4 +116,4 @@ When you are done and don't want to keep it: press **Remove** on Throne's card i
   ```
 
 - A folder made for another address stays silent: then step 2 only says "Open Throne in this browser and sign in."
-- "Get the extension" in Settings › Connections › Your own Chrome leads to Chrome's store, and works once it is there.
+- "Get the extension" in Connections › Apps › Your own Chrome opens the installation page at `/extension`.

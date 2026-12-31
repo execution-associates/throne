@@ -340,7 +340,7 @@ granted to each caller.
     - `test/own-chrome.test.ts` does this in a whole Chrome with the sites let in from the start.
       `test/own-chrome-person.test.ts` begins as a person does, with none: it has a screen of its own
       (Xvfb), and answers Chrome's question with real keys (xdotool). `test/own-line.test.ts` is the way
-      from the agent to it. Settings › Connections tells how it stands (`OwnChromePanel.ts`).
+      from the agent to it. Connections › Apps tells how it stands (`OwnChromePanel.ts`).
   - What the site does for the extension:
     - `bun packages/cloud/scripts/extension.ts <folder> <the site's origin>` makes the folder, and says
       its id, which is made of the `key` in its manifest. Only pages of that origin may speak to it.
@@ -353,7 +353,7 @@ granted to each caller.
     - The store gives a new item a key of its own: that one's public half then goes into the manifest,
       or the id is another than the one here.
     - `EXTENSION` is the id, as a variable of the Worker. Without it nothing of this is offered. The site
-      hands on `/ws/own-chrome` as it does the page's other sockets, and `/api/me` names the account
+      serves installation instructions at `/extension`, hands on `/ws/own-chrome` as it does the page's other sockets, and `/api/me` names the account
       (`user.email`) in the extension's window.
   - What the site does for the browser:
     - the binding `BROWSER` to Browser Run, `BROWSERS` to the class `Browser`, and a migration that

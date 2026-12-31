@@ -160,7 +160,7 @@ export interface Own {
 export async function ownChrome(): Promise<Own | null> {
   if (!about) await begin()
   if (!about) return null
-  const get = `https://chromewebstore.google.com/detail/${about.id}`
+  const get = "/extension"
   const got = (await ask({ do: "hello", ...whose() }, 3000)) as { value?: State } | undefined
   if (!got?.value) return { stands: "missing", get }
   const { connected, on } = got.value

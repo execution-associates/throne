@@ -96,3 +96,11 @@ it("does what is still waited for, and nothing that a sleeping computer hears to
   expect(asked.filter((one) => one.do !== "hello").map((one) => one.ref)).toEqual([1])
   expect(socket.sent.map((one) => JSON.parse(one).id)).toEqual(["1"])
 })
+
+it("links to the site's installation page when the extension is missing", async () => {
+  const { setSaid } = await import("../machines/machines.ts")
+  setSaid(["GET own-chrome"])
+  vi.stubGlobal("chrome", {})
+  const { ownChrome } = await import("./own.ts")
+  expect(await ownChrome()).toEqual({ stands: "missing", get: "/extension" })
+})

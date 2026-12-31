@@ -102,7 +102,8 @@ export async function extension(
     `{ if (globalThis.__throneOf !== "${version}") delete globalThis.__throneHands; const first = !globalThis.__throneHands; const hands = (${body})(); globalThis.__throneOf = "${version}"; if (first && !navigator.userActivation.hasBeenActive) hands.know() }\n`,
   )
   const { key: _, ...keyless } = manifest
-  const icons = { 16: "icon-16.png", 32: "icon-32.png", 192: "icon-192.png" }
+  cpSync(join(from, "../../../desktop/src-tauri/icons/128x128.png"), join(out, "icon-128.png"))
+  const icons = { 16: "icon-16.png", 32: "icon-32.png", 128: "icon-128.png", 192: "icon-192.png" }
   writeFileSync(
     join(out, "manifest.json"),
     JSON.stringify(
