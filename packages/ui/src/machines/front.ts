@@ -7,6 +7,7 @@ import { BrowserHost, BrowserRouter } from "effect/ui/html"
 import { Effect, Fiber, Layer } from "effect"
 import { App } from "../App.ts"
 import { placeOn } from "../domain/machineId.ts"
+import { hostedRoute } from "../linked/address.ts"
 import { AppRoute } from "../routes.ts"
 import { sendHeld } from "../shell/held.ts"
 import { dropModalReports, modalLog } from "../shell/modalLog.ts"
@@ -19,6 +20,7 @@ import { type Seat, takeSeat } from "./seat.ts"
 export const runFront = (
   all: Machines,
   options: {
+    readonly path?: (id: string) => string
     /** Told as another machine comes to the front. */
     readonly came?: (id: string) => void
   } = {},
@@ -58,7 +60,17 @@ export const runFront = (
   window.addEventListener(
     "popstate",
     (event) => {
-      const id = whose(event.state)
+      // A browser-created hash entry can have no state. Its machine is still in the path.
+      const route = options.path && hostedRoute(location.pathname)
+      if (route === null) {
+        event.stopImmediatePropagation()
+        return location.reload()
+      }
+      const id =
+        whose(event.state) ??
+        (route?.slug
+          ? all.list().find((one) => options.path?.(one.id) === location.pathname)?.id
+          : undefined)
       if (id === undefined || id === heading) return
       event.stopImmediatePropagation()
       // One that can't be reached now, or is gone: Now of the machine in front, never its namesake.
@@ -137,7 +149,9 @@ export const runFront = (
     document.getElementById("app")!.replaceChildren()
     all.bringForward(id)
     options.came?.(id)
-    history[step ? "pushState" : "replaceState"](null, "", `#${placeOn(id, to.replace(/^#/, ""))}`)
+    const path = options.path?.(id) ?? ""
+    const place = placeOn(id, to.replace(/^#/, ""))
+    history[step ? "pushState" : "replaceState"](null, "", `${path}#${place}`)
     begin()
     await drawn()
   }
@@ -149,6 +163,7 @@ export const runFront = (
   const place = here()
   if (place !== "" && placeOn(first, place) !== place)
     history.replaceState(history.state, "", `#${placeOn(first, place)}`)
+  if (options.path) history.replaceState(history.state, "", location.href)
   setSwitch((id, to, step) => void bring(id, to, step))
   begin()
   return { bring, native }

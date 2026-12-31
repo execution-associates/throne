@@ -1269,8 +1269,8 @@ test("a script's request says nothing of who asks, and nothing of the machine's 
       return Promise.all(${JSON.stringify([
         "https://ours.example/",
         "https://auth.ours.example/api",
-        "https://ours.example/m/cloud/mcp",
-        "https://ours.example/mcp",
+        "https://ours.example/sky-abc123/mcp",
+        "https://ours.example/desk-xyz987/mcp",
         "https://AUTH.OURS.EXAMPLE./api",
         "https://more.example/",
         `https://auth.ours.example/page-files/${other}-${mark}/a/b/c`,
@@ -1289,7 +1289,7 @@ test("a script's request says nothing of who asks, and nothing of the machine's 
     403, 403, 403, 403, 403, 403, 403, 202, 202, 202, 202, 403, 403,
   ])
   // A connected server pointed back at the machine cannot call its own MCP either.
-  for (const path of ["/m/cloud/mcp", "/mcp"]) {
+  for (const path of ["/sky-abc123/mcp", "/desk-xyz987/mcp"]) {
     const server = await mo.ask("PUT", "/api/gateway/servers/self", {
       name: "self",
       description: "",

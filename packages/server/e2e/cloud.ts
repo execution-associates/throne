@@ -40,17 +40,18 @@ export async function run(s: System) {
     // Each names the machine that it means, and gets to no other.
     if (pathname === "/api/feedback" && request.headers.get("throne-machine") !== "c_ada0000001")
       return no("another_machine", 409)
-    if (/^\/(m\/cloud\/|api\/cloud\/(touch|lock|times)$)/.test(pathname)) {
+    const traffic = /^\/sky--blue-abc123\/(api|ws)\//.test(pathname)
+    if (traffic || /^\/api\/cloud\/(touch|lock|times)$/.test(pathname)) {
       const names = request.headers.get("throne-machine") ?? url.searchParams.get("throne-machine")
       if (names !== "c_ada0000001") return no("another_machine", 409)
     }
-    if (pathname.startsWith("/m/cloud/")) {
+    if (traffic) {
       if (cloud.signedOut) return no("signed_out", 401)
       if (cloud.off)
         return request.method === "HEAD" ? no("another_machine", 409) : no("not_found", 404)
       if (cloud.away) return no("away", 503)
       if (!cloud.open) return no("locked", 423)
-      const to = `${base}${pathname.slice("/m/cloud".length)}${search}`
+      const to = `${base}${pathname.slice("/sky--blue-abc123".length)}${search}`
       const headers = new Headers({
         "x-test-account": whose,
         "x-test-person": "1",
@@ -66,7 +67,7 @@ export async function run(s: System) {
         headers,
         ...(["GET", "HEAD"].includes(request.method) ? {} : { body: await request.arrayBuffer() }),
       })
-      if (pathname === "/m/cloud/api/agent-asks" && forged) {
+      if (pathname === "/sky--blue-abc123/api/agent-asks" && forged) {
         const said = (await got.json()) as { asks: { agent?: object }[] }
         return Response.json({
           asks: said.asks.map((one) => ({
@@ -88,11 +89,29 @@ export async function run(s: System) {
       return new Response(got.body, { status: got.status, headers: said })
     }
     if (!cloud.on) return undefined
+    if (pathname === "/api/link/addresses")
+      return Response.json({
+        addresses: [
+          {
+            slug: "sky--blue-abc123",
+            machineId: "c_ada0000001",
+            name: "Cloud",
+            cloud: true,
+            owner: true,
+          },
+        ],
+      })
     if (pathname === "/api/cloud" && (cloud.off || cloud.signedOut))
       return Response.json({ machine: null })
     if (pathname === "/api/cloud")
       return Response.json({
-        machine: { id: "c_ada0000001", name: "Cloud", open: cloud.open, times: cloud.times },
+        machine: {
+          id: "c_ada0000001",
+          slug: "sky--blue-abc123",
+          name: "Cloud",
+          open: cloud.open,
+          times: cloud.times,
+        },
       })
     if (pathname === "/api/cloud/touch") return (cloud.touches++, Response.json({ open: true }))
     if (pathname === "/api/cloud/lock") {
@@ -163,9 +182,8 @@ export async function run(s: System) {
       ).text,
     ) as { ask_id: string }
 
-    // Somebody who has one begins with it, and their own machine is beside it, with no tap.
-    await page.evaluate(() => sessionStorage.clear())
-    await page.goto(`${site}/open/`)
+    // A cloud address wins over the paired machine this tab had open. Both are here.
+    await page.goto(`${site}/sky--blue-abc123/`)
     await isOpen(page)
     await page.waitForFunction(
       () =>
