@@ -253,6 +253,7 @@ granted to each caller.
     | `SHELL`                       | the path on the site of the shell's files; without it there is no shell                                                                           | `/shell/1/`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
     | `SHELL_NET`                   | `on` gives a machine's shell the internet, as much of it as `LIMITS` says; without it the shell has no network                                    | `on`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
     | `BROWSER`, `BROWSERS`         | bindings: Browser Run, and the Durable Objects of the class `Browser`; without both, agents have no browser                                       |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+    | `SHARES`                      | a service binding to what shows shared pages (`src/share/line.ts`); without it, no page is shared                                                 |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
   - `src/shell` is the machine such a throne has where the deployment says so
     (`SHELL`): a Linux in the person's own browser (unkernel, one processor in a
@@ -291,7 +292,8 @@ granted to each caller.
     (`browser-mac`, `browser-iphone`, `browser-mac-2`), for good. A page tells the guard when its person
     is at it (`{here}`, by their own presses and keys), so a terminal comes in the browser where they
     ask for it, and an agent's in the one that they last wrote to it from; else where a Linux runs, else
-    in any other that answers within five seconds (`Shell.where`). A terminal stays in its browser. In
+    in any other that answers within five seconds (`Shell.where`). The page's request says which browser
+    it is (`?shell=`), so that one which hasn't offered its shell yet is waited for those five seconds. A terminal stays in its browser. In
     another it is listed, and says where it is.
   - A page names its machine on both sockets. One whose browser has become
     another person's is closed with 4409, ends its Linux and loads anew.
@@ -408,6 +410,31 @@ granted to each caller.
     - `EXTENSION` is the id, as a variable of the Worker. Without it nothing of this is offered. The site
       serves installation instructions at `/extension`, hands on `/ws/own-chrome` as it does the page's other sockets, and `/api/me` names the account
       (`user.email`) in the extension's window.
+  - `src/share` shares a page by a link that anybody may open. `share.ts` is throne's half: an agent asks
+    with `share_page` for the first upload and to open a private link. The Inbox question covers
+    the title and files (`sum`). Updating a public page publishes immediately. The person shares one from its tab, where they see first which files go out and which stay
+    (`GET /api/shared/page`), and nothing goes out that isn't what they saw (`POST`; nobody else may). They
+    end it there or in Connections (`ui/src/share/SharedPages.ts`). A first publish that the site hasn't
+    answered is shown in both as waiting, and cancelled there as it is ended. Ending a page or making it
+    private never waits on its open question: what can't be taken back then is tidied later (`tidy`).
+    - What goes out are the files that a web page is made of and nothing beside them, no hidden file, key or
+      program (`types`, `excluded`), never `/files` or `/files/pages` as a whole, and no file that has the
+      value of a secret in it. A change goes out only as it is shared again, under the same link.
+    - A page that has no script of its own can run none there; where it has some, the person can have it
+      shown without them, which stays so when it is shared again.
+    - What shows it is a Worker of the site's own behind `line.ts`, and no visitor reaches the machine. The MCP
+      tools `share`, `list_shares` and `unshare` use the same publisher. The first upload, publishing a Doc
+      snapshot and opening a private link to the public require Inbox approval. Making a link private
+      changes access to the stored version immediately. Omitting visibility keeps current access and
+      defaults to private for a new share. A Doc is a read-only
+      snapshot of its Markdown as text. A private link keeps its address and gives no visitor access.
+      Ask for `visibility: "public"` to let anyone with the link read it. Named guests and writing
+      require a host that supports them.
+  - What the site does for sharing:
+    - the binding `SHARES` to an entrypoint that is `Shares` (`line.ts`); without it the tools say sharing is not
+      configured and there is no button or setting. `SharesOffice` there is what it does for the site alone;
+    - `METER` may have a method `sharing({machine})`: `{pages, mb, opened}`, how many pages at once, the
+      size of one and how often all are opened in a day; null, or no such method, is none.
   - What the site does for the browser:
     - the binding `BROWSER` to Browser Run, `BROWSERS` to the class `Browser`, and a migration that
       adds it under `new_sqlite_classes`; it hands on `/ws/browser` as it does the page's other sockets;

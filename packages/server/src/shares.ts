@@ -29,6 +29,13 @@ export type Config = {
   anonymousWrite: boolean
   pushAnonymous: boolean
 }
+/** Both publishers ask for the first upload, every Doc, and any opening to the public. */
+export const needsShareApproval = (
+  doc: boolean,
+  before: Config["visibility"] | undefined,
+  after: Config["visibility"],
+) => doc || before === undefined || (after === "public" && before !== "public")
+
 type Row = {
   page: string
   id: string
@@ -577,10 +584,8 @@ export class Shares {
     const slug = old?.slug ?? approval?.slug ?? crypto.randomUUID()
     if (
       asker &&
-      (doc ||
-        !old ||
+      (needsShareApproval(doc, prior?.visibility, c.visibility) ||
         Object.keys(c.people).some((e) => !prior?.people[e]) ||
-        (c.visibility === "public" && prior?.visibility !== "public") ||
         mail.length ||
         (c.visibility !== "private" &&
           Object.keys(c.people).some((e) => !prior?.people[e] || prior.visibility === "private")) ||

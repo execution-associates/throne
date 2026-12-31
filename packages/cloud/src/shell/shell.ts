@@ -21,6 +21,11 @@ export const inBrowser = (address: string): boolean => addressed.test(address)
 /** The agent that opens a terminal, where it is not its person who does. */
 const starter = new AsyncLocalStorage<string>()
 export const openedBy = <A>(agent: string, work: () => A): A => starter.run(agent, work)
+/** The browser that the person's page says its request comes from. */
+const asking = new AsyncLocalStorage<string>()
+/** It only says which of the person's own pages to take first, and lets nobody do anything. */
+export const askedFrom = <A>(browser: string | null, work: () => A): A =>
+  browser === null ? work() : asking.run(browser, work)
 
 export const closed =
   "The shell runs in the person's own browser, and needs Throne open there. No page has it open now."
@@ -372,14 +377,15 @@ export class Shell {
     }
   }
   /**
-   * The page that a new terminal goes to. A person's is where they press for it. An agent's is where its
+   * The page that a new terminal goes to. A person's is where they press for it: their page says which
+   * browser that is, also before it has offered its shell, and is waited for. An agent's is where its
    * person last wrote to it, so that they see it come; else where a Linux runs already, else any other.
    * One that is asleep, as in a phone that lies in a pocket, says nothing, and is passed over.
    */
   private async where(): Promise<Offer> {
     const { pages } = this.deps
     const agent = starter.getStore()
-    const theirs = agent === undefined ? undefined : this.wroteFrom.get(agent)
+    const theirs = agent === undefined ? asking.getStore() : this.wroteFrom.get(agent)
     let open = await pages()
     // Loaded anew, a page is gone for a moment.
     const missing = () =>

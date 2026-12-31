@@ -16,7 +16,6 @@ const absent = {
   "No theme or skill directories on disk": `delete_theme get_theme get_theme_brief list_gateway_skills save_theme set_gateway_skill_roots`,
   "No host tap or vault CLI": `import_secrets link_vault list_link_vaults read_login sync_secret_links unlink_vault unmask_secret`,
   "No desktop session or coordinator process": `get_duet_session list_coordinators send_to_claude_project send_to_duet`,
-  "Page sharing is served by the site": `list_shares share unshare`,
   "Only web push is available": `add_push_iphone`,
 }
 const params = modernParams({}, { name: "throne-e2e", version: "1" })

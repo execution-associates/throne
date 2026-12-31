@@ -30,7 +30,7 @@ import { home } from "../files/store.ts"
 import { CloudMessages, type Show } from "./messages.ts"
 
 /** The pane of the pages that an MCP client opens, who has no agent's of its own. */
-const client: PageOwner = {
+export const client: PageOwner = {
   page: "claude.ai",
   title: "claude.ai",
   address: "",
@@ -38,9 +38,10 @@ const client: PageOwner = {
   cwd: home,
 }
 
-const note = ` This throne is in the cloud: give html (the whole document, up to 5 MB) with a title, and it is kept as a file and shown; the same title again replaces it. Or give the path of a file in ${home} (write_file). An agent of this throne has it beside itself, and hears its events by itself. Opened by an MCP client, without terminal, it is in the Library under claude.ai, and what it sends is held: read it with page_events. A page here cannot be shared by a public link yet.`
+const note = ` This throne is in the cloud: give html (the whole document, up to 5 MB) with a title, and it is kept as a file and shown; the same title again replaces it. Or give the path of a file in ${home} (write_file). An agent of this throne has it beside itself, and hears its events by itself. Opened by an MCP client, without terminal, it is in the Library under claude.ai, and what it sends is held: read it with page_events.`
 
 export interface PagesDeps {
+  readonly shares: import("../../../server/src/pages.ts").LinkSharing
   readonly db: Db
   readonly files: CloudFilesPart
   /** The site's origin, and the one that frames are loaded from. */
@@ -109,6 +110,7 @@ export function cloudPages(deps: PagesDeps): {
         sessionTerminal: async () => undefined,
         here: {
           caller: client,
+          sharing: deps.shares,
           // In a folder of its own: a page may load what is beside it.
           keep: (title, html) =>
             roomFor(async () => {
@@ -137,7 +139,7 @@ export function cloudPages(deps: PagesDeps): {
         request.method === "GET"
           ? Response.json({ shares: [] })
           : Response.json(
-              { error: "Pages and docs of a throne in the cloud cannot be shared by a link yet." },
+              { error: "Use the sharing tools to share a page or doc here." },
               { status: 409 },
             ),
       ),

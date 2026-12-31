@@ -65,6 +65,9 @@ const configured = (site: string) =>
       ...(given.CHROME
         ? [{ binding: "BROWSER", service: "cloud-test", entrypoint: "TestBrowsers" }]
         : []),
+      ...(given.SHARED
+        ? [{ binding: "SHARES", service: "cloud-test", entrypoint: "TestShares" }]
+        : []),
     ],
     // As a deployment sets them, but smaller.
     ...(given.LIMITED
