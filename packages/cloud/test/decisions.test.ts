@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test"
 import type { Questions } from "../../server/src/decisions/model.ts"
 import { answersIn, judge, judging } from "../src/agents/decisions.ts"
-import { until } from "./agent.ts"
+import { ownAccount, until } from "./agent.ts"
 import { requests, script, textOf, vars } from "./outside.ts"
 import { as, hosts, onDisk, useMachines } from "./running.ts"
 
@@ -106,6 +106,12 @@ export default Pipeline.make("post-sorted", [
 ])`
   const job = await make("post-sorted", wired(), { pipeline: true })
   expect(job.build).toMatchObject({ ok: true })
+  // A saved agent default is unrelated to a pipeline's configured decision models.
+  expect((await ownAccount(ann, "sk-the-account-33333333")).status).toBe(200)
+  expect((await ann.ask("POST", "/api/agents/defaults", { claudeModel: "mine/big" })).status).toBe(
+    200,
+  )
+  expect((await ownAccount(ann)).status).toBe(200)
   const push = (text: string) =>
     fetch(source.url, {
       method: "POST",

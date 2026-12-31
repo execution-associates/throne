@@ -1,10 +1,11 @@
 // Pipelines on the cloud machine: scripts wired to a schedule, a webhook, an event and each other, held,
 // watched, cut off and called, over HTTP and MCP on Cloudflare's own runtime.
 import { expect, test } from "bun:test"
-import { until } from "./agent.ts"
+import { ownAccount, until } from "./agent.ts"
+import { requests, textOf, vars } from "./outside.ts"
 import { as, cut, hosts, onDisk, printed, start, useMachines } from "./running.ts"
 
-useMachines()
+useMachines(vars)
 const ann = as("account-ann-1", true)
 const bo = as("account-bo-22", true)
 type Who = ReturnType<typeof as>
@@ -76,7 +77,12 @@ const jobs = async (who: Who) => {
     who,
     "tell",
     script(
-      `export default tell.handler((row) => Step.run("tell", ${fetches("tell", "row")}).pipe(Effect.as(null)) as never)`,
+      `import { agent } from "throne"
+export default tell.handler((row) => Effect.gen(function* () {
+  if (row.id === "a") yield* agent({repo:"scratch",prompt:"check the tide table"})
+  yield* Step.run("tell", ${fetches("tell", "row")})
+  return null
+}) as never)`,
     ),
   )
 }
@@ -86,6 +92,12 @@ const of = (path: string) => told.filter((one) => one.path === path).map((one) =
 
 test("what a schedule finds goes from script to script, by a rule, each item once", async () => {
   await jobs(ann)
+  // Even when its person's default disappears, a scheduled pipeline can still start an agent.
+  expect((await ownAccount(ann, "sk-the-account-44444444")).status).toBe(200)
+  expect((await ann.ask("POST", "/api/agents/defaults", { claudeModel: "mine/big" })).status).toBe(
+    200,
+  )
+  expect((await ownAccount(ann)).status).toBe(200)
   found = [
     { id: "a", text: "low", facts: { big: true } },
     { id: "b", text: "high", facts: { big: false } },
@@ -117,6 +129,10 @@ test("what a schedule finds goes from script to script, by a rule, each item onc
     )
   })
   expect(of("tell")).toEqual([{ id: "a", text: "low!", facts: { big: true } }])
+  const asked = await until(async () =>
+    requests.find((one) => textOf(one).includes("check the tide table")),
+  )
+  expect(asked.body.model).toBe("model-large")
   expect(
     of("mark")
       .map((one) => one.id)

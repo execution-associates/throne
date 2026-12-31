@@ -653,3 +653,26 @@ test("expiry or stop while waiting costs nothing and does not send the prompt", 
   expect(spent).toEqual([])
   expect(calls).toBe(0)
 })
+
+test("a deployment can set chat effort and the person's explicit choice overrides it", async () => {
+  const efforts: unknown[] = []
+  const config = chatConfig(async (request) => {
+    efforts.push(((await request.json()) as Record<string, unknown>).reasoning_effort)
+    return Response.json({}, { status: 429 })
+  })
+  const defaults = {
+    ...config,
+    MODELS: JSON.stringify([
+      {
+        id: "m",
+        context: 5000,
+        max_tokens: 100,
+        efforts: ["off", "low", "high", "max"],
+        request: { reasoning_effort: "low" },
+      },
+    ]),
+  }
+  await askChat(defaults, call("usual"))
+  await askChat(defaults, { ...call("override"), effort: "off" })
+  expect(efforts).toEqual(["low", "off"])
+})

@@ -331,7 +331,7 @@ async function askChat(
     tool_choice,
     parallel_tool_calls,
     stream_options,
-    reasoning_effort: effort,
+    ...(effort ? { reasoning_effort: effort } : {}),
     model: spec.id,
     stream: true,
     max_tokens: asked.max_tokens,

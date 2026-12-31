@@ -591,15 +591,30 @@ ${memory || "(nothing yet)"}`
             const flags = args.args as string[] | undefined
             if (flags?.length && (flags.length !== 2 || flags[0] !== "--effort" || !flags[1]))
               throw new ActionError("A cloud bot only takes --effort and its level.")
-            const previous = one.name === "update_bot" ? await bots().get(name) : undefined
+            const patch = one.name === "update_bot"
+            const previous = patch
+              ? await bots().get(name)
+              : (await bots().list()).find((bot) => bot.name === name)
             const chosen =
-              args.model === undefined ? previous?.model : (args.model as string | null)
-            const { model, effort } = deps.agents().choice(chosen ?? "", flags?.[1] ?? "")
-            const keep = flags === undefined && model === (previous?.model ?? "")
+              patch && args.model === undefined
+                ? previous?.model
+                : (args.model as string | null | undefined)
+            // Setup submits the whole form, even when only autostart changed.
+            const changed =
+              !previous ||
+              (chosen ?? "") !== (previous.model ?? "") ||
+              ((!patch || flags !== undefined) && (flags?.[1] ?? "") !== (previous.args[1] ?? ""))
+            const choice = changed
+              ? deps.agents().choice(chosen ?? "", flags?.[1] ?? "")
+              : undefined
             const made = await run({
               ...args,
-              model: model || null,
-              args: keep ? (previous?.args ?? []) : effort ? ["--effort", effort] : [],
+              ...(choice
+                ? {
+                    model: choice.model || null,
+                    args: choice.effort ? ["--effort", choice.effort] : [],
+                  }
+                : {}),
               ...elsewhere,
               folder: folderOf(name),
             })

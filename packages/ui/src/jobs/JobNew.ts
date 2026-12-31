@@ -4,7 +4,7 @@ import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AppRoute, href, JobStarter, jobNewRoute, jobRoute, jobsRoute } from "../routes.ts"
 import { loadAgentDefaults, loadHarnesses } from "../client.ts"
-import { effortsFor } from "../domain/effort.ts"
+import { availableDefault, effortsFor } from "../domain/effort.ts"
 import { inCloud } from "../linked/marker.ts"
 import { EffortSelect } from "../ui/EffortSelect.ts"
 import { Bar } from "../ui.ts"
@@ -38,7 +38,12 @@ const LoadEfforts = Command.make("jobNew/LoadEfforts", {}, () =>
   Effect.promise(async () => {
     const [read, defaults] = await Promise.all([loadHarnesses(""), loadAgentDefaults()])
     const own = read.ok ? read.value.find((one) => one.id === "claude-sdk") : undefined
-    const levels = own ? effortsFor(own, defaults.ok ? (defaults.value.claudeModel ?? "") : "") : []
+    const levels = own
+      ? effortsFor(
+          own,
+          availableDefault(own, defaults.ok ? (defaults.value.claudeModel ?? "") : ""),
+        )
+      : []
     const effort = defaults.ok ? (defaults.value.claudeEffort ?? "") : ""
     return JobNewMessage.LoadedEfforts({ levels, effort: levels.includes(effort) ? effort : "" })
   }),

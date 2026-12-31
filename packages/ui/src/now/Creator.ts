@@ -7,7 +7,12 @@ import { Icon } from "../icons.ts"
 import { ModelProfile, Project, Provider } from "@throne/protocol"
 import { request } from "../api.ts"
 import { EffortSelect } from "../ui/EffortSelect.ts"
-import { effortName, effortsFor, modelName as ownModelName } from "../domain/effort.ts"
+import {
+  availableDefault,
+  effortName,
+  effortsFor,
+  modelName as ownModelName,
+} from "../domain/effort.ts"
 import * as client from "../client.ts"
 import { Switch } from "../ui.ts"
 import { unopened, unreadable } from "../linux/says.ts"
@@ -1557,7 +1562,9 @@ export const Creator = Html.component({
           : { model: defaults.ompModel, effort: defaults.ompEffort }
       const ompModel =
         !model.touched.includes("ompModel") && remembered.model !== undefined
-          ? remembered.model
+          ? model.own
+            ? availableDefault(model.own, remembered.model)
+            : remembered.model
           : model.ompModel
       const ompEffort =
         !model.touched.includes("ompEffort") && remembered.effort !== undefined
@@ -2011,6 +2018,9 @@ export const Creator = Html.component({
       $.set({
         ...$.model,
         own,
+        ompModel: $.model.touched.includes("ompModel")
+          ? $.model.ompModel
+          : availableDefault(own, $.model.ompModel),
         harness: "claude-sdk",
         defaultHarness: "claude-sdk",
       }),
