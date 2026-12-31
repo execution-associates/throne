@@ -2875,8 +2875,8 @@ it belongs to, even past midnight. Throne waits for herdr-core to report a quiet
 It also waits for queued and running jobs. Service jobs run continuously and are
 supervised, and parked workflows have no active step. Both may stay up. Throne
 checks again just before the switch. Network and deploy lock failures can be retried.
-A failed version waits for a manual retry. Only the owner can install or change the
-schedule. Linked browsers prove each change with a fresh passkey. On a shared machine
+A release that fails its health check waits for a manual retry. The owner alone can
+install or change the schedule. Linked browsers prove each change with a fresh passkey. On a shared machine
 use the paired browser, since guests' programs can reach the local HTTP listener too.
 The HTTP endpoint exposes status to readers. MCP and the assistant have no update action.
 
@@ -2885,9 +2885,12 @@ exact start command. Systemd runs the root-owned script as the service account w
 `NoNewPrivileges`. All downloads, extraction, version checks, file changes and signals
 use that account. The worker takes the same nonblocking file lock as a deploy. It
 exchanges the whole install directory with a staged sibling in one filesystem operation.
-The command links still point into that directory. Throne and its model gateway restart
-under systemd. The tap and herdr-core continue. A program-only installation takes effect
-on the next start and has no health check or automatic rollback. Source deployments only report updates. The host updates cloud machines.
+The command links still point into that directory. Throne restarts under systemd.
+The gateway restarts only when its bundle digest changes. It allows up to 30 seconds
+for replies already streaming to finish. The worker checks each unit’s PID and process
+start time before force-stopping a hung process. The tap and herdr-core continue.
+A program-only installation takes effect on the next start and has no health check or automatic rollback. Source deployments
+only report updates. The host updates cloud machines.
 
 The release workflow checks out the full history. `scripts/compile-server.ts` records
 the last change to host deployment inputs and the last change affecting migrations.

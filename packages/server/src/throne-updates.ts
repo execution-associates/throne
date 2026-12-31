@@ -7,9 +7,9 @@ import { defaultTime, dueDay, localZone, newer, timeRule, validZone } from "./cl
 import { throneVersion } from "./version.ts"
 import type { RunSummary } from "./jobs/store.ts"
 import { verificationProblem } from "./update-provenance.ts"
+import { updateHost } from "./update-host.ts"
 
 const repo = "execution-associates/throne"
-const unit = "/etc/systemd/system/throne-update.service"
 const testApi = Bun.env.NODE_ENV === "test" ? process.env.THRONE_TEST_RELEASE_API : undefined
 export const stable = (v: unknown): v is string =>
   typeof v === "string" && /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(v)
@@ -25,11 +25,12 @@ export const selectedDay = (
   const day = dueDay({ ...s, timezone: s.zone }, now)
   return day && s.days.includes(new Date(day).getUTCDay()) ? day : undefined
 }
-export const installFolder = () => dirname(process.execPath)
+export const installFolder = () => updateHost.folder
 function installMode(): UpdateState["mode"] {
   if (process.env.THRONE_INSTALL_KIND === "source" || !releaseBuild()) return "source"
   if (process.env.THRONE_INSTALL_KIND === "unsupported") return "unsupported"
-  if (process.env.THRONE_INSTALL_KIND === "service") return existsSync(unit) ? "service" : "legacy"
+  if (process.env.THRONE_INSTALL_KIND === "service")
+    return updateHost.hasUnit() ? "service" : "legacy"
   if (
     process.env.INVOCATION_ID &&
     process.platform === "linux" &&
@@ -68,6 +69,8 @@ export interface Attempt {
   started: number
   stage?: string
   safe?: boolean
+  gatewayChanged?: boolean
+  before?: { server: string; gateway: string }
 }
 interface RecordState extends UpdateState {
   pending?: Attempt
@@ -79,7 +82,7 @@ interface RecordState extends UpdateState {
   installer?: string
 }
 const key = "throne_release_updates"
-export async function readUpdates(db: Db): Promise<RecordState> {
+export async function readUpdates(db: Db, worker = false): Promise<RecordState> {
   const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key)
   const s: RecordState = {
     ...cloudUpdates(),
@@ -90,7 +93,8 @@ export async function readUpdates(db: Db): Promise<RecordState> {
     current: throneVersion,
     mode: installMode(),
   }
-  if (s.staged && !newer(s.staged, s.current)) {
+  // The worker may already be the staged binary while its server still runs the old one.
+  if (!worker && s.staged && !newer(s.staged, s.current)) {
     if (s.staged === s.current && !s.busy && !s.failed) s.result = `Updated to Throne ${s.current}.`
     delete s.staged
   }
@@ -169,13 +173,15 @@ async function start(db: Db, s: RecordState, automatic: boolean, day?: string, u
     !version ||
     version === s.installer ||
     !upgrades(version, throneVersion, automatic) ||
+    (s.staged !== undefined && !upgrades(version, s.staged, automatic)) ||
     !["service", "program"].includes(installMode())
   )
     throw new Error("This update needs the installer.")
+  if (!automatic) s.failedVersions = s.failedVersions?.filter((item) => item !== version) ?? []
   s.pending = {
     version,
     automatic,
-    from: throneVersion,
+    from: s.staged ?? throneVersion,
     unverified: !automatic && unverified,
     started: Date.now(),
   }
@@ -185,27 +191,7 @@ async function start(db: Db, s: RecordState, automatic: boolean, day?: string, u
   if (day) s.day = day
   await writeUpdates(db, s)
   try {
-    if (installMode() === "service") {
-      const child = Bun.spawn(
-        [
-          "/usr/bin/sudo",
-          "-n",
-          "/usr/bin/systemctl",
-          "start",
-          "--no-block",
-          "throne-update.service",
-        ],
-        { stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 10000 },
-      )
-      if ((await child.exited) !== 0) throw new Error()
-    } else {
-      const child = Bun.spawn([process.execPath, "update-worker"], {
-        stdin: "ignore",
-        stdout: "ignore",
-        stderr: "ignore",
-      })
-      child.unref()
-    }
+    await updateHost.start(installMode() === "service")
   } catch {
     s.busy = false
     s.failed = true

@@ -93,6 +93,7 @@ import { fileSealer } from "./sealer-file.ts"
 import { useOnePasswordCli } from "./onepassword-cli.ts"
 import { alertActions } from "./api-alerts.ts"
 import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
+import { updateHost } from "./update-host.ts"
 import { configureUpdates, throneUpdates, tickUpdates, jobsQuiet } from "./throne-updates.ts"
 import { idleStates } from "@throne/protocol"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
@@ -1295,6 +1296,9 @@ setInterval(() => {
     void tickUpdates(quietForUpdate).catch(() =>
       console.warn("Could not check for Throne updates."),
     )
+}, updateHost.tickMs)
+setInterval(() => {
+  if (!runner.held()) return
   const work = durableService.current()
   if (work) {
     // The schedule follows the setting, which any throne on the database may change.

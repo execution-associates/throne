@@ -2,6 +2,7 @@ import { beforeAll, describe, test as bunTest } from "bun:test"
 import { resolve } from "node:path"
 import { buildThrone, journey } from "./system.ts"
 import { run as restart } from "./restart.ts"
+import { updateService } from "./update-service.ts"
 import { run as claudeView } from "./claude-view.ts"
 import { run as docs } from "./docs.ts"
 import { run as agent } from "./agent.ts"
@@ -53,6 +54,11 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
     "sharing a machine with a second browser and passkey",
     () => journey("sharing", sharedMachine),
     180_000,
+  )
+  test(
+    "a scheduled release switches, recovers a hung server and permits manual retry",
+    () => journey("update-service", updateService),
+    90000,
   )
   // The longest first: they run side by side, and one begun late would be waited for alone.
   test(
