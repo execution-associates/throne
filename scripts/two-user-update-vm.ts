@@ -254,3 +254,5 @@ assert(now.result?.includes("agents machine is not connected"), now.result ?? ""
 run("rm", `${theirs}/herdr-core`)
 await wait("the agents machine again", home)
 console.log("a broken core of the agents' own left the release in place, with a warning")
+// The stand-in would keep this running.
+process.exit(0)
