@@ -72,6 +72,12 @@ const otherTabs =
 const ask = window.fetch.bind(window)
 const Socket = window.WebSocket
 
+const assistantFailure = async (response: Response) => {
+  const body = (await response.json().catch(() => null)) as { code?: unknown } | null
+  if (body?.code === "machine_address" || body?.code === "expired") return new Error(body.code)
+  return new Error("unreachable")
+}
+
 const json = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
   let answer: Response
   try {
@@ -86,6 +92,7 @@ const json = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
     const said = whyFrom(why)
     if (said) throw new Error(`${said.title}. ${said.text}`)
   }
+  if (!answer.ok && path.startsWith("/api/assistant/")) throw await assistantFailure(answer)
   if (!answer.ok) throw new Error(answer.status === 409 ? "other-account" : "unreachable")
   return (await answer.json()) as T
 }
@@ -480,11 +487,13 @@ const letIn = async (
         grant = String(message.id)
         void approve()
           .then(end.resolve)
-          .catch(() =>
+          .catch((error: unknown) => {
+            if (error instanceof Error && ["machine_address", "expired"].includes(error.message))
+              return end.reject(error)
             end.reject(
               new Error("The site could not connect this assistant. Try connecting again."),
-            ),
-          )
+            )
+          })
         return
       }
       if (message.t === "ended")
@@ -564,7 +573,7 @@ const assistants: Assistants = {
       )
       return new Promise<never>(() => undefined)
     }
-    throw new Error(answer.status === 404 ? "cloud-off" : "unreachable")
+    throw await assistantFailure(answer)
   },
   refuse: async (request) => {
     const { url } = await json<{ url: string }>("/api/assistant/refuse", post({ request }))

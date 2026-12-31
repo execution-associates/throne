@@ -12,10 +12,13 @@ const asked = {
 }
 /** What the site answers to Allow. web.ts keeps the fetch that was there as it loaded. */
 const site = vi.hoisted(() => {
-  const site = { status: 403, body: "" }
+  const site = { status: 403, body: "", code: "" }
   window.fetch = (async (_path: string, init: RequestInit) => {
     site.body = String(init.body)
-    return Response.json({ url: "https://claude.ai/done" }, { status: site.status })
+    return Response.json(
+      { code: site.code, url: "https://claude.ai/done" },
+      { status: site.status },
+    )
   }) as unknown as typeof fetch
   return site
 })
@@ -26,6 +29,7 @@ beforeEach(() => {
   sessionStorage.clear()
   gone.length = 0
   site.status = 403
+  site.code = ""
   vi.spyOn(location, "assign").mockImplementation((to) => void gone.push(String(to)))
 })
 afterEach(() => void vi.restoreAllMocks())
@@ -135,4 +139,52 @@ test("a machine address fixes the consent to that machine even with another pair
   expect(document.body.textContent).toContain("Nothing was connected")
   await open("sky", true)
   expect(document.body.textContent).toContain("into Studio?")
+})
+
+test("an owner can go directly to pairing when this browser has no key", async () => {
+  const allow = vi.fn()
+  await letAssistantIn(
+    {
+      ...web,
+      state: async () => ({ signed_in: true, site: null, keys: null, machines: [] }),
+      assistants: {
+        ...web.assistants!,
+        allow,
+        ask: async () => ({ ...asked, cloud: false, machines: [asked.machineId] }),
+      },
+    },
+    "one",
+  )
+  expect(document.body.textContent).toContain("Then start connecting again from your assistant.")
+  expect(document.body.textContent).not.toContain("Allow with your passkey")
+  const pair = [...document.querySelectorAll("button")].find(
+    (one) => one.textContent === "Enter the code",
+  )!
+  pair.click()
+  expect(gone).toEqual(["/open/?add=1"])
+  expect(allow).not.toHaveBeenCalled()
+})
+
+test.each([
+  ["machine_address", "This address isn't a machine you own. Copy the current one from Machines."],
+  ["expired", "This request has expired. Start connecting again from the assistant."],
+])("consent explains %s on opening and on approval", async (code, words) => {
+  await letAssistantIn(
+    {
+      ...web,
+      assistants: {
+        ...web.assistants!,
+        ask: async () => {
+          throw new Error(code)
+        },
+      },
+    },
+    "one",
+  )
+  expect(document.body.textContent).toContain(words)
+  site.status = 404
+  site.code = code
+  ;(await load("one")).allow.click()
+  await vi.waitFor(() => expect(document.body.textContent).toContain(words))
+  expect(gone).toEqual([])
 })

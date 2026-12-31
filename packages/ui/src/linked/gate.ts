@@ -157,7 +157,8 @@ const reasons: Record<string, string> = {
   "old-browser":
     "This browser can't keep a key that stays unreadable, which opening a machine needs. A current Chrome, Edge, Safari or Firefox can.",
   "signed-out": "You are signed out of the site. Sign in again to go on.",
-  "cloud-off": "Your cloud machine is switched off, or this request has expired.",
+  machine_address: "This address isn't a machine you own. Copy the current one from Machines.",
+  expired: "This request has expired. Start connecting again from the assistant.",
   "other-account": "That machine is in somebody else's account at the site.",
   differ:
     "The words don’t match. Nothing was connected. Run throne join again. If the words still differ, stop and check that you’re on the right site.",
@@ -977,7 +978,7 @@ export const letAssistantIn = async (host: Host, request: string) => {
     return stop(
       text === "signed-out"
         ? "You have been signed out. Start connecting again from the assistant."
-        : "This request has expired. Start connecting again from the assistant.",
+        : said(error),
     )
   }
   if (!asking.machineId || !asking.machineName)
@@ -1024,7 +1025,20 @@ export const letAssistantIn = async (host: Host, request: string) => {
   const told = await host.state()
   const machine = told.machines.find((one) => one.id === asking.machineId)
   if (!told.signed_in || !machine)
-    return stop(`Connect this browser to ${asking.machineName} first, then try again.`)
+    return show(
+      "page",
+      title(`Connect this browser to ${asking.machineName}`),
+      words(
+        `Enter the code from ${asking.machineName}. Then start connecting again from your assistant.`,
+      ),
+      element(
+        "div",
+        { className: "row" },
+        button("Enter the code", () => location.assign("/open/?add=1"), true),
+        refuse,
+      ),
+      wrong,
+    )
   const allow = button(
     "Allow with your passkey",
     () => {
