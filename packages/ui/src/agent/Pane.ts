@@ -322,7 +322,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
   const size = Math.round((pane?.size ?? paneShare.initial) * 1000) / 10
   const dragging = model.drag?.id === page
   const kidOf = (tab: string) => kids.find((kid) => kid.address === addressOf(tab))
-  // A phone's terminal, the agent's own or a tab's, can have the page to itself (app.css hides the rest).
+  // A phone's terminal, the agent's own or a tab's, has no footer under it, and can have the page to itself (app.css hides the rest).
   const terminalShown =
     phone &&
     touchKeyboard() &&
@@ -337,7 +337,11 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
   }
   return h.div
     .key(`pane-${page}`)
-    .class("work relative flex min-h-0 min-w-0 flex-1 flex-col", full && "terminal-full")
+    .class(
+      "work relative flex min-h-0 min-w-0 flex-1 flex-col",
+      terminalShown && "terminal-shown",
+      full && "terminal-full",
+    )
     .children(
       ShareHost(h, { key: page, props: { page } }),
       full &&

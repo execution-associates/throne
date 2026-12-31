@@ -1593,8 +1593,9 @@ select.caret {
     translate: none;
   }
 }
-/* A phone's terminal with the page to itself: only its keys stay with it (agent/Pane.ts). */
-.app:has(.terminal-full) :is(.tabbar, .usage-strip),
+/* A phone's terminal has the footer's room; with the page to itself, only its keys stay with it
+   (agent/Pane.ts). */
+.app:has(.terminal-shown) :is(.tabbar, .usage-strip),
 .view:has(.terminal-full) > .bar {
   display: none;
 }
@@ -1602,7 +1603,7 @@ select.caret {
   top: 3.5rem;
 }
 /* The tab bar kept it clear of an iPhone's home indicator. */
-html:not(.keyboard-up) .terminal-full .touch-dock {
+html:not(.keyboard-up) .terminal-shown .touch-dock {
   padding-bottom: max(0.5rem, calc(env(safe-area-inset-bottom) * 0.6));
 }
 .dock-field {

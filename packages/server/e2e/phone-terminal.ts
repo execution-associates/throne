@@ -172,7 +172,7 @@ export async function run(s: System) {
         (all) => all.filter((one) => (one as HTMLElement).offsetParent !== null).length,
       )
     await phone.tap(".terminal-maximize")
-    await s.until(async () => (await row()).rows > tall0 + 4, "more rows")
+    await s.until(async () => (await row()).rows > tall0 + 2, "more rows")
     assert.equal(await bars(), 0)
     await key("up")
     if (process.env.THRONE_E2E_SHOTS)
@@ -181,7 +181,8 @@ export async function run(s: System) {
     await phone.waitForSelector(".terminal-restore", { visible: true })
     await phone.tap(".terminal-restore")
     await s.until(async () => (await row()).rows === tall0, "the rows it had")
-    assert.equal(await bars(), 3)
+    // The tab bar is away under any terminal, and back under the Chat.
+    assert.equal(await bars(), 2)
 
     // The phone's stream dropped and rejoined: the desk keeps its size.
     await desk.mouse.click(...(await middle(desk)))
@@ -205,6 +206,7 @@ export async function run(s: System) {
       await phone.$eval("textarea[data-chat-draft]", (one) => (one as HTMLTextAreaElement).value),
       /later$/,
     )
+    assert.equal(await bars(), 3)
     const { agentView } = await s.api<{ agentView: Record<string, string> }>("ui-state")
     const views = Object.entries(agentView)
     assert.equal(views.find(([id]) => id.startsWith("phone:"))?.[1], "chat")
