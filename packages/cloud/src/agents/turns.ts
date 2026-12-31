@@ -981,7 +981,7 @@ export class Turns {
     session: string,
     live: Live,
     epoch: number,
-    { id, model, content, stop, usage }: Whole,
+    { id, model, content, stop, usage, shortened }: Whole,
     sent: number,
     /** Which model was asked: what it thought is for no other. */
     asked: string,
@@ -1021,7 +1021,14 @@ export class Turns {
           session,
         )
       if (stop === "max_tokens")
-        await this.add(session, note("The answer was as long as this model writes, and ends here."))
+        await this.add(
+          session,
+          note(
+            shortened
+              ? "This answer was cut short to fit your remaining model credit."
+              : "The answer was as long as this model writes, and ends here.",
+          ),
+        )
       const more = await db.get("SELECT 1 FROM cloud_inputs WHERE session=?", session)
       over = calls.length === 0 && more === undefined
       await db.run("UPDATE cloud_sessions SET tries=0, going=? WHERE id=?", Number(!over), session)
@@ -1105,7 +1112,13 @@ export class Turns {
     const events = new SseReader()
     const blocks: Block[] = []
     const json: string[] = []
-    const whole = { id: "", model: "", stop: "", usage: {} as Record<string, unknown> }
+    const whole = {
+      id: "",
+      model: "",
+      stop: "",
+      shortened: answer.headers.has("x-throne-shortened"),
+      usage: {} as Record<string, unknown>,
+    }
     let over = false
     let size = 0
     try {
@@ -1604,6 +1617,7 @@ const tooLongToSend =
   "This conversation is as long as its model can read. Start a new agent, and tell it what it needs from here."
 
 interface Whole {
+  readonly shortened: boolean
   readonly id: string
   readonly model: string
   readonly content: Block[]
