@@ -1156,7 +1156,11 @@ export class Browser extends DurableObject<Env> {
       this.closed(id)
       await this.env.BROWSER?.closeSession(id).catch((error: unknown) => {
         console.error("a browser was not closed:", String(error))
-        this.put("left", [...this.unclosed(), { id, since: Date.now() }])
+        // A network stop and a shutdown can be saving the same session at once. Keep the
+        // first failure time and a single retry, or a second one can follow the final alert.
+        const left = this.unclosed()
+        if (!left.some((one) => one.id === id))
+          this.put("left", [...left, { id, since: Date.now() }])
       })
     }
     socket?.close()
