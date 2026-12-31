@@ -1934,7 +1934,7 @@ export const App = Html.component({
       if (machine !== undefined) {
         const had = pinsWith(model.pins, world.others, key).filter((one) => one !== key)
         return $.set({
-          ...withOther(machine, { pins: pinned ? [...had, key] : had }),
+          ...withOther(machine, { pins: pinned ? [key, ...had] : had }),
           menu: null,
         }).run(SavePinOn.make({ machine, key: own, pinned }))
       }
@@ -1942,7 +1942,7 @@ export const App = Html.component({
       const pins = pinned
         ? model.pins.includes(key)
           ? model.pins
-          : [...model.pins, key]
+          : [key, ...model.pins]
         : model.pins.filter((one) => one !== key)
       return $.set({ ...model, menu: null, pins, pinRev: rev }).run(
         SavePin.make({ key, pinned, rev }),

@@ -40,7 +40,8 @@ export async function run(s: System) {
     "pin saved by Chrome",
   )
   await s.tool("pin_bot", { name: "ada", pinned: true })
-  assert.deepEqual((await s.api<Pins>("pins")).pins, ["bot:cy", "bot:ada"])
+  // The newest pin is at the top.
+  assert.deepEqual((await s.api<Pins>("pins")).pins, ["bot:ada", "bot:cy"])
 
   for (const [path, method, body] of [
     ["bot-order", "PUT", { names: ["cy"] }],
@@ -61,8 +62,8 @@ export async function run(s: System) {
   assert.deepEqual(await rows("Pinned"), ["cy", "ada"])
   await s.api("bots/cy", undefined, "DELETE")
   assert.deepEqual((await s.api<Pins>("pins/bot", { name: "bea", pinned: true })).pins, [
-    "bot:ada",
     "bot:bea",
+    "bot:ada",
   ])
   assert.deepEqual((await s.api<Pins>("pins/bot", { name: "ada", pinned: false })).pins, [
     "bot:bea",
