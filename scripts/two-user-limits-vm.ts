@@ -74,7 +74,8 @@ async function capped() {
 }
 await healthy()
 await capped()
-console.log("stopping build workers")
+// `--quick` leaves out the quarter of an hour this takes.
+if (!process.argv.includes("--quick"))
 // Four builds stopped with SIGSTOP: a webhook with a check of its own answers at
 // once, and a fifth build gets its turn when the deadline has passed.
 {
@@ -130,7 +131,9 @@ export default check(() => answer({body:{heard:true}}))`,
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name, code: script(name) }),
       signal: AbortSignal.timeout(900_000),
-    }).then((r) => r.json())
+      // Bun's own five minutes would end the wait before throne's deadline.
+      timeout: false,
+    } as RequestInit).then((r) => r.json())
   const first = [1, 2, 3, 4].map((n) => create(`stopped-${n}-${nonce}`))
   const stopped = new Set<string>()
   for (let i = 0; i < 2000 && stopped.size < 4; i++) {
@@ -164,17 +167,16 @@ export default check(() => answer({body:{heard:true}}))`,
   }
   await wait("stopped workers gone", () => workers().every((pid) => !stopped.has(pid)))
 }
-// Without one of its sockets throne does not start, and says which.
-run("systemctl", "stop", "throne")
+// Without one of its sockets throne does not start, and says which. Its units
+// bring the sockets up with it, so this runs the program the way a machine whose
+// units lack one would: by itself.
 run("systemctl", "stop", "throne-access-proxy.socket")
-const since = run("date", "+%s")
-Bun.spawnSync(["systemctl", "start", "throne"])
-await wait("the refusal", () =>
-  run("journalctl", "-u", "throne", `--since=@${since}`, "--no-pager").includes(
-    "does not hold throne-access-proxy.socket",
-  ),
+const refusal = Bun.spawnSync(
+  ["runuser", "-u", "throne", "--", "env", "THRONE_AGENT_MACHINE=home", "/usr/local/bin/throne"],
+  { cwd: "/", stdout: "pipe", stderr: "pipe", timeout: 30_000 },
 )
-run("systemctl", "stop", "throne")
+assert.equal(refusal.exitCode, 1)
+assert(refusal.stderr.toString().includes("does not hold throne-access-proxy.socket"))
 run("systemctl", "start", "throne-access-proxy.socket")
 run("systemctl", "start", "throne")
 await healthy()
