@@ -97,7 +97,13 @@ test("setup needs the ordering browser and an account passkey after reconnecting
     (now) => now && { ...now, sharing: true, people: [{ id: "a".repeat(20), name: "Ann" }] },
   )
   const shared = machine.file.read()!
-  expect(shared).toMatchObject({ ...kept, sharing: true, people: [{ name: "Ann" }] })
+  expect(shared).toMatchObject({
+    machine: kept.machine,
+    setUpBy: "us",
+    devices: [{ id: kept.devices[0]!.id, key: setup.browserKey, passkey: setup.passkeys[1] }],
+    sharing: true,
+    people: [{ name: "Ann" }],
+  })
   const errors: string[] = []
   const printing = spyOn(console, "error").mockImplementation(
     (text) => void errors.push(String(text)),
