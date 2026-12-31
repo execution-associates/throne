@@ -182,7 +182,7 @@ async function joinSite(file: IdentityFile, [given, ...more]: ReadonlyArray<stri
           say(
             only
               ? "In the throne app, choose Connect a machine and type this code."
-              : `Open ${site}/open in a browser, or the throne app, choose Connect a machine and type this code. Type it nowhere else.`,
+              : `Enter this code at ${site}/open/?add=1 or in the Throne app under Connect a machine. Type it nowhere else.`,
           )
           say()
           say(`    ${inFours(code)}`)

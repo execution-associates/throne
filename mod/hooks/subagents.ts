@@ -238,21 +238,46 @@ export function throughConnector(
 const sessionName = "x-claude-code-session-id"
 const sessionHeader = (headers: unknown): Record<string, string> => {
   if (typeof headers !== "object" || headers === null) return {}
+  type HeaderMap = { entries(): IterableIterator<[string, string]> }
   const pairs: Array<[string, unknown]> = Array.isArray(headers)
     ? headers
-    : typeof (headers as Headers).entries === "function"
-      ? [...(headers as Headers).entries()]
+    : typeof (headers as HeaderMap).entries === "function"
+      ? [...(headers as HeaderMap).entries()]
       : Object.entries(headers)
   const value = pairs.find(([name]) => String(name).toLowerCase() === sessionName)?.[1]
   return typeof value === "string" ? { [sessionName]: value } : {}
+}
+
+export interface GatewayWait {
+  readonly signal: AbortSignal
+  readonly now: () => Promise<number>
+  readonly pause: (ms: number) => Promise<void>
+  readonly reachable: (base: string) => Promise<boolean>
+}
+
+// A reset does not say whether a POST was accepted. Only counting tokens
+// is safe to repeat in that case. Never retry an HTTP answer or a policy denial.
+function canRetry(error: unknown, count: boolean) {
+  const e = error as { code?: string; message?: string; cause?: { code?: string } }
+  const code = e?.code ?? e?.cause?.code
+  const reason = typeof error === "string" ? error : (e?.message ?? "")
+  if (code)
+    return (
+      code === "ECONNREFUSED" ||
+      (count && ["ECONNRESET", "EPIPE", "ConnectionClosed"].includes(code))
+    )
+  return (
+    /^(?:connect )?ECONNREFUSED(?:$|:| )|^connection refused$/i.test(reason) ||
+    (count && /^(?:read )?ECONNRESET(?:$|:| )|^connection reset$/i.test(reason))
+  )
 }
 
 /** Only the engine's Messages requests enter here. Never forward the session's
  * login, proxy settings or compression to the gateway, even on a retry. `gateway`
  * is an address on this machine that serves /llm (`throne llm`, or throne itself),
  * or the way through throne's connector. `fallback`, throne's own address, takes
- * the request instead when the first is down before it is sent. A request is
- * sent once: a failure after sending may follow one the provider took. */
+ * the request instead when the first is down before it is sent. Only a
+ * refused connection proves that an inference request never arrived. */
 export async function routeModel<
   E extends { url: string; init?: { body?: unknown; headers?: unknown } },
   R extends { value?: { status: number; headers?: Record<string, string> }; deny?: string },
@@ -262,6 +287,7 @@ export async function routeModel<
   e: E,
   next: (event: E) => Promise<R>,
   fallback?: { readonly url: string; readonly up: () => Promise<boolean> },
+  wait?: GatewayWait,
 ) {
   const body = e.init?.body
   if (!models.size || typeof body !== "string") return next(e)
@@ -290,9 +316,35 @@ export async function routeModel<
     if (typeof gateway === "string") {
       const ask = (base: string) =>
         next({ ...e, url: `${base}/llm${path}`, init: { method: "POST", headers, body } })
-      const target =
-        fallback && fallback.url !== gateway && !(await fallback.up()) ? fallback.url : gateway
-      result = await ask(target).catch(() => undefined)
+      const end = wait ? (await wait.now()) + 45000 : 0
+      const counting = match[2] === "/v1/messages/count_tokens"
+      for (;;) {
+        if (wait?.signal.aborted) return unavailable()
+        const target: string =
+          fallback && fallback.url !== gateway && !(await fallback.up()) ? fallback.url : gateway
+        if (wait?.signal.aborted) return unavailable()
+        // Probe the server too when the separate gateway is down. The
+        // engine can hide the cause of a failed fetch, so do this before
+        // handing a generation to it, never to infer whether one arrived.
+        if (
+          !wait ||
+          (target === gateway && fallback && fallback.url !== gateway) ||
+          (await wait.reachable(target))
+        ) {
+          if (wait?.signal.aborted) return unavailable()
+          try {
+            result = await ask(target)
+            if (result?.value || !canRetry(result?.deny, counting)) break
+          } catch (error) {
+            if (!canRetry(error, counting)) return unavailable()
+          }
+        }
+        if (!wait || wait.signal.aborted) return unavailable()
+        const left = end - (await wait.now())
+        if (left <= 0) return unavailable()
+        await wait.pause(Math.min(500, left))
+        if (wait.signal.aborted || (await wait.now()) >= end) return unavailable()
+      }
     } else {
       const { body: left, ...answer } = await gateway(path, headers, body)
       result = answer as unknown as R
@@ -304,7 +356,13 @@ export async function routeModel<
   }
   if (!result?.value?.status) return unavailable()
   const target = result.value.headers?.["x-throne-fallback-to"]
-  if (!subscription || result.value.status !== 409 || !/^claude-[a-z0-9-]+$/.test(target))
+  if (
+    wait?.signal.aborted ||
+    !subscription ||
+    result.value.status !== 409 ||
+    !target ||
+    !/^claude-[a-z0-9-]+$/.test(target)
+  )
     return result
   request.model = target
   for (const message of request.messages ?? []) {

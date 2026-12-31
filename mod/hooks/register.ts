@@ -1831,17 +1831,40 @@ export const register: Register = (on) => {
     const here = gatewayHere()
     if (here) {
       const service = llm
-      const up = async () => {
+      const reachable = async (base: string) => {
         try {
-          return (await $.http.fetch(`${service}/healthz`, { method: "GET" })).status === 200
+          return (
+            (await $.http.fetch(`${base}/healthz`, { method: "GET", timeoutMs: 1000 })).status ===
+            200
+          )
         } catch {
           return false
         }
       }
-      return routeModel(service ?? here, workers.models, e, (event) => next(event), {
-        url: here,
-        up,
-      })
+      return routeModel(
+        service ?? here,
+        workers.models,
+        e,
+        (event) => next(event),
+        {
+          url: here,
+          up: () => reachable(service ?? here),
+        },
+        {
+          signal: next.signal,
+          now: () => $.clock.now(),
+          reachable,
+          async pause(ms) {
+            // A hook has only ten seconds of its own time, including clock.sleep.
+            // For a longer outage use a cancellable child with a fixed executable
+            // and no request data. The engine ends it on the person's stop.
+            if (next.budget.remainingMs > 2500) return $.clock.sleep(ms, { signal: next.signal })
+            const sleep = $.process.spawn({ argv: ["/bin/sleep", String(ms / 1000)] })
+            const done = await sleep.next()
+            if (!done.done || done.value.code !== 0) throw new Error("Gateway wait interrupted")
+          },
+        },
+      )
     }
     const gateway = relayReadAt ? relayed($).send : null
     return gateway ? routeModel(gateway, workers.models, e, (event) => next(event)) : next(e)

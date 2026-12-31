@@ -78,6 +78,21 @@ export const start = async (host: Host, enrolled?: Chosen) => {
   host.onAnother?.(startAnew)
   // For the browser's other tabs, which hear of it.
   if (host.signIn.at === "here") void host.signIn.who().catch(() => undefined)
+  // An explicit add link takes precedence over both a remembered machine and the cloud.
+  if (
+    !enrolled &&
+    route?.slug === undefined &&
+    host.name === "browser" &&
+    new URL(location.href).searchParams.get("add") === "1"
+  ) {
+    enrolled = await choose(host, null, {
+      adding: true,
+      words: "Back to Machines",
+      press: () => location.replace("/machines"),
+    }).catch(() => undefined)
+    if (!enrolled) return
+    history.replaceState(null, "", location.pathname)
+  }
   // Resolve a site's address to an id. Only a locally paired machine or the site's own
   // cloud machine can open. Never take a deep link to the tab's last machine by default.
   let addresses: ReadonlyArray<Address> = []
@@ -196,6 +211,7 @@ export const start = async (host: Host, enrolled?: Chosen) => {
       },
     )
   setAdd(() => {
+    if (host.name === "browser") return location.assign("/open/?add=1")
     void (async () => {
       // The machines' own covers wait until this is done with.
       links.aside(true)
