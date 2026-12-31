@@ -72,6 +72,7 @@ export const Card = Schema.Struct({
   rows: Schema.Array(
     Schema.Struct({ label: Schema.String, value: Schema.String, detail: Schema.Boolean }),
   ),
+  answerable: Schema.Boolean,
 })
 export type Card = typeof Card.Type
 
@@ -87,6 +88,13 @@ const at = (...parts: ReadonlyArray<string>) =>
 
 export const pinChat = (chat: string, pinned: boolean) =>
   send(() => undefined)("POST", at(chat, "pin"), { pinned })
+
+export const answerCard = (chat: string, card: Card, allow: boolean) =>
+  send(() => undefined)("POST", at(chat, "answer"), {
+    session: card.session,
+    request: card.request,
+    allow,
+  })
 
 export const readChats = () => send(Schema.decodeUnknownSync(Chats))("GET", at())
 /** A chat's messages, or one thread's; `before` asks for the ones before those read. */

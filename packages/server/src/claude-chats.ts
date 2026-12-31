@@ -50,10 +50,7 @@ export interface ClaudeMessage {
   readonly ask: string
 }
 
-/**
- * A permission a session is stopped on, as claude.ai puts it on a card. Shown only: claude.ai
- * takes the answer from its own page and refuses one sent from here.
- */
+/** A permission a session is stopped on, as claude.ai puts it on a card. */
 export interface ClaudeAsk {
   readonly request: string
   readonly session: string
@@ -64,6 +61,8 @@ export interface ClaudeAsk {
     readonly value: string
     readonly detail: boolean
   }>
+  /** Allow and Decline answer it; a question of several choices is answered in claude.ai. */
+  readonly answerable: boolean
 }
 
 /** What a session's record says it is stopped on. */
@@ -104,6 +103,7 @@ export function askOf(session: string, pending: Row): ClaudeAsk {
         })),
       { label: "Tool", value: text(pending.tool_name), detail: true },
     ],
+    answerable: pending.tool_name !== "AskUserQuestion",
   }
 }
 
@@ -569,6 +569,49 @@ export function claudeChats(deps: {
       if (session) threads.set(chat, (threads.get(chat) ?? new Set()).add(session))
       return page(got, "", "", await asksOf(session))
     },
+    /** Allows or declines what a session of this chat is stopped on, as the person. */
+    async answer(chat: string, session: string, request: string, allow: boolean): Promise<void> {
+      await list()
+      if (coordinators.get(channelId(chat)) !== session && !threads.get(chat)?.has(session))
+        throw new ActionError("that card is not of this chat", 404)
+      // Read again: what is allowed is what Claude holds, never what a page sends.
+      const pending = pendingOf(await sessionRecord(session)).find(
+        (one) => one.request_id === request && one.tool_name !== "AskUserQuestion",
+      )
+      if (!pending) throw new ActionError("it is no longer waiting", 409)
+      const target = session.replace(/^cse_/, "session_")
+      const answer = await call(`/v1/sessions/${encodeURIComponent(target)}/events`, {
+        method: "POST",
+        body: JSON.stringify({
+          events: [
+            {
+              type: "control_response",
+              uuid: randomUUID(),
+              // As claude.ai's own answer is made: one without the tool's name is refused.
+              response: {
+                subtype: "success",
+                request_id: request,
+                response: allow
+                  ? {
+                      behavior: "allow",
+                      updatedInput: record(pending.input),
+                      toolUseID: pending.tool_use_id,
+                      tool_name: pending.tool_name,
+                    }
+                  : {
+                      behavior: "deny",
+                      message: "The person declined it.",
+                      toolUseID: pending.tool_use_id,
+                      tool_name: pending.tool_name,
+                    },
+              },
+            },
+          ],
+        }),
+      })
+      if (!answer.ok) throw await apiError("the answer was not sent", answer)
+      states = undefined
+    },
     async send(chat: string, body: string, root: string, id: string): Promise<void> {
       if (body.trim() === "") throw new ActionError("there is nothing to send")
       if (body.length > 20_000) throw new ActionError("a message is at most 20000 characters")
@@ -630,6 +673,9 @@ export async function claudeChatRoute(
     const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()
     if (type !== "application/json") return json({ error: "send the message as JSON" }, 415)
     const body = (await request.json().catch(() => null)) as {
+      session?: unknown
+      request?: unknown
+      allow?: unknown
       pinned?: unknown
       text?: unknown
       id?: unknown
@@ -637,6 +683,10 @@ export async function claudeChatRoute(
     if (root === "pin") {
       await pin(`chat:${channelId(chat)}`, body?.pinned === true)
       return json({ pinned: body?.pinned === true })
+    }
+    if (root === "answer") {
+      await chats.answer(chat, text(body?.session), text(body?.request), body?.allow === true)
+      return json({ answered: true })
     }
     await chats.send(chat, text(body?.text), root, text(body?.id))
     return json({ sent: true })

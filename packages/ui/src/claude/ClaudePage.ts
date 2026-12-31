@@ -17,6 +17,7 @@ import {
   readChats,
   readMessages,
   Said,
+  answerCard,
   Card,
 } from "./client.ts"
 import { Panel, stateMark, TaskCard } from "./panel.ts"
@@ -28,6 +29,9 @@ export const ClaudePageMessage = UiSchema.TaggedEnum({
   Beside: { items: Schema.Array(Item) },
   BesideFailed: { reason: Schema.String },
   ReadThread: { messages: Schema.Array(Said), asks: Schema.Array(Card) },
+  ClickedAnswer: { card: Card, allow: Schema.Boolean },
+  Answered: { request: Schema.String },
+  AnswerFailed: { reason: Schema.String },
   ThreadFailed: { reason: Schema.String },
   ToggledBeside: {},
   Picked: { id: Schema.String },
@@ -161,6 +165,16 @@ const boxFor = (chat: string, thread: string): typeof Box.Type => ({
   failed: null,
 })
 
+export const AnswerClaudeCard = Command.make(
+  "claude/Answer",
+  { args: { chat: Schema.String, card: Card, allow: Schema.Boolean } },
+  ({ chat, card, allow }) =>
+    Effect.promise(async () => {
+      const got = await answerCard(chat, card, allow)
+      return got.ok ? M.Answered({ request: card.request }) : M.AnswerFailed({ reason: got.reason })
+    }),
+)
+
 /** Duet's links to its own tasks lead nowhere outside its app: their words stay. */
 const readable = (text: string) => text.replace(/\[([^\]]+)\]\(aibo:[^)]*\)/g, "$1")
 
@@ -190,6 +204,11 @@ export const ClaudePage = Html.component({
     awaiting: Schema.Boolean,
     asks: Schema.Array(Card),
     threadAsks: Schema.Array(Card),
+    /** The card being answered, and why the last answer failed. */
+    answering: Schema.String,
+    unanswered: Schema.String,
+    /** Cards answered here, which a read already on its way may still name. */
+    answered: Schema.Array(Schema.String),
     reply: Box,
     listError: Schema.String,
     error: Schema.String,
@@ -221,6 +240,9 @@ export const ClaudePage = Html.component({
       awaiting: false,
       asks: [],
       threadAsks: [],
+      answering: "",
+      unanswered: "",
+      answered: [],
       reply: boxFor(chat, thread),
       listError: "",
       error: "",
@@ -281,10 +303,27 @@ export const ClaudePage = Html.component({
     ReadThread: ($, { messages, asks }) =>
       $.evolve({
         replies: messages,
-        threadAsks: asks,
+        threadAsks: asks.filter((one) => !$.model.answered.includes(one.request)),
         threadBusy: false,
         threadError: "",
       }),
+    ClickedAnswer: ($, { card, allow }) =>
+      $.model.answering !== ""
+        ? $.model
+        : $.evolve({ answering: card.request, unanswered: "" }).run(
+            AnswerClaudeCard.make({ chat: $.props.chat, card, allow }),
+          ),
+    Answered: ($, { request }) =>
+      $.evolve({
+        answering: "",
+        asks: $.model.asks.filter((one) => one.request !== request),
+        threadAsks: $.model.threadAsks.filter((one) => one.request !== request),
+        answered: [...$.model.answered, request],
+        state: "working",
+      }),
+    // Said on the card it was of, and on no other.
+    AnswerFailed: ($, { reason }) =>
+      $.evolve({ answering: "", unanswered: `${$.model.answering}\n${reason}` }),
     ThreadFailed: ($, { reason }) => $.evolve({ threadError: reason, threadBusy: false }),
     ToggledBeside: ($) => {
       if ($.model.beside) besideOpen.delete($.props.chat)
@@ -315,7 +354,7 @@ export const ClaudePage = Html.component({
         busy: false,
         error: "",
         state: busy,
-        asks,
+        asks: asks.filter((one) => !$.model.answered.includes(one.request)),
         // Taken up once it is at work, or has answered.
         awaiting: $.model.awaiting && busy === "" && messages.at(-1)?.mine === true,
       })
@@ -640,12 +679,27 @@ export const ClaudePage = Html.component({
                     ),
                   ),
               ),
-          h.a
-            .class("self-end text-13 font-medium text-accent")
-            .attr("href", `https://claude.ai/code/project/${chat}`)
-            .attr("target", "_blank")
-            .attr("rel", "noreferrer")
-            .children("Approve in claude.ai ↗"),
+          model.unanswered.startsWith(`${one.request}\n`) &&
+            Problem(h, model.unanswered.slice(one.request.length + 1)),
+          one.answerable
+            ? h.div.class("flex justify-end gap-2").children(
+                Button(h, { label: "Decline", hook: "claude-decline" }).on(
+                  "click",
+                  M.ClickedAnswer({ card: one, allow: false }),
+                ),
+                Button(h, {
+                  kind: "primary",
+                  label: "Allow once",
+                  pending: model.answering === one.request,
+                  hook: "claude-allow",
+                }).on("click", M.ClickedAnswer({ card: one, allow: true })),
+              )
+            : h.a
+                .class("text-13 text-accent")
+                .attr("href", `https://claude.ai/code/${one.session.replace(/^cse_/, "session_")}`)
+                .attr("target", "_blank")
+                .attr("rel", "noreferrer")
+                .children("Answer in claude.ai"),
         )
     }
 

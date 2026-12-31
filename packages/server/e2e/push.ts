@@ -156,7 +156,7 @@ export async function run(s: System) {
     assert.ok(to("session_project")[0]!.text.includes("Tickets plover"))
     assert.ok(to("session_duet")[0]!.text.includes("Doors plover"))
     assert.equal(claude.refused, 1)
-    await chats(s, claude.posted)
+    await chats(s, claude.posted, claude.answers)
     const said = await s.tool<{ session: string; project: string }>("send_to_claude_project", {
       project: "chan_ticket",
       message: "a godwit",
@@ -563,7 +563,11 @@ export default Script.make("other till", {
 }
 
 /** The person's chats, as the Claude page asks for them; an agent is refused. */
-async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
+async function chats(
+  s: System,
+  posted: ReadonlyArray<Record<string, string>>,
+  answers: ReadonlyArray<Record<string, unknown>>,
+) {
   const at = `${s.base}/api/claude-chats`
   const read = async <T>(path: string) => (await (await fetch(`${at}${path}`)).json()) as T
   const say = (path: string, text: string, headers: Record<string, string> = {}) =>
@@ -592,7 +596,7 @@ async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
       [false, "Sent to", 0],
     ],
   )
-  // A permission it is stopped on is shown, and there is no answering it from here.
+  // A permission it is stopped on, allowed once from here; another's is refused.
   type Asked = { busy: string; asks: Array<{ request: string; session: string }> }
   const asked = await read<Asked>("/chan_doors")
   // All it would send is on the card, what Claude's own rows leave out included.
@@ -608,6 +612,18 @@ async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
     [false, true, false, true],
   )
   assert.equal(asked.busy, "waiting")
+  const answer = (session: string) =>
+    fetch(`${at}/chan_doors/answer`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: s.base },
+      body: JSON.stringify({ session, request: asked.asks[0]!.request, allow: true }),
+    })
+  assert.equal((await answer("cse_other")).status, 404)
+  assert.equal((await answer(asked.asks[0]!.session)).status, 200)
+  assert.deepEqual(
+    [answers[0]?.behavior, answers[0]?.tool_name, answers[0]?.toolUseID],
+    ["allow", "send", "u1"],
+  )
   assert.equal((await read<Page>("/chan_doors/cmsg_1")).messages[0]!.text, "They are open.")
   type Beside = {
     items: Array<{ title: string; line: string; group: string; thread: string }>
@@ -753,9 +769,12 @@ export async function claudeStandIn(s: System) {
   const events = new Map<string, Set<string>>()
   /** What was posted in a chat, as the person. */
   const posted: Array<Record<string, string>> = []
+  /** The answers given to cards. */
+  const answers: Array<Record<string, unknown>> = []
   const state = {
     got,
     posted,
+    answers,
     refused: 0,
     lost: 0,
     untrusted: false,
@@ -854,6 +873,15 @@ export async function claudeStandIn(s: System) {
             },
           },
         })
+      if (pathname === "/v1/sessions/session_duet/events" && request.method === "POST") {
+        const sent = (await request.clone().json()) as {
+          events: Array<{ type: string; response?: { response: Record<string, unknown> } }>
+        }
+        if (sent.events[0]?.type === "control_response") {
+          answers.push(sent.events[0].response!.response)
+          return Response.json({})
+        }
+      }
       if (pathname === "/v1/code/channels/chan_doors/timeline")
         return Response.json({
           data: [
