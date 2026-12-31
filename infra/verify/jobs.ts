@@ -75,10 +75,7 @@ const journeysAtOnce = atOnce(4 / 3, 14)
 const serverWorkers = atOnce(2, 12)
 // Each starts a machine on Cloudflare's runtime, and some a Chrome; one starts eight more (stores.test.ts):
 // few beside the journeys, which take longer than all of these.
-// CI, where a part has a runner to itself, names its own number.
-const cloudWorkers =
-  Number(process.env.THRONE_CLOUD_WORKERS) ||
-  Math.max(cpus < 16 ? 2 : 3, Math.min(4, Math.floor(free / 8)))
+const cloudWorkers = Math.max(cpus < 16 ? 2 : 3, Math.min(4, Math.floor(free / 8)))
 // "1/3": CI gives each runner a share of the cloud's test files or of the journeys
 // (journeys.test.ts reads it too). Unset, as everywhere else, all of them run.
 const shard = process.env.THRONE_TEST_SHARD

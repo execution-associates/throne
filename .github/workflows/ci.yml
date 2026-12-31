@@ -73,8 +73,6 @@ jobs:
         env:
           THRONE_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
           THRONE_TEST_SHARD: ${{ matrix.shard }}
-          # One to a CPU: the part has the runner to itself.
-          THRONE_CLOUD_WORKERS: 4
         run: bun infra/verify/jobs.ts all ${{ matrix.jobs }}
       # The browser journeys' screenshots, the failed ones above all
       # (packages/server/e2e/system.ts): a CI-only failure is otherwise blind.
