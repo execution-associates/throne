@@ -1039,6 +1039,9 @@ granted to each caller.
   answered there), and an agent's own `ask_user`, `archive_self`, `delete_self`,
   `open_file`, `open_page`, `share`, `unshare`, `list_shares`, `send_page`, `page_events` and `page_state`,
   and the routes of `mod/hooks/api-tools.ts` (`search_log`, `read_log`), which omp's extension offers too.
+  Both warn an agent whose disk is filling up (`mod/hooks/disk.ts`, one source for the levels and words: the mod
+  measures with `df`, omp's extension with `statfs`; 85%, or `THRONE_DISK_WARN`, a percentage or `off`; on ZFS
+  the percentage is the dataset's, as `df` says it, so a full pool can be missed).
   It needs nothing set:
   it reaches the throne on its machine (`THRONE_URL`, set on agents on throne's
   machine, else the loopback, asked once), and from any other machine files a
@@ -1471,7 +1474,7 @@ On the admin `/mcp` endpoint, call `schedule_command` with one of these argument
 { "command": "tail -n 0 -F /srv/app/events.log", "monitor": true, "notify_agent": "t7" }
 ```
 
-The server runs `/bin/sh -c` as its own user with `HOME`, `PATH` and `LANG`.
+The server runs `/bin/sh -c` as its own user, or as `agents` on a two-user install.
 The default directory is that user's home. Keep secrets out of commands and
 output. Throne stores both in throne's database and exposes them to admins.
 
@@ -2551,9 +2554,62 @@ for later changes from an administrator’s shell.
 Agents share their account with each other. They use the separate model gateway on
 loopback. Their terminals, file access and transcripts use the remote machine path.
 Live omp streams, draft transfer, local usage windows and stdio MCP handoff are unavailable
-for these agents. Bots (including omp bots) and jobs remain trusted service-user programs.
-Keep their code and credentials out of agent-writable folders. Administrators with access
-to the machine or its disk can still read it.
+for these agents. On this install bots, local stdio servers, scheduled commands,
+job builds and runs share the `agents` account. The bots listener on loopback
+(port 8390 by default) accepts bot tokens and per-run job SDK tokens. It does
+not serve the owner API. Administrators with access to the machine or its disk can still read it.
+
+Throne reaches Postgres through its Unix socket, where the server takes the account that asks
+(peer authentication), so there is no password. The install needs a PostgreSQL of its own:
+TCP is closed and the socket is mode 0770 for the group `throne-db`, which holds only
+`postgres` and `throne` (`conf.d/throne.conf` beside postgresql.conf).
+
+systemd holds the four loopback ports (8290, 8390, 8381 and 8096) and passes each on to a
+socket only `throne` can reach, so `agents` can't listen there while Throne restarts. Access
+is on port 8096, whatever Settings asks. Throne does not start without the four sockets.
+The `agents` account may hold 1024 connections to each port it reaches. Its programs share
+that number, so one of them can still keep the others out.
+
+What root owns here comes from `throne agent-layout` (`agent-layout.ts`), which the installer
+and the updater both use. Settings › Server › Throne updates works as on other installs.
+Throne may ask root for one thing, `throne-update-request <version>`, a version newer than the
+installed one. `throne-update.service` (`agent-update.ts`) fetches that published release,
+requires its signature, asks Throne whether it may switch, and replaces the program, mod,
+herdr-core (`throne-core-<version>-<platform>.tar.gz`, `scripts/core-asset.ts`), units, proxies,
+firewall rules and launcher. A release with another schema also gets a copy of the database
+first, which goes back through a second database, as `throne`. If Throne, its gateway, its core
+or a socket does not answer, all of it is put back, also after a reboot in the middle. The
+`agents` machine never decides: when it was connected before and is not after, the result says
+so. Restarting the cores keeps terminals, whose programs are held by processes of their own.
+Nothing waits for the core of `agents`: it restarts in a unit of its own with 30 seconds. What
+is kept to go back stays until every step of going back has worked, and is tried again. While
+the database is not back, Throne stays stopped. While an update is half done, Throne and its
+gateway start only once the updater makes `/run/throne-update-go`, so never by themselves after
+a reboot. A socket that will not start means a program of `agents` has its port: all of theirs
+are ended and it is started once more. A release without herdr-core is passed over.
+Bun is not updated. A two-user install made before this has no updater: install it anew.
+
+The updater on a machine is the old release's, so **every later release must keep**:
+
+- ports 8290, 8390, 8381 and 8096, and the four `throne-<role>-proxy.socket` names;
+- on port 8290 without sign-in, `GET /api/throne-updates` (`current`, and `?switch=1` answering
+  `ready`), `GET /api/machines` and `/healthz`;
+- `/healthz` on port 8381 starting `throne-llm `;
+- `throne agent-layout <uid> <uid>` printing `version`, `build` and `files`, each path one
+  that `owned` allows, each mode 0644, 0755 or 0440;
+- the two archive names, with `checksums.txt` and its signature;
+- `/usr/local/lib/throne-update` and `/var/lib/throne-update`, `/etc/throne.env`, and a
+  database named `throne` owned by `throne`.
+
+`agent-machine.test.ts` and `http.test.ts` fail when one changes.
+
+The firewall refuses port 8290 to everyone but root and `throne`, an `ssh -L` login of another
+user included. Access's port, 8096, is refused to `agents` alone, since a tunnel may run as a
+user of its own.
+
+To test it, `scripts/two-user-vm.ts` and `scripts/two-user-update-vm.ts` run in a disposable
+VM. The second needs builds compiled with `THRONE_TEST_STAND_IN` (`update-stand-in.ts`), which
+no release has.
 
 `packages/server/test/managed` has the relay in hostile hands and a browser that
 lies; the `link` and `link-browser` journeys have the rest of throne behind them,

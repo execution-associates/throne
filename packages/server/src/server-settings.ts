@@ -18,7 +18,7 @@
 // same, live.
 import { createHash } from "node:crypto"
 import type { Db } from "@throne/chat-server/pg"
-import { readSecret, writeSecret } from "./secrets.ts"
+import { envRefusal, serviceEnvRef, readSecret, writeSecret } from "./secrets.ts"
 import { formerName } from "@throne/protocol"
 
 export type SettingSection = "access" | "notifications" | "machines" | "agents"
@@ -451,6 +451,8 @@ export async function setSettings(
   for (const [name, raw] of Object.entries(change)) {
     const setting = settingOf(name)
     if (!setting) throw new SettingError(`${name} is not a setting throne keeps`)
+    if (setting.kind === "secret" && serviceEnvRef(raw))
+      throw new SettingError(`${setting.label}. ${envRefusal} Enter the value directly.`)
     const value = setting.kind === "secret" ? raw : raw.trim()
     if (setting.kind === "switch" && value !== "" && value !== "0" && value !== "1") {
       throw new SettingError(`${name} is "1" or "0"`)

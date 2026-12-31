@@ -6,7 +6,7 @@
 import type { Db } from "@throne/chat-server/pg"
 import type { Provider, ProviderModel } from "@throne/protocol"
 import { byName, changed, same } from "@throne/protocol/since-read"
-import { resolveRef } from "../secrets.ts"
+import { envRefusal, serviceEnvRef, resolveRef } from "../secrets.ts"
 
 export class ProviderError extends Error {}
 
@@ -333,6 +333,12 @@ export const keptBeside = (
 /** Replaces the whole list. Throws a `ProviderError` whose message says what is wrong. */
 export async function saveProviders(db: Db, input: unknown): Promise<Array<Provider>> {
   const providers = validateProviders(input)
+  for (const provider of providers) {
+    if (serviceEnvRef(provider.key))
+      throw new ProviderError(
+        `${provider.name}. ${envRefusal} Use secret:NAME or an op:// reference.`,
+      )
+  }
   await db.run(
     "INSERT INTO kv (key, value) VALUES ('providers', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
     JSON.stringify(providers),

@@ -6,6 +6,8 @@ import { join } from "node:path"
 import { API_TOOLS } from "../../../mod/hooks/api-tools.ts"
 import { DOC_TOOLS } from "../../../mod/hooks/docs.ts"
 import { MENTION_NOTE } from "../../../mod/hooks/mentions.ts"
+// The module's text, not its exports: the extension runs the same code.
+import disk from "../../../mod/hooks/disk.ts" with { type: "text" }
 import asks from "./omp-asks.js" with { type: "text" }
 import extension from "./omp-extension.js" with { type: "text" }
 import type { LiveRead } from "./tap.ts"
@@ -19,9 +21,10 @@ export async function prepareOmpExtension(home = process.env.HOME ?? homedir()):
   await mkdir(dir, { recursive: true, mode: 0o700 })
   const path = join(dir, "throne.js")
   const temp = `${path}.${crypto.randomUUID()}`
+  const watch = new Bun.Transpiler({ loader: "ts" }).transformSync(disk as string)
   await writeFile(
     temp,
-    `const DOC_TOOLS = ${JSON.stringify(DOC_TOOLS)}\nconst API_TOOLS = ${JSON.stringify(API_TOOLS)}\nconst MENTION_NOTE = ${JSON.stringify(MENTION_NOTE)}\n${asks}\n${extension}`,
+    `const DOC_TOOLS = ${JSON.stringify(DOC_TOOLS)}\nconst API_TOOLS = ${JSON.stringify(API_TOOLS)}\nconst MENTION_NOTE = ${JSON.stringify(MENTION_NOTE)}\n${watch}\n${asks}\n${extension}`,
     {
       mode: 0o600,
     },

@@ -255,10 +255,12 @@ async function makeCheck(
  * Makes `dir` the revision's folder. With `lock` (the revision was built
  * before) its packages are installed from it and nothing else.
  */
-export const buildRevision = (...given: Parameters<typeof buildAlone>): Promise<Build> => {
+export function buildRevision(...given: Parameters<typeof buildAlone>): Promise<Build> {
   // A few at a time: each checks its types, and many at once would starve what runs.
   return limited(() => buildAlone(...given))
 }
+// A split install takes a turn in the server before it starts the worker.
+buildRevision.inTurn = limited
 const most = 4
 let going = 0
 const queue: Array<() => void> = []

@@ -19,7 +19,7 @@ import { type NamingLlm, NamingSettings } from "@throne/protocol"
 import { Schema } from "effect"
 import { action, ActionError, type ThroneAction } from "./actions.ts"
 import { firstWords, type NamingBy } from "./naming-source.ts"
-import { resolveRef } from "./secrets.ts"
+import { envRefusal, serviceEnvRef, resolveRef } from "./secrets.ts"
 
 export type { NamingSettings }
 
@@ -450,6 +450,7 @@ export class Namer {
           "the key is an op:// reference or an environment variable's name, never the key itself",
         )
       }
+      if (serviceEnvRef(key)) throw new NamingError(`${envRefusal} Use an op:// reference.`)
       llm = { baseUrl, model, key }
     }
     const { store } = this.deps

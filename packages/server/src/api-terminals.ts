@@ -38,6 +38,7 @@ import { machineOf, projectSlug, type Session, type Transcripts } from "./transc
 import type { TapReader } from "./tap-client.ts"
 
 export interface TerminalDeps {
+  readonly requireWrite?: (address: string) => void
   /** What a person types, with their name where there is somebody to tell them from (people.ts). */
   readonly sign?: (text: string, address?: string) => Promise<string>
   /** Who a message says it is from, by the sender's own word (people.ts). */
@@ -206,6 +207,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
 
   /** The terminal, only while it is blocked on the very dialog the caller saw. */
   const blockedOn = (address: string, kind: "question" | "permission", expect: string) => {
+    deps.requireWrite?.(address)
     const found = find(address)
     const status = found?.status
     if (
@@ -285,6 +287,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
       path: "terminals/:address/keys",
       input: S.Struct({ address: S.String, keys: S.Array(S.String) }),
       run: async ({ address, keys }) => {
+        deps.requireWrite?.(address)
         if (keys.length === 0 || keys.some((key) => key === ""))
           throw new ActionError("give one or more key names")
         const found = await currentTerminal(call, address)
@@ -522,6 +525,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
       path: "terminals/:address/send",
       input: S.Struct({ address: S.String, text: S.String, fromChat: optional(S.Boolean) }),
       run: async ({ address, text: typed, fromChat }) => {
+        deps.requireWrite?.(address)
         if (typed.trim() === "") throw new ActionError("text is required")
         const text = (await deps.sign?.(typed, address)) ?? typed
         const found = find(address) ?? (await currentTerminal(call, address))
@@ -577,6 +581,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
       path: "terminals/:address/queue",
       input: S.Struct({ address: S.String, text: S.String }),
       run: async ({ address, text }) => {
+        deps.requireWrite?.(address)
         if (text.trim() === "") throw new ActionError("text is required")
         const found = find(address)
         if (!found?.live) throw new ActionError("no such terminal", 404)
@@ -602,6 +607,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
       path: "terminals/:address/queue/:id",
       input: S.Struct({ address: S.String, id: S.String }),
       run: async ({ address, id }) => {
+        deps.requireWrite?.(address)
         if (!deps.queue) throw new ActionError("this throne holds no chat queue", 409)
         const gone = await deps.queue.remove(address, id)
         if (!gone) throw new ActionError("the agent already has it", 409)
@@ -660,6 +666,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
       path: "terminals/:address/interrupt",
       input: S.Struct({ address: S.String }),
       run: async ({ address }) => {
+        deps.requireWrite?.(address)
         const found = find(address)
         if (!found?.live) throw new ActionError("no such terminal", 404)
         // Whether it works is herdr-core's word, an SDK agent's too (its runner reports it).
@@ -721,6 +728,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
       }),
       aliases: { terminal: "agent" },
       run: async ({ agent, key, expect }) => {
+        deps.requireWrite?.(agent)
         const found = find(agent)
         const status = found?.status
         // A permission or a question goes through its own tools, which show what it asks.

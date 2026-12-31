@@ -9,7 +9,7 @@ import type {
   GatewayTarget,
 } from "@throne/protocol"
 import { ActionError } from "../actions.ts"
-import { readSecret, writeSecret } from "../secrets.ts"
+import { envRefusal, serviceEnvRef, readSecret, writeSecret } from "../secrets.ts"
 import { envName, type StdioOptions } from "./stdio.ts"
 
 export interface GatewayOptions {
@@ -366,6 +366,10 @@ export class Registry {
     if (id === "skills" || id === "_local" || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(id) || !name.trim())
       throw new ActionError("invalid server id or name")
     if (!url) throw new ActionError("an HTTP server needs a url")
+    if ([bearer, clientSecret, ...Object.values(headers ?? {})].some(serviceEnvRef))
+      throw new ActionError(
+        `${envRefusal} Enter the credential directly or use an op:// reference.`,
+      )
     const dest = this.upstream(url)
     if (
       (bearer !== undefined && auth !== "bearer") ||

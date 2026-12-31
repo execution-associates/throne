@@ -147,3 +147,16 @@ test.skipIf(!fnox)(
     expect(launch?.argv.slice(-4)).toEqual(["-c", join(folder, "fnox.toml"), "exec", "--"])
   },
 )
+
+test("bots sharing a work account use distinct fnox key files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "throne-fnox-shared-"))
+  const folder = localFolder(root)
+  for (const name of ["one", "two"]) {
+    const path = join(root, "keys", `${name}.txt`)
+    const place = remotePlace(folder, async () => name, path)
+    await place.prepare?.()
+    expect(place.env.FNOX_AGE_KEY_FILE).toBe(path)
+    expect(await readFile(path, "utf8")).toBe(`${name}\n`)
+    expect((await stat(path)).mode & 0o777).toBe(0o600)
+  }
+})

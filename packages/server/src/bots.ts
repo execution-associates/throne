@@ -1,4 +1,4 @@
-import { isAgentMachine } from "./agent-machine.ts"
+import { agentMachine, isAgentMachine } from "./agent-machine.ts"
 // Bots: long-lived Claude Code (or omp) sessions throne keeps running. A bot is a row
 // (its folder, its machine, how to launch it) and, while it runs, a terminal
 // carrying its name as a label. herdr-core never reruns a program, so throne
@@ -15,6 +15,7 @@ import { confirmDevChannels, devChannelArgs } from "./dev-channels.ts"
 import type { BotEnvironment } from "./fnox.ts"
 import { modArgs } from "./modplugin.ts"
 import { chatServer, InvalidMcpFile } from "./provision.ts"
+import { envRefusal, serviceEnvRef } from "./secrets.ts"
 import type { SessionMod } from "./session-mod.ts"
 import { tapEnvNames } from "./tap-client.ts"
 
@@ -37,7 +38,10 @@ export class BotError extends Error {
   }
 }
 
+// A failed folder check stops the bot independently of a timed alert hold.
+const folderStop = "bot-folder-stop:"
 interface Row {
+  folder_error?: string | null
   name: string
   folder: string
   machine: string | null
@@ -75,6 +79,8 @@ export type Environment = Pick<
 
 /** What the supervisor needs from herdr-core, so tests can stand in for it. */
 export interface Core {
+  /** On a split install, try the directory as the agents user. A core outage rejects. */
+  readonly canEnter?: (folder: string) => Promise<boolean>
   /** One was made: it works for whoever made it (people.ts). */
   readonly made?: (name: string) => Promise<void>
   readonly connected: () => boolean
@@ -182,7 +188,7 @@ const harnessOf = (row: Pick<Row, "harness">): BotHarness =>
 const specOf = (row: Row): BotSpec => ({
   name: row.name,
   folder: row.folder,
-  machine: row.machine,
+  machine: row.machine ?? agentMachine,
   harness: harnessOf(row),
   model: row.model,
   profile: row.profile,
@@ -359,7 +365,12 @@ export class Bots {
 
   /** Every bot, by name. */
   async list(): Promise<ReadonlyArray<Bot>> {
-    const rows = await this.db.all<Row>("SELECT * FROM bots ORDER BY name")
+    const rows = agentMachine
+      ? await this.db.all<Row>(
+          "SELECT bots.*, kv.value AS folder_error FROM bots LEFT JOIN kv ON kv.key = ? || bots.name ORDER BY bots.name",
+          folderStop,
+        )
+      : await this.db.all<Row>("SELECT * FROM bots ORDER BY name")
     this.known = rows.map((row) => row.name)
     const health = await this.health()
     const codes = await claudeCodes(this.db)
@@ -374,7 +385,9 @@ export class Bots {
         held: row.held === 1,
         terminal: terminal?.address ?? null,
         status: terminal?.status ?? null,
-        error: terminal ? null : (this.errors.get(row.name) ?? null),
+        error: terminal
+          ? null
+          : (this.errors.get(row.name) ?? (row.held === 1 ? row.folder_error : null) ?? null),
         hold: holding(row, this.now())
           ? {
               until:
@@ -450,6 +463,28 @@ export class Bots {
     return env
   }
 
+  async setEnv(name: string, key: string, value: string, secret: boolean) {
+    if (serviceEnvRef(value)) throw new BotError(`${envRefusal} Enter the value directly.`, 400)
+    const entry = await (await this.environment(name)).set(key, value, secret)
+    // Replacing a legacy reference must also stop the next launch from importing it.
+    if (agentMachine)
+      await this.db.run(
+        "UPDATE bots SET env = (env::jsonb - ?::text)::text WHERE name = ? AND env <> '{}'",
+        key,
+        name,
+      )
+    return entry
+  }
+
+  private checkEnv(env: string) {
+    const pending = JSON.parse(env) as Record<string, string>
+    for (const [key, value] of Object.entries(pending)) {
+      if (serviceEnvRef(value))
+        throw new BotError(`${envRefusal} Set ${key} directly in the bot’s environment.`, 400)
+    }
+    return pending
+  }
+
   /** Creates a bot, or replaces the settings of the one with that name. */
   async save(input: Partial<BotSpec>): Promise<BotSpec> {
     const name = String(input.name ?? "")
@@ -474,15 +509,20 @@ export class Bots {
     if (harness !== "claude" && harness !== "omp") {
       throw new BotError("a harness is claude or omp", 400)
     }
-    if (input.machine && isAgentMachine(String(input.machine)))
-      throw new BotError("Choose a separate machine for a bot or leave its machine blank.", 400)
-    if (harness === "omp" && input.machine) {
+    if (harness === "omp" && input.machine && !isAgentMachine(String(input.machine))) {
       // Its channel events reach it through throne's omp extension, on this machine only.
       throw new BotError("an omp bot runs on this machine only", 400)
     }
     const profile = input.profile ? String(input.profile) : null
     if (profile !== null && !/^[A-Za-z0-9._-]{1,64}$/.test(profile)) {
       throw new BotError("a profile is a profile's name, or none", 400)
+    }
+    if (agentMachine) {
+      const previous = await this.db.get<{ env: string }>(
+        "SELECT env FROM bots WHERE name = ?",
+        name,
+      )
+      if (previous) this.checkEnv(previous.env)
     }
     // A bot's environment is its fnox store, set through its own routes: a
     // settings save never touches it, nor the references a bot from before
@@ -535,17 +575,26 @@ export class Bots {
     const row = await this.row(name)
     this.asked.set(name, this.now())
     if (session && /^[A-Za-z0-9_-]{1,128}$/.test(session)) this.resumeWith.set(name, session)
-    await this.db.run("UPDATE bots SET held = 1 WHERE name = ?", name)
+    await this.setHeld(name, 1)
     const terminal = this.terminalOf(name, row.machine, this.core.fleet())
     if (terminal) await this.core.kill(terminal.address)
     return this.start(name)
+  }
+
+  private async setHeld(name: string, held: number) {
+    const update = () => this.db.run("UPDATE bots SET held = ? WHERE name = ?", held, name)
+    if (!agentMachine) return update()
+    await this.db.tx(async () => {
+      await update()
+      await this.db.run("DELETE FROM kv WHERE key = ?", folderStop + name)
+    })
   }
 
   /** Starts a bot now and lets the supervisor keep it running again. */
   async start(name: string): Promise<string | null> {
     const row = await this.row(name)
     this.asked.set(name, this.now())
-    await this.db.run("UPDATE bots SET held = 0 WHERE name = ?", name)
+    await this.setHeld(name, 0)
     const inFlight = this.launching.get(name)
     if (inFlight) return inFlight
     this.attempts.delete(name)
@@ -569,7 +618,7 @@ export class Bots {
   /** Stops a bot and holds it: the supervisor leaves a held bot alone. */
   async stop(name: string): Promise<void> {
     const row = await this.row(name)
-    await this.db.run("UPDATE bots SET held = 1 WHERE name = ?", name)
+    await this.setHeld(name, 1)
     const terminal = this.terminalOf(name, row.machine, this.core.fleet())
     if (terminal) await this.core.kill(terminal.address)
   }
@@ -660,6 +709,7 @@ export class Bots {
   }
 
   private terminalOf(name: string, machine: string | null, fleet: Fleet): Terminal | undefined {
+    machine ??= agentMachine
     // Around a restart the old terminal and the new can both be listed: the newest is the bot.
     return fleet.terminals
       .filter(
@@ -712,7 +762,7 @@ export class Bots {
     return {
       terminal,
       folder: row.folder,
-      machine: row.machine,
+      machine: row.machine ?? agentMachine,
       harness: terminal.labels["throne.harness"] === "omp" ? "omp" : "claude",
     }
   }
@@ -774,8 +824,30 @@ export class Bots {
     }
     this.attempts.set(row.name, attempt)
     const spec = specOf(row)
-    const machine = row.machine
-    await this.migrate(row, spec)
+    const machine = spec.machine
+    const pending = this.checkEnv(row.env)
+    if (isAgentMachine(machine)) {
+      if (!this.core.canEnter) throw new BotError("Could not check the bot’s folder.", 503)
+      if (!(await this.core.canEnter(row.folder))) {
+        const reason = `The agents user can’t enter ${row.folder}. Give it access or change the bot’s folder, then start the bot.`
+        await this.db.tx(async () => {
+          const stopped = await this.db.run(
+            "UPDATE bots SET held = 1 WHERE name = ? AND folder = ? AND machine IS NOT DISTINCT FROM ?",
+            row.name,
+            row.folder,
+            row.machine,
+          )
+          if (stopped.changes)
+            await this.db.run(
+              "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+              folderStop + row.name,
+              reason,
+            )
+        })
+        throw new BotError(reason, 409)
+      }
+    }
+    await this.migrate(row, spec, pending)
     // Its environment is its fnox store: the session runs under `fnox exec`.
     const environment = this.core.environment(spec)
     const store = await environment?.launch()
@@ -1010,8 +1082,7 @@ export class Bots {
    * value that was written as it is goes in as not secret. An `op://` value
    * is copied, so it no longer follows 1Password when it changes there.
    */
-  private async migrate(row: Row, spec: BotSpec): Promise<void> {
-    const pending = JSON.parse(row.env) as Record<string, string>
+  private async migrate(row: Row, spec: BotSpec, pending: Record<string, string>): Promise<void> {
     if (Object.keys(pending).length === 0) return
     const env = this.core.environment(spec)
     if (!env) {
