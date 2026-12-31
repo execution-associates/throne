@@ -20,6 +20,7 @@ const release: UpdateState = {
   zone: "UTC",
   dismissed: null,
   checkingError: null,
+  verificationError: null,
   checkedAt: 1,
   busy: false,
   failed: false,
@@ -95,6 +96,23 @@ describe("Throne updates", () => {
       s.resolve(Request, M.Failed({ reason: "Could not save.", offline: false }))
       s.expect(HtmlLocator.role("alert")).toHaveText(/Could not save/)
     }),
+  )
+
+  it.effect(
+    "unavailable verification prevents enabling automatic updates but leaves manual updates available",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ThroneUpdatesPanel, { open: "updates" })
+        s.resolve(
+          Request,
+          M.Loaded({
+            view: { ...release, verificationError: "Check the clock and try Check now." },
+          }),
+        )
+        s.expect(automatic).toBeDisabled()
+        s.expect(row).toHaveText(/Check the clock/)
+        s.expect(button("Update now")).toExist()
+      }),
   )
 
   it.effect("only an owner with a supported install can update", () =>

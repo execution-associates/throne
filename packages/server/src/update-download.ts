@@ -13,6 +13,7 @@ import {
 } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { createTarDecoder } from "modern-tar"
+import { verifyRelease } from "./update-provenance.ts"
 
 const repo = "execution-associates/throne"
 const releases = `https://github.com/${repo}/releases/download`
@@ -38,33 +39,6 @@ async function save(body: ReadableStream<Uint8Array>, path: string, limit: numbe
   } finally {
     await file.close()
   }
-}
-
-// The attested checksums bind each platform name to its archive digest. With
-// the bundle on disk gh needs no login, and supplies its own trusted roots.
-async function verify(checksums: string, tag: string) {
-  const gh = Bun.which("gh")
-  if (!gh) throw new Error("Automatic updates require a recent GitHub CLI (gh) on PATH.")
-  const child = Bun.spawn(
-    [
-      gh,
-      "attestation",
-      "verify",
-      checksums,
-      "--bundle",
-      `${checksums}.sigstore.json`,
-      "--repo",
-      repo,
-      "--source-ref",
-      `refs/tags/${tag}`,
-      "--cert-identity",
-      `https://github.com/${repo}/.github/workflows/release.yml@refs/tags/${tag}`,
-      "--deny-self-hosted-runners",
-    ],
-    { stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 60_000 },
-  )
-  if ((await child.exited) !== 0)
-    throw new Error("GitHub could not verify the release attestation.")
 }
 
 async function unpack(archive: string, root: string, stage: string, bundle: boolean) {
@@ -163,11 +137,13 @@ export async function downloadUpdate(
   try {
     await download("checksums.txt", 64 * 1024)
     const checksums = join(temp, "checksums.txt")
+    const manifest = Buffer.from(await Bun.file(checksums).arrayBuffer())
     if (automatic) {
       await download("checksums.txt.sigstore.json", mib)
-      await verify(checksums, tag)
+      await verifyRelease(manifest, await Bun.file(`${checksums}.sigstore.json`).text(), tag)
     }
-    const matches = (await Bun.file(checksums).text())
+    const matches = manifest
+      .toString("utf8")
       .split(/\r?\n/)
       .filter((line) => line.slice(64) === `  ${archive}`)
     const digest = matches[0]?.slice(0, 64)

@@ -72,15 +72,16 @@ jobs:
           (cd out && sha256sum *.tar.gz > checksums.txt)
           cp install.sh out/install.sh
 
-      # The updater verifies the signed platform-to-digest mapping with gh
-      # without needing a token to look up attestations on GitHub.
+      # Without a proof this release is manual only. Keep the installer available.
       - name: Attest the archive checksums
         id: provenance
+        continue-on-error: true
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: out/checksums.txt
           create-storage-record: false
       - name: Include the attestation with the archives
+        if: steps.provenance.outcome == 'success'
         env:
           BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
         run: cp "$BUNDLE" out/checksums.txt.sigstore.json
