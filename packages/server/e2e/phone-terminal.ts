@@ -179,6 +179,25 @@ export async function run(s: System) {
     await phone.waitForSelector(".pane-switch-back", { visible: true })
     await drawn(phone, "Allowed ls")
 
+    // The microphone holds Space for as long as it is held, and brings up no keyboard.
+    const talking = () => phone.$eval(".dock-talk", (one) => one.getAttribute("aria-pressed"))
+    const spot = (await (await phone.$(".dock-talk"))!.boundingBox())!
+    const finger = await phone.touchscreen.touchStart(spot.x + 10, spot.y + 10)
+    await Bun.sleep(700)
+    assert.equal(await talking(), "true")
+    await finger.end()
+    await s.until(async () => (await talking()) === "false", "the microphone to be let go")
+    // Tapped, it goes on, until it is plain that nothing listens.
+    await phone.tap(".dock-talk")
+    await Bun.sleep(700)
+    assert.equal(await talking(), "true")
+    await drawnNote(phone, "It isn't listening")
+    assert.equal(await talking(), "false")
+    assert.notEqual(
+      await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.inputMode),
+      "text",
+    )
+
     // The phone's stream dropped and rejoined: the desk keeps its size.
     await desk.mouse.click(...(await middle(desk)))
     await isWide("the desk's width before the phone rejoins")
@@ -275,3 +294,10 @@ export async function run(s: System) {
     await context.close()
   }
 }
+
+const drawnNote = (page: Page, text: string) =>
+  page.waitForFunction(
+    (wanted) => document.querySelector(".xterm-note")?.textContent?.includes(wanted),
+    {},
+    text,
+  )
