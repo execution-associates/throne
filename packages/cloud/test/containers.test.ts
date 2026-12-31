@@ -141,7 +141,8 @@ test("all the folders kept by one program share the file limit", async () => {
   return yield* all(Command.run(["lots", "/files/b", "500"], { keep: ["/files/a", "/files/b"] }))`,
     ),
   ).toMatchObject({ failed: expect.stringContaining("at most 1000") })
-  expect((await ann.tool("read_file", { path: "/files/a/0" })).isError).toBe(true)
+  const first = await ann.tool("read_file", { path: "/files/a/0" })
+  expect(JSON.parse(first.text).kind).toBe("missing")
 }, 60_000)
 
 test("a file that is missing is said before a container is begun", async () => {
