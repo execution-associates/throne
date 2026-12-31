@@ -1418,11 +1418,12 @@ export class Turns {
         else {
           const { type, message, asked } = JSON.parse(record) as {
             type: string
-            message?: { content: string | Block[] }
+            message?: { model?: string; content: string | Block[] }
             asked?: string
           }
           // What another model thought is signed for that one, and refused by this.
-          const strange = type === "assistant" && (asked ?? row.model) !== (model.wrote ?? model.id)
+          const strange =
+            type === "assistant" && (asked ?? message?.model) !== (model.wrote ?? model.id)
           if ((type === "user" || type === "assistant") && message)
             out.add(
               type,

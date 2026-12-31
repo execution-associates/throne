@@ -38,13 +38,13 @@ import {
 } from "../../../server/src/llm/providers.ts"
 import { readSecret, writeSecret } from "../../../server/src/secrets.ts"
 import { isPublic, standsFor } from "../public.ts"
+import { included, ModelAliases } from "./aliases.ts"
 import { closedStatus, type ModelView } from "./model.ts"
 import { isKey, parsedOf, textOf } from "./given.ts"
 import { inTime } from "./time.ts"
 import { askOwn, type Own, type Quirks } from "./own-wire.ts"
 
-/** The models that come with Throne, as a provider among the person's own. */
-export const included = "included"
+export { included }
 /** What stands where a machine has a key's reference: the key is kept, that of the account named after it. */
 export const keptKey = "secret:KEPT"
 /** Which key it is, in a few letters. */
@@ -103,6 +103,7 @@ export interface Failed {
 }
 
 export class Accounts {
+  readonly aliases: ModelAliases
   private providers: ReadonlyArray<Provider> = []
   private off: ReadonlySet<string> = new Set()
   private readonly quirks = new Map<string, Quirks>()
@@ -114,6 +115,7 @@ export class Accounts {
 
   constructor(private readonly deps: AccountsDeps) {
     this.state = new FallbackState(deps.db)
+    this.aliases = new ModelAliases(deps.included)
   }
   async load(): Promise<void> {
     this.providers = await listProviders(this.deps.db)
@@ -128,6 +130,7 @@ export class Accounts {
   /** As the machine starts. */
   async begin(): Promise<void> {
     const { db, sealer } = this.deps
+    await this.aliases.migrate(db)
     const former = await readSecret(db, formerKey)
     if (former !== undefined)
       await db.tx(async () => {
@@ -498,6 +501,7 @@ export class Accounts {
       models: this.deps.included.map((one) => ({
         id: one.id,
         contextWindow: one.context,
+        ...(one.name ? { name: one.name } : {}),
         ...(one.efforts ? { reasoningEfforts: one.efforts } : {}),
       })),
     }
@@ -558,7 +562,7 @@ export class Accounts {
         provider: await this.refresh(name),
       }),
       set_model_available: async ({ model, available }: { model: string; available: boolean }) => {
-        await setModelAvailable(this.deps.db, model, available)
+        await setModelAvailable(this.deps.db, this.aliases.qualified(model), available)
         await this.load()
         return { unavailable: [...this.off] }
       },
@@ -571,7 +575,11 @@ export class Accounts {
         was,
         ...settings
       }: FallbackSettings & { was?: Parameters<typeof writeFallbacks>[2] }) =>
-        writeFallbacks(this.deps.db, settings, was),
+        writeFallbacks(
+          this.deps.db,
+          { ...settings, chains: this.aliases.chains(settings.chains) },
+          was && { ...was, chains: this.aliases.chains(was.chains) },
+        ),
     }
     return server.flatMap((one) => {
       const run = own[one.name]

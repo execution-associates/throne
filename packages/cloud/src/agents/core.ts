@@ -396,8 +396,11 @@ export class Core implements SdkAgents {
     } else {
       session = argv[resumed + 1]!
       first = argv[resumed + 2] ?? ""
-      if (!(await this.turns.session(session)))
-        throw new CoreError("that conversation is not kept any more", "not_found", 409)
+      const row = await this.turns.session(session)
+      if (!row) throw new CoreError("that conversation is not kept any more", "not_found", 409)
+      labels["throne.model"] = row.model
+      if (row.effort) labels["throne.effort"] = row.effort
+      else delete labels["throne.effort"]
       if (this.agentOf(session)) throw new CoreError("it is running already", "unsupported", 409)
     }
     const agent: Agent = {
@@ -423,21 +426,25 @@ export class Core implements SdkAgents {
     const { db } = this.deps
     const at = argv.indexOf("--model")
     const model = at < 0 ? this.deps.model() : argv[at + 1]!
+    const thinking = argv.indexOf("--effort")
+    const effort = thinking < 0 ? "" : argv[thinking + 1]!
     const had = await db.get<{ session: string }>("SELECT session FROM cloud_bots WHERE bot=?", bot)
     let session = had?.session
     if (session === undefined || !(await this.turns.session(session))) {
       session = crypto.randomUUID()
-      await this.turns.make(session, model, "")
+      await this.turns.make(session, model, effort)
       await db.run(
         "INSERT INTO cloud_bots(bot,session) VALUES(?,?) ON CONFLICT(bot) DO UPDATE SET session=excluded.session",
         bot,
         session,
       )
-    } else await db.run("UPDATE cloud_sessions SET model=? WHERE id=?", model, session)
+    } else
+      await db.run("UPDATE cloud_sessions SET model=?,effort=? WHERE id=?", model, effort, session)
     return this.up(session, bot, {
       ...labels,
       "throne.harness": "claude-sdk",
       "throne.model": model,
+      ...(effort ? { "throne.effort": effort } : {}),
     })
   }
   /** Puts a conversation at an address, with nothing said yet. */
