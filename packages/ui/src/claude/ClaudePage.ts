@@ -466,29 +466,35 @@ export const ClaudePage = Html.component({
         .class("claude-message group/said flex min-w-0 flex-col gap-1", one.mine && "items-end")
         .children(
           tag,
-          one.relay !== ""
-            ? h.div
-                .key("relay")
+          one.text === ""
+            ? h.p
+                .class("text-12 whitespace-pre-line text-muted")
+                .children(one.note || "Claude is waiting for you")
+            : h.div
                 .class(
-                  "claude-relay flex min-w-0 flex-col gap-1 rounded-control border border-line px-3 py-2",
+                  "max-w-full min-w-0 text-14 text-ink wrap-anywhere",
+                  one.mine && "rounded-control bg-plate px-3 py-2",
                 )
-                .children(
-                  h.p.class("text-12 text-muted").children(one.note),
-                  h.div
-                    .class("min-w-0 text-13 text-ink wrap-anywhere")
-                    .children(Prose(h, readable(one.relay), { noOutside: true })),
-                )
-            : one.text === ""
-              ? h.p
-                  .class("text-12 whitespace-pre-line text-muted")
-                  .children(one.note || "Claude is waiting for you")
-              : h.div
-                  .class(
-                    "max-w-full min-w-0 text-14 text-ink wrap-anywhere",
-                    one.mine && "rounded-control bg-plate px-3 py-2",
-                  )
-                  .attr("title", new Date(one.at).toLocaleString())
-                  .children(Prose(h, readable(one.text), { noOutside: true })),
+                .attr("title", new Date(one.at).toLocaleString())
+                .children(Prose(h, readable(one.text), { noOutside: true })),
+          one.files.length > 0 &&
+            h.div
+              .key("files")
+              .class("claude-files flex min-w-0 flex-wrap gap-2")
+              .children(
+                ...one.files.map((file, at) =>
+                  h.a
+                    .key(String(at))
+                    .class(
+                      "claude-file max-w-full truncate-1 rounded-control border border-line px-2 py-1 text-12 text-ink no-underline hover:bg-hover",
+                    )
+                    .attr("href", file.url)
+                    .attr("target", "_blank")
+                    .attr("rel", "noreferrer")
+                    .attr("title", `Open ${file.name} in claude.ai`)
+                    .children(`↗ ${file.name}`),
+                ),
+              ),
           h.div.class("flex min-h-4 gap-3 text-12 text-muted").children(...under),
         )
     }
@@ -542,6 +548,50 @@ export const ClaudePage = Html.component({
             )
     }
 
+    /** What passed between sessions, a run of it in one fold, closed until opened. */
+    const relayed = (run: ReadonlyArray<Said>) =>
+      h.details
+        .key(`relay:${run[0]!.id}`)
+        .class("claude-relay min-w-0 text-12 text-muted")
+        .children(
+          h.summary
+            .class("cursor-pointer hover:text-ink")
+            .children(
+              run.length === 1
+                ? run[0]!.note || "A message between sessions"
+                : `${run.length} messages between sessions`,
+            ),
+          h.div.class("flex flex-col gap-2 pt-2").children(
+            ...run.map((one) =>
+              h.div
+                .key(one.id)
+                .class("flex min-w-0 flex-col gap-1 rounded-control border border-line px-3 py-2")
+                .children(
+                  h.p.class("text-12 text-muted").children(one.note),
+                  h.div
+                    .class("min-w-0 text-13 text-ink wrap-anywhere")
+                    .children(Prose(h, readable(one.relay), { noOutside: true })),
+                ),
+            ),
+          ),
+        )
+
+    const listedMessages = (said: ReadonlyArray<Said>, inThread: boolean) => {
+      const out = []
+      let run: Array<Said> = []
+      for (const one of said) {
+        if (one.relay !== "") {
+          run.push(one)
+          continue
+        }
+        if (run.length > 0) out.push(relayed(run))
+        run = []
+        out.push(message(one, inThread))
+      }
+      if (run.length > 0) out.push(relayed(run))
+      return out
+    }
+
     /** The task the open thread is, when it is one. */
     const task =
       open?.kind === "duet" ? model.items?.find((one) => one.thread === thread) : undefined
@@ -554,7 +604,7 @@ export const ClaudePage = Html.component({
             ? model.threadError === "" && Loading(h, "Loading the thread…")
             : h.div
                 .class("flex flex-col gap-4")
-                .children(...latest(model.replies).map((one) => message(one, true))),
+                .children(...listedMessages(latest(model.replies), true)),
         )
 
     const conversation = () =>
@@ -583,7 +633,7 @@ export const ClaudePage = Html.component({
                     ? h.p.class("text-13 text-muted").children("Nothing here yet.")
                     : h.div
                         .class("flex flex-col gap-4")
-                        .children(...latest(model.messages).map((one) => message(one))),
+                        .children(...listedMessages(latest(model.messages), false)),
                 model.error !== "" && Problem(h, model.error),
               ),
             ),

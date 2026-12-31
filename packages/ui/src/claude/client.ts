@@ -23,6 +23,7 @@ export const Said = Schema.Struct({
   about: Schema.String,
   relay: Schema.String,
   replies: Schema.Number,
+  files: Schema.Array(Schema.Struct({ name: Schema.String, url: Schema.String })),
   working: Schema.Boolean,
   ask: Schema.String,
 })

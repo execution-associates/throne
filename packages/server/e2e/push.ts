@@ -828,6 +828,7 @@ export async function claudeStandIn(s: System) {
               author_account_id: "user_me",
               body: "Open the doors",
               reply_count: "1",
+              attachments: [{ filename: "door.png" }],
             },
           ],
         })

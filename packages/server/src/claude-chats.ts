@@ -38,6 +38,8 @@ export interface ClaudeMessage {
   readonly relay: string
   readonly replies: number
   readonly working: boolean
+  /** What it carries or made (pictures, files, pages), each to open in claude.ai. */
+  readonly files: ReadonlyArray<{ readonly name: string; readonly url: string }>
   /** Where to answer what only claude.ai can: a card or a question; empty when nothing waits. */
   readonly ask: string
 }
@@ -213,6 +215,20 @@ export function taskOrder(tasks: ReadonlyArray<Row>): ReadonlyArray<ClaudeItem> 
     .flatMap((row) => taskItem(row) ?? [])
 }
 
+/**
+ * A message's files and pages: a page by its own address, a file by the thread that shows it,
+ * since claude.ai hands a file only to its own page.
+ */
+function filesOf(row: Row): ClaudeMessage["files"] {
+  const thread =
+    text(row.thread_url) ||
+    `https://claude.ai/code/project/${text(row.channel_id)}?thread=${text(row.thread_root_id) || text(row.id)}`
+  return [...rows(row.attachments), ...rows(row.attached_outputs)].map((one) => ({
+    name: text(one.title) || text(one.filename) || text(one.path) || "Attachment",
+    url: text(one.href).startsWith("https://") ? text(one.href) : thread,
+  }))
+}
+
 /** One message as the page draws it; undefined for a record that shows nothing. */
 export function claudeMessage(row: Row): ClaudeMessage | undefined {
   const words = said(text(row.body))
@@ -220,13 +236,15 @@ export function claudeMessage(row: Row): ClaudeMessage | undefined {
     rows(row.open_decisions).length > 0 ||
     rows(row.thread_waiting_connector_card_ids).length > 0 ||
     row.thread_status === "needs_input"
-  if (!words.text && !words.note && !waits) return undefined
+  const files = filesOf(row)
+  if (!words.text && !words.note && !waits && files.length === 0) return undefined
   return {
     id: text(row.id),
     at: text(row.created_at),
     mine: text(row.author_account_id) !== "",
     ...words,
     about: words.about || text((row.referenced_thread_ids as ReadonlyArray<unknown>)?.[0]),
+    files,
     replies: Number(row.reply_count ?? 0) || 0,
     working: row.thread_any_session_working === true,
     ask: waits ? text(row.thread_url) : "",
