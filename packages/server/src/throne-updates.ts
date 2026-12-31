@@ -1,6 +1,6 @@
 import type { Db } from "@throne/chat-server/pg"
 import { cloudUpdates, type UpdateState } from "@throne/protocol"
-import { accessSync, constants, existsSync, readdirSync } from "node:fs"
+import { accessSync, constants, existsSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { homedir } from "node:os"
 import { defaultTime, dueDay, localZone, newer, timeRule, validZone } from "./claude-updates.ts"
@@ -27,7 +27,13 @@ export const installFolder = () => dirname(process.execPath)
 function installMode(): UpdateState["mode"] {
   if (process.env.THRONE_INSTALL_KIND === "source" || !releaseBuild()) return "source"
   if (process.env.THRONE_INSTALL_KIND === "service") return existsSync(unit) ? "service" : "legacy"
-  if (process.env.INVOCATION_ID && existsSync("/etc/systemd/system/throne.service")) return "legacy"
+  if (
+    process.env.INVOCATION_ID &&
+    process.platform === "linux" &&
+    existsSync("/proc/self/cgroup") &&
+    readFileSync("/proc/self/cgroup", "utf8").includes("/throne.service\n")
+  )
+    return "legacy"
   const dir = installFolder()
   if (dir !== join(homedir(), ".local/share/throne") && !existsSync(join(dir, ".throne-program")))
     return "readonly"
@@ -58,13 +64,13 @@ export interface Attempt {
   started: number
   stage?: string
   safe?: boolean
-  day?: string
 }
 interface RecordState extends UpdateState {
   pending?: Attempt
   failedVersions?: string[]
   automaticVersion?: string | undefined
   staged?: string
+  backup?: string
   day?: string
   installer?: string
 }
@@ -78,6 +84,10 @@ export async function readUpdates(db: Db): Promise<RecordState> {
     ...(row ? JSON.parse(row.value) : {}),
     current: throneVersion,
     mode: installMode(),
+  }
+  if (s.staged && !newer(s.staged, s.current)) {
+    if (s.staged === s.current && !s.busy && !s.failed) s.result = `Updated to Throne ${s.current}.`
+    delete s.staged
   }
   if (s.latest && (!upgrades(s.latest, s.current, false) || s.staged === s.latest)) s.latest = null
   if (s.latest && s.latest === s.installer && s.mode === "service") s.mode = "legacy"

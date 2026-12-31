@@ -344,6 +344,10 @@ export const ThroneUpdatesPanel = Html.component({
           .attr("aria-label", "When Throne updates run")
           .on("submit", M.Save(), { preventDefault: true })
           .children(
+            Empty(
+              h,
+              "Throne waits up to three hours for agents to be idle. Automatic updates need the GitHub CLI to verify each release.",
+            ),
             h.fieldset
               .class("flex min-w-0 flex-col gap-3")
               .disabled(disabled || !!model.confirming)

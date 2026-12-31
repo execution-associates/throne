@@ -1,9 +1,10 @@
 import { dlopen, FFIType } from "bun:ffi"
 import { existsSync, linkSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { homedir } from "node:os"
 import { deployLockPath, tryLock } from "../../../infra/src/lock.ts"
 import { openStore } from "./store.ts"
+import { LlmService } from "./llm-service.ts"
 import { downloadUpdate } from "./update-download.ts"
 import {
   installFolder,
@@ -64,12 +65,14 @@ function restart() {
 async function healthy(version: string) {
   const base = `http://127.0.0.1:${Number(process.env.THRONE_PORT ?? 8290)}`
   const until = Date.now() + 90000
+  const gateway = new LlmService()
   while (Date.now() < until) {
     try {
       const get = (path: string) =>
         fetch(base + path, { signal: AbortSignal.timeout(3000), redirect: "error" })
       const state = (await (await get("/api/throne-updates")).json()) as { current: string }
-      if (state.current === version && (await get("/healthz")).ok) return true
+      if (state.current === version && (await get("/healthz")).ok && (await gateway.check()))
+        return true
     } catch {
       /* Between processes. */
     }
@@ -92,6 +95,11 @@ export async function runUpdate() {
     const dir = service ? join(homedir(), ".local/share/throne") : installFolder()
     const recovery = join(dirname(dir), ".throne-recovery")
     const { version, from, automatic } = request
+    if (service && process.getuid?.() === 0)
+      throw new Error("The updater must run as the service account.")
+    const previous = s.backup
+    const sibling = (path: string) =>
+      dirname(path) === dirname(dir) && /^\.throne-release-[a-zA-Z0-9]{6}$/.test(basename(path))
     const save = async (result: string) => {
       s.result = result
       await writeUpdates(db, s)
@@ -106,7 +114,17 @@ export async function runUpdate() {
         s.staged = version
         if (s.latest === version) s.latest = null
       }
+      if (switched && stage) s.backup = stage
       await save(result)
+      // Only remove the backup created by an earlier successful exchange, after
+      // the replacement and its recovery record have both reached disk.
+      if (switched && stage && previous && previous !== stage && sibling(previous)) {
+        try {
+          rmSync(previous, { recursive: true, force: true })
+        } catch {
+          console.warn("Could not remove the older Throne backup.")
+        }
+      }
       if (service) rmSync(recovery, { force: true })
     }
     let stage: string | undefined
@@ -122,6 +140,7 @@ export async function runUpdate() {
         throw new Error("The installed version changed. Check again.")
       const installed = info(dir)
       if (request.stage && installed.version === version) {
+        if (!sibling(request.stage) || !service) throw new Error("Invalid recovery location.")
         // The machine booted during the switch. Never repeat the download.
         switched = true
         stage = request.stage
@@ -167,6 +186,7 @@ export async function runUpdate() {
       }
       if (info(stage).version !== from) throw new Error("Could not verify the previous release.")
       exchange(dir, stage)
+      switched = false
       restart()
       await finish(
         (await healthy(from))

@@ -17,7 +17,13 @@ export async function runUpdateCli(args: string[]): Promise<number> {
   try {
     if (process.env.THRONE_BOT || process.env.THRONE_JOB)
       throw new Error("Run this command in the machine owner's shell.")
-    const url = new URL("/api/throne-updates", localBase())
+    const base =
+      process.env.THRONE_URL ||
+      process.env.THRONE_PORT ||
+      (await Bun.file("/etc/throne.env").exists())
+        ? localBase()
+        : "http://127.0.0.1:8290"
+    const url = new URL("/api/throne-updates", base)
     if (url.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
       throw new Error("Set THRONE_URL to the local HTTP server on this machine.")
     const ask = async (body?: object): Promise<UpdateState> => {
