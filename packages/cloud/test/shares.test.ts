@@ -66,7 +66,7 @@ test("an agent asks to share its page: on yes it goes out as it was then, and it
   expect(ask.why).toContain("Anybody who has the link can see it, as it is now.")
   expect(ask.agent.address).toBe(address)
   // Nothing went out for a question.
-  expect(place.calls).toEqual([])
+  expect(place.calls).not.toContain("begin")
   expect((await answers(ann, ask, "share")).status).toBe(200)
   await until(async () => mine("Tides"))
   expect(whatIs("Tides")).toEqual({ "index.html": "<h1>High at 9</h1>" })
@@ -263,6 +263,12 @@ test("a folder that holds everything, and a page with a secret in it, are not sh
   expect(place.calls).not.toContain("begin")
 
   await jo.ask("PUT", "/api/secrets", { name: "SHOP_KEY", value: "sk-tide-90210-mooring" })
+  const title = await page(jo, "sk-tide-90210-mooring", "<p>Shop</p>")
+  expect((await share(jo, title)).body.error).toContain("contains a secret")
+  await write("assets/index.html", "<p>Logo</p>")
+  await write("assets/logo.png", "sk-tide-90210-mooring")
+  const assets = at(await tool(jo, "open_page", { title: "Logo", path: "assets" }))
+  expect((await share(jo, assets)).body.error).toContain("secret SHOP_KEY")
   await write("shop/app.js", 'const key = "sk-tide-90210-mooring"')
   expect((await share(jo, shop)).body.error).toContain("secret SHOP_KEY")
 }, 60_000)
@@ -286,6 +292,7 @@ test("an MCP client cannot publish a changed Doc or reopen an ended link with an
   const target = { doc: doc.id }
   const ask = () => tool(client, "share", { ...target, visibility: "public" })
   const first = await ask()
+  expect((await ask()).ask_id).toBe(first.ask_id)
   await tool(client, "update_doc", { id: doc.id, text: "Second", revision: doc.revision })
   await answers(person, { id: first.ask_id }, "share")
   const failure = (id: string) =>
@@ -307,4 +314,16 @@ test("an MCP client cannot publish a changed Doc or reopen an ended link with an
   await answers(person, { id: stale.ask_id }, "share")
   await failure(stale.ask_id)
   expect(mine("Harbour")).toBeUndefined()
+}, 60000)
+
+test("a closed tab leaves a link the client can still find and end", async () => {
+  const who = as("account-still-shared", true)
+  const at = await page(who, "Harbour map", "<h1>Harbour map</h1>")
+  const link = await share(who, at)
+  expect(link.status).toBe(200)
+  await tool(who, "update_ui_state", { panes: { [at.pane]: null } })
+  await tool(who, "remove_page", { page: at.pane, id: at.id })
+  expect(await tool(who, "list_shares", {})).toMatchObject([{ id: at.id, url: link.body.url }])
+  expect(await tool(who, "unshare", { page: at.id })).toEqual({ ok: true })
+  expect(await tool(who, "list_shares", {})).toEqual([])
 }, 60000)

@@ -91,6 +91,7 @@ const why = {
   today: "As much was shared in a day as may be. It goes on within 24 hours.",
   off: "Nothing can be shared just now. Try again later.",
 } as const
+const sourceKey = "cloud:share-sources"
 const pendingKey = "cloud:share-asks"
 /** Questions that may be open at once. */
 const mostAsked = 100
@@ -240,6 +241,13 @@ export class CloudShares {
       ({ path }) =>
         typeOf(path) !== undefined && !path.split("/").some(excluded) && !keys.test(path),
     )
+    for (const label of [page.title, ...good.map(({ path }) => path)]) {
+      if (maskText(label, secrets) !== label)
+        throw new ActionError(
+          "A page title or file name contains a secret. Rename it before sharing.",
+          409,
+        )
+    }
     if (!good.some(({ path }) => path === "index.html"))
       throw new ActionError("a page to share is an HTML file, or a folder with an index.html", 409)
     if (good.length > mostFiles)
@@ -258,6 +266,13 @@ export class CloudShares {
           409,
         )
       const bytes = await store.read(row)
+      const raw = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      const match = secrets.find(({ value }) => value !== "" && raw.includes(value))
+      if (match)
+        throw new ActionError(
+          `A file contains the value of your secret ${match.name}. Take it out before sharing.`,
+          409,
+        )
       if (/\.(html?|css|m?js|json|txt|csv|svg)$/i.test(path)) {
         const text = new TextDecoder().decode(bytes)
         // As a tool's answer is looked through before a model has it.
@@ -300,7 +315,8 @@ export class CloudShares {
         409,
       )
     const of = { page: ready.key, version: crypto.randomUUID() }
-    const old = (await way.shareList()).find((one) => one.page === ready.key)
+    const active = await way.shareList()
+    const old = active.find((one) => one.page === ready.key)
     if (proposal?.prior !== undefined && (old?.version ?? null) !== proposal.prior)
       throw new ActionError("Sharing changed since the question was asked. Ask again.", 409)
     const runs = scripts ?? old?.scripts !== "off"
@@ -319,6 +335,18 @@ export class CloudShares {
           { ...of, hash: file.hash },
           "bytes" in file ? file.bytes : await this.deps.store.read(file.row),
         )
+    // The publisher knows only opaque keys. Retain the original id even after the tab and Library entry go.
+    // Save before finish, so a lost reply cannot leave a live link without its id. Prune at each upload.
+    const sources = await this.sources()
+    const next = Object.fromEntries(
+      active.flatMap(({ page }) => (sources[page] ? [[page, sources[page]]] : [])),
+    )
+    next[ready.key] = { pane: ready.pane, id: ready.id }
+    await this.deps.db.run(
+      "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      sourceKey,
+      JSON.stringify(next),
+    )
     const done = await way.shareFinish(of)
     if ("no" in done) throw new ActionError(why[done.no], 409)
     return done
@@ -330,6 +358,13 @@ export class CloudShares {
     return next
   }
 
+  private async sources(): Promise<Record<string, Which>> {
+    const row = await this.deps.db.get<{ value: string }>(
+      "SELECT value FROM kv WHERE key=?",
+      sourceKey,
+    )
+    return row ? (JSON.parse(row.value) as Record<string, Which>) : {}
+  }
   /** What is shared, with where each page is while it is still in a pane. */
   async list(): Promise<ReadonlyArray<SharedView>> {
     const { way, db } = this.deps
@@ -346,7 +381,8 @@ export class CloudShares {
         Object.keys(pages ?? {}).map((id) => [this.key({ pane, id }), { pane, id }] as const),
       ),
     )
-    return all.map((one) => ({ ...one, ...where.get(one.page) }))
+    const sources = await this.sources()
+    return all.map((one) => ({ ...one, ...(where.get(one.page) ?? sources[one.page]) }))
   }
 
   // ---- an agent asks -------------------------------------------------------------------------
@@ -373,7 +409,7 @@ export class CloudShares {
     const who = askingAgent()
     if (!who)
       return this.requestLink(client.page, id.replace(/^p:/, ""), { visibility: "public" }, client)
-    const { bytes } = await this.way()
+    const { bytes, way } = await this.way()
     const owner = this.deps.ownerAt(who)
     if (!owner) throw new ActionError("No such agent.", 404)
     const ready = await this.ready({ pane: owner.page, id }, bytes)
@@ -381,6 +417,7 @@ export class CloudShares {
       pane: owner.page,
       id,
       sum: ready.sum,
+      prior: (await way.shareList()).find((one) => one.page === ready.key)?.version ?? null,
     })
   }
 
@@ -427,7 +464,8 @@ export class CloudShares {
         "This machine supports private and public read-only links on its sharing host.",
       )
     const ready = await this.ready({ pane, id }, bytes)
-    const old = (await way.shareList()).find((one) => one.page === ready.key)
+    const active = await way.shareList()
+    const old = active.find((one) => one.page === ready.key)
     const before = old ? (old.private ? "private" : "public") : undefined
     const after = options.visibility ?? before ?? "private"
     const proposal = {
@@ -481,6 +519,22 @@ export class CloudShares {
         : "",
       ready.elsewhere ? "What it loads from other addresses won't show there." : "",
     ].filter(Boolean)
+    // Generic ask_user keys are caller-controlled. Reuse only asks that this publisher filed itself.
+    for (const [id, prior] of open) {
+      if (
+        this.key(prior) !== ready.key ||
+        prior.sum !== proposal.sum ||
+        !!prior.private !== !!proposal.private ||
+        prior.prior !== proposal.prior
+      )
+        continue
+      const existing = await this.deps.asks().get(id)
+      if (existing.state === "open" && existing.agent.address === asker.address)
+        return {
+          ask_id: id,
+          waiting: "Waiting for Inbox approval. Check list_shares for the result.",
+        }
+    }
     const { ask, created } = await this.deps.asks().create(asker, {
       question: `Share the ${doc ? "doc" : "page"} "${ready.title}" ${proposal.private ? "privately" : "by a link"}?`,
       why: notes.join(" "),
@@ -489,7 +543,6 @@ export class CloudShares {
         { id: "no", label: "Not now" },
       ],
       allow_other: false,
-      dedupe_key: `share:${ready.key}:${sha(JSON.stringify(proposal)).slice(0, 32)}`,
     })
     await this.keep(ask.id, proposal)
     // An answer may have arrived between filing the question and storing its proposal.
@@ -497,10 +550,9 @@ export class CloudShares {
     if (created) this.deps.filed(ask.id)
     return {
       ask_id: ask.id,
-      waiting:
-        proposal.prior !== undefined
-          ? "Waiting for Inbox approval. Check list_shares for the result."
-          : "The person is asked. You hear their answer as a message; when it is yes, list_shared_pages has the link to give them.",
+      waiting: !asker.address
+        ? "Waiting for Inbox approval. Check list_shares for the result."
+        : "The person is asked. You hear their answer as a message; when it is yes, list_shared_pages has the link to give them.",
       ...(ready.elsewhere
         ? {
             note: "It loads something from another address. Shared, it can't: put that into the page first.",
