@@ -79,6 +79,20 @@ function instance(service: UpdateService) {
   const started = Number.isSafeInteger(id) && id > 1 ? startOf(id) : undefined
   return started ? `${id}:${started}` : ""
 }
+const processes = () => ({
+  server: instance("throne.service"),
+  gateway: instance("throne-llm.service"),
+})
+async function resumeRestart(before: ReturnType<typeof processes>, gateway: boolean) {
+  await Promise.all([
+    before.server && before.server === instance("throne.service") && stopService("throne.service"),
+    gateway &&
+      before.gateway &&
+      before.gateway === instance("throne-llm.service") &&
+      stopService("throne-llm.service"),
+  ])
+}
+
 async function restart(reloadGateway: boolean) {
   await Promise.all([
     stopService("throne.service"),
@@ -209,6 +223,31 @@ export async function runUpdate() {
     }
     let stage: string | undefined
     let switched = false
+    // The rollback record and failed-version block are one database write.
+    // After a crash the directory names tell us which side of the exchange
+    // completed. Never exchange twice or stop an already restored process.
+    const rollback = async (installed: string) => {
+      const prior = request.rollback
+      if (!service || !request.safe || !prior || !request.stage || !sibling(request.stage))
+        throw new Error("Invalid rollback record.")
+      stage = request.stage
+      if (installed === version) {
+        if (info(stage).version !== from) throw new Error("Could not verify the previous release.")
+        exchange(dir, stage)
+        switched = false
+        updateHost.flush()
+        await restart(request.gatewayChanged ?? true)
+      } else if (installed === from) {
+        await resumeRestart(prior, request.gatewayChanged ?? true)
+      } else throw new Error("The installation changed during rollback.")
+      await finish(
+        (await healthy(from))
+          ? `Throne ${version} did not start. Restored ${from}.`
+          : "The previous release is back but did not start. Check the service log.",
+        true,
+      )
+    }
+
     try {
       if (
         !upgrades(version, from, automatic) ||
@@ -217,24 +256,17 @@ export async function runUpdate() {
       )
         throw new Error("The installed version changed. Check again.")
       const installed = info(dir)
+      if (request.rollback) {
+        await rollback(installed.version)
+        return
+      }
       if (request.stage && installed.version === version) {
         if (!sibling(request.stage) || !service) throw new Error("Invalid recovery location.")
         // The machine booted during the switch. Never repeat the download.
         switched = true
         stage = request.stage
         // The worker can also die between the exchange and either signal.
-        const before = request.before
-        if (before) {
-          await Promise.all([
-            before.server &&
-              before.server === instance("throne.service") &&
-              stopService("throne.service"),
-            request.gatewayChanged &&
-              before.gateway &&
-              before.gateway === instance("throne-llm.service") &&
-              stopService("throne-llm.service"),
-          ])
-        }
+        if (request.before) await resumeRestart(request.before, request.gatewayChanged ?? true)
       } else {
         if (
           installed.version !== from ||
@@ -266,11 +298,7 @@ export async function runUpdate() {
         } else writeFileSync(join(stage, ".throne-program"), "")
         request.safe = policy.rollback
         request.gatewayChanged = gatewayChanged(installed.build, candidate.build)
-        if (service)
-          request.before = {
-            server: instance("throne.service"),
-            gateway: instance("throne-llm.service"),
-          }
+        if (service) request.before = processes()
         request.stage = stage
         await save(service ? "Restarting Throne." : "Installing Throne.")
         updateHost.flush()
@@ -304,17 +332,11 @@ export async function runUpdate() {
         )
         return
       }
-      if (info(stage).version !== from) throw new Error("Could not verify the previous release.")
-      exchange(dir, stage)
-      switched = false
-      await restart(request.gatewayChanged ?? true)
-      await finish(
-        (await healthy(from))
-          ? `Throne ${version} did not start. Restored ${from}.`
-          : "The previous release is back but did not start. Check the service log.",
-        true,
-      )
+      request.rollback = processes()
+      await save(`Restoring Throne ${from}.`)
+      await rollback(version)
     } catch (error) {
+      if (request.rollback) throw error
       if (error instanceof MissingProof && !automatic) s.unverified = version
       await finish(
         switched
@@ -325,7 +347,8 @@ export async function runUpdate() {
         true,
       )
     } finally {
-      if (stage && !switched && existsSync(stage)) rmSync(stage, { recursive: true, force: true })
+      if (stage && !switched && (!request.rollback || !s.pending) && existsSync(stage))
+        rmSync(stage, { recursive: true, force: true })
     }
   } finally {
     await db.close()

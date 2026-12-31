@@ -209,6 +209,16 @@ export async function updateService(s: System) {
     interrupted.kill("SIGKILL")
     await interrupted.exited
     assert.ok(existsSync(recovery))
+    // Cut the recovery worker after switching back but before signalling the hung server.
+    writeFileSync(cut, "")
+    const rollingBack = spawn(recovery, ["update-worker"])
+    await rollingBack.exited
+    assert.equal(rollingBack.signalCode, "SIGKILL")
+    assert.deepEqual(await blocked(), ["1.2.0"])
+    assert.ok((await readUpdates(db)).pending?.rollback)
+    assert.equal(Bun.spawnSync([exe, "--version"], { env }).stdout.toString().trim(), "1.1.0")
+    assert.equal(bad.exitCode, null)
+    unlinkSync(cut)
     assert.equal(await spawn(recovery, ["update-worker"]).exited, 0)
     assert.equal(bad.signalCode, "SIGKILL")
     const restored = await wait("1.1.0")

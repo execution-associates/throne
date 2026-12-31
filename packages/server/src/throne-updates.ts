@@ -71,6 +71,7 @@ export interface Attempt {
   safe?: boolean
   gatewayChanged?: boolean
   before?: { server: string; gateway: string }
+  rollback?: { server: string; gateway: string }
 }
 interface RecordState extends UpdateState {
   pending?: Attempt
