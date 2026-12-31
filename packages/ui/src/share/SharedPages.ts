@@ -28,7 +28,22 @@ const Shared = Schema.Struct({
   id: Schema.optionalKey(S),
 })
 type Shared = typeof Shared.Type
-const Data = Schema.Struct({ can: Schema.Boolean, shared: Schema.Array(Shared) })
+/** A first publish that the sharing site hasn't answered: tried again until it does, or cancelled. */
+const Waiting = Schema.Struct({
+  page: S,
+  title: S,
+  private: Schema.Boolean,
+  pane: S,
+  id: S,
+})
+type Waiting = typeof Waiting.Type
+const Data = Schema.Struct({
+  can: Schema.Boolean,
+  shared: Schema.Array(Shared),
+  waiting: Schema.optionalKey(Schema.Array(Waiting)),
+  /** Why what is shared could not be read, where something waits all the same. */
+  unread: Schema.optionalKey(S),
+})
 /** What would go out now. `sum`: that it was this, and no other state of it. */
 const Ready = Schema.Struct({
   files: Schema.Array(S),
@@ -114,6 +129,12 @@ const standing = ({ state, private: hidden }: Shared): string | undefined =>
         : state === "resting"
           ? "Your machine rests, and the link with it."
           : undefined
+const waits = (hidden: boolean): string =>
+  `Waiting to be published. The sharing site has not answered yet. Throne keeps trying. ${
+    hidden
+      ? "Once it answers, the link is made. It stays private."
+      : "Once it answers, anybody who has the link can see it."
+  }`
 const opened = ({ opened: { today, all } }: Shared) =>
   all === 0
     ? "Nobody has opened it yet."
@@ -164,13 +185,19 @@ export const SharedPage = Html.component({
 }).make({
   init: ($) => $.set(begun).run(ReadShared.make()),
   update: {
-    Checking: ($) => $.evolve({ busy: "checking", error: "" }),
+    Checking: ($) => $.evolve({ busy: "checking", error: "" }).run(ReadShared.make()),
     // A choice stands until it is shared so.
     Loaded: ($, { data }) =>
       $.evolve({
         data,
-        busy: "",
-        error: "",
+        // An update that is still being checked has nothing else to say so.
+        busy:
+          $.model.busy === "checking" &&
+          !data.waiting?.some((it) => it.pane === $.props.page && it.id === $.props.id)
+            ? "checking"
+            : "",
+        // Why it could not be cancelled stays beside what is there now.
+        error: $.model.busy === "reread" ? $.model.error : (data.unread ?? ""),
         ...($.model.busy === "share" ? { scripts: null } : {}),
       }),
     // It may have changed since it was looked at: what is there now has to be looked at first.
@@ -179,7 +206,9 @@ export const SharedPage = Html.component({
         ? $.evolve({ busy: "", error, ready: null }).run(
             LookAt.make({ pane: $.props.page, id: $.props.id }),
           )
-        : $.evolve({ busy: "", error }),
+        : $.model.busy === "end"
+          ? $.evolve({ busy: "reread", error }).run(ReadShared.make())
+          : $.evolve({ busy: "", error }),
     Looked: ($, { ready }) => $.evolve({ ready }),
     Scripts: ($) => {
       const one = $.model.data?.shared.find(
@@ -213,15 +242,18 @@ export const SharedPage = Html.component({
   view: (h, { data, open, busy, copied, error, scripts, ready }) => {
     const { page, id, title, phone } = h.props
     const one = data?.shared.find((it) => it.pane === page && it.id === id)
+    const waiting = one ? undefined : data?.waiting?.find((it) => it.pane === page && it.id === id)
     // Where nothing can be shared there is nothing to press.
-    if (!one && data?.can !== true) return h.div.class("contents")
-    const label = !one
-      ? "Share"
-      : one.private
-        ? "Private"
-        : one.state === "shown"
-          ? "Shared"
-          : "Shared · not shown"
+    if (!one && !waiting && data?.can !== true) return h.div.class("contents")
+    const label = waiting
+      ? "Waiting"
+      : !one
+        ? "Share"
+        : one.private
+          ? "Private"
+          : one.state === "shown"
+            ? "Shared"
+            : "Shared · not shown"
     const note = (text: string) => h.p.class("text-13 text-muted").children(text)
     return h.div.class("contents").children(
       h.button
@@ -284,30 +316,41 @@ export const SharedPage = Html.component({
                         disabled: busy !== "",
                       })),
               ]
-            : [
-                note(
-                  "Anybody who has the link will see this page, as it is now. It can load nothing from other addresses, and nothing that is typed into it is sent to you.",
-                ),
-              ]),
+            : waiting
+              ? [h.p.class("text-warn").attr("role", "status").children(waits(waiting.private))]
+              : [
+                  note(
+                    "Anybody who has the link will see this page, as it is now. It can load nothing from other addresses, and nothing that is typed into it is sent to you.",
+                  ),
+                ]),
           // Of a page that is one file there is nothing to say.
           ready !== null &&
+            !waiting &&
             one?.state !== "stopped" &&
             ready.files.length > 1 &&
             note(
               `What goes out, ${ready.files.length} files from ${ready.from}: ${ready.files.join(", ")}`,
             ),
           ready !== null &&
+            !waiting &&
             ready.left.length > 0 &&
             note(
               `Stays here, as it is no part of a web page or may hold a key: ${ready.left.join(", ")}`,
             ),
-          ready?.elsewhere === true && note("What it loads from other addresses won't show there."),
+          ready?.elsewhere === true &&
+            !waiting &&
+            note("What it loads from other addresses won't show there."),
           h.div.class("flex flex-wrap justify-end gap-2 border-t border-line pt-3").children(
             one &&
               Button(h, { kind: "danger", label: "End it", pending: busy === "end" })
                 .disabled(busy !== "")
                 .on("click", M.Ends({ page: one.page })),
+            waiting &&
+              Button(h, { kind: "danger", label: "Cancel publishing", pending: busy === "end" })
+                .disabled(busy !== "")
+                .on("click", M.Ends({ page: waiting.page })),
             data?.can === true &&
+              !waiting &&
               one?.state !== "stopped" &&
               Button(h, {
                 kind: "primary",
@@ -336,8 +379,16 @@ export const SharedPanel = Html.component({
 }).make({
   init: ($) => $.set(begun).run(ReadShared.make()),
   update: {
-    Loaded: ($, { data }) => $.evolve({ data, busy: "", error: "" }),
-    Failed: ($, { error }) => $.evolve({ busy: "", error }),
+    Loaded: ($, { data }) =>
+      $.evolve({
+        data,
+        busy: "",
+        error: $.model.busy === "reread" ? $.model.error : (data.unread ?? ""),
+      }),
+    Failed: ($, { error }) =>
+      $.model.busy !== "" && $.model.busy !== "reread"
+        ? $.evolve({ busy: "reread", error }).run(ReadShared.make())
+        : $.evolve({ busy: "", error }),
     Checking: ($) => $.model,
     Opens: ($) => $.model,
     Closes: ($) => $.model,
@@ -360,15 +411,37 @@ export const SharedPanel = Html.component({
         summary:
           data === null
             ? unread(error === "" ? null : "no answer")
-            : data.shared.length === 0
-              ? "None"
-              : `${data.shared.length} by a link`,
-        warn: data?.shared.some(({ state }) => state === "held" || state === "stopped") === true,
+            : [
+                data.shared.length > 0 && `${data.shared.length} by a link`,
+                (data.waiting?.length ?? 0) > 0 && `${data.waiting!.length} waiting`,
+              ]
+                .filter(Boolean)
+                .join(", ") || "None",
+        warn:
+          (data?.waiting?.length ?? 0) > 0 ||
+          data?.shared.some(({ state }) => state === "held" || state === "stopped") === true,
         description:
           "Links to pages and read-only copies of docs. Anyone with a public link can open it.",
       },
       error !== "" && ErrorLine(h, error),
-      data?.shared.length === 0 && h.p.class("text-13 text-muted").children("Nothing is shared."),
+      data?.shared.length === 0 &&
+        !data.waiting?.length &&
+        h.p.class("text-13 text-muted").children("Nothing is shared."),
+      ...(data?.waiting ?? []).map((one) =>
+        h.div
+          .key(`waiting-${one.page}`)
+          .class("flex flex-col gap-2 border-t border-line pt-3")
+          .children(
+            h.div.class("flex items-center justify-between gap-3").children(
+              h.span.class("truncate-1 text-14 text-strong").children(one.title),
+              Button(h, { kind: "danger", label: "Cancel publishing", pending: busy === one.page })
+                .attr("aria-label", `Cancel publishing ${one.title}`)
+                .disabled(busy !== "")
+                .on("click", M.Ends({ page: one.page })),
+            ),
+            h.p.class("text-13 text-warn").attr("role", "status").children(waits(one.private)),
+          ),
+      ),
       ...(data?.shared ?? []).map((one) =>
         h.div
           .key(one.page)

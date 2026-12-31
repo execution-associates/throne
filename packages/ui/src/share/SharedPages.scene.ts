@@ -90,8 +90,41 @@ describe("a page shared by a link", () => {
       )
       s.click(button("Share this page"))
       s.resolve(ChangeShared, M.Checking())
+      s.resolve(ReadShared, M.Loaded({ data }))
       s.expect(HtmlLocator.role("status")).toHaveText(/checking whether the link was published/)
       s.expect(button("Share this page")).toBeDisabled()
+    }),
+  )
+  it.effect("a publication that waits is named and cancelled, in the tab and in Connections", () =>
+    Effect.gen(function* () {
+      const waiting = { page: "f00", title: "Tides", private: false, pane: "t1", id: "abc" }
+      const data = { can: true, shared: [], waiting: [waiting] }
+      const gone = { can: true, shared: [], waiting: [] }
+      const s = yield* HtmlScene.make(SharedPage, props)
+      s.resolve(ReadShared, M.Loaded({ data }))
+      s.click(button("Waiting"))
+      s.resolve(ReadShared, M.Loaded({ data }))
+      s.resolve(
+        LookAt,
+        M.Looked({
+          ready: { files: ["index.html"], from: "test", left: [], elsewhere: false, sum: "s1" },
+        }),
+      )
+      s.expect(HtmlLocator.role("status")).toHaveText(/Waiting to be published/)
+      s.expect(button("Share this page")).toBeAbsent()
+      // The site is down: it is cancelled, and why that isn't all stays.
+      s.click(button("Cancel publishing"))
+      s.resolve(ChangeShared, M.Failed({ error: "Publishing is cancelled. No answer." }))
+      s.resolve(ReadShared, M.Loaded({ data: gone }))
+      s.expect(HtmlLocator.role("dialog")).toHaveText(/Publishing is cancelled\. No answer\./)
+      s.expect(button("Cancel publishing")).toBeAbsent()
+
+      const panel = yield* HtmlScene.make(SharedPanel, {})
+      panel.resolve(ReadShared, M.Loaded({ data }))
+      panel.expect(HtmlLocator.role("status")).toHaveText(/Waiting to be published/)
+      panel.click(button("Cancel publishing Tides"))
+      panel.resolve(ChangeShared, M.Loaded({ data: gone }))
+      panel.expect(button("Cancel publishing Tides")).toBeAbsent()
     }),
   )
   it.effect("offers nothing where nothing can be shared, and says when a link shows nothing", () =>

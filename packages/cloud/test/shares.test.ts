@@ -540,3 +540,26 @@ test("finish retries back off and a missing file stops them with a plain message
   expect(place.versions).toHaveLength(3)
   expect(new Set(place.versions).size).toBe(1)
 }, 60000)
+
+test("a first publish that waits is listed with its title, and cancelled while the site is down", async () => {
+  const who = as("account-waiting-35", true)
+  const at = await page(who, "Slow", "<p>Slow</p>")
+  place.refuseFinish = true
+  expect((await share(who, at)).status).toBe(202)
+  const got = await shared(who)
+  expect(got.shared).toEqual([])
+  expect(got.waiting).toMatchObject([{ title: "Slow", private: false, ...at }])
+  place.down = true
+  expect(await shared(who)).toMatchObject({
+    waiting: [{ title: "Slow" }],
+    unread: expect.stringContaining("just now"),
+  })
+  const cancel = await who.ask("POST", "/api/shared/end", { page: got.waiting[0].page })
+  expect(cancel.status).toBe(502)
+  expect(cancel.body.error).toContain("Publishing is cancelled")
+  place.down = false
+  place.refuseFinish = false
+  expect(await shared(who)).toMatchObject({ shared: [], waiting: [] })
+  await Bun.sleep(5500)
+  expect(mine("Slow")).toBeUndefined()
+}, 60000)

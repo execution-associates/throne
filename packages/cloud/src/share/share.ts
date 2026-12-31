@@ -132,6 +132,14 @@ interface Proposal extends Which {
   readonly attempts?: number
   /** All bytes were sent. Only this finish may be repeated after a lost reply. */
   readonly finishing?: string
+  /** What the person reads of it while it waits. */
+  readonly title?: string
+}
+/** A first publish that the sharing site hasn't answered: tried again until it does, or cancelled. */
+interface Waiting extends Which {
+  readonly page: string
+  readonly title: string
+  readonly private: boolean
 }
 interface Ready extends Which {
   readonly key: string
@@ -375,6 +383,7 @@ export class CloudShares {
       sum,
       prior: old?.version ?? null,
       ...proposal,
+      title: ready.title,
       finishing: of.version,
     }
     await this.keep(id, sent)
@@ -435,6 +444,38 @@ export class CloudShares {
     )
     const sources = await this.sources()
     return all.map((one) => ({ ...one, ...(where.get(one.page) ?? sources[one.page]) }))
+  }
+
+  /** First publishes that wait for their retry. `listed`: those that have a link after all. */
+  private async waiting(listed: ReadonlyArray<Shared>): Promise<ReadonlyArray<Waiting>> {
+    await this.going
+    return this.waitingNow(listed)
+  }
+  private async waitingNow(listed: ReadonlyArray<Shared>): Promise<ReadonlyArray<Waiting>> {
+    const all = new Map<string, Waiting>()
+    for (const of of Object.values(await this.pending())) {
+      const page = this.key(of)
+      if (!of.finishing || of.ended || of.prior !== null) continue
+      if (listed.some((one) => one.page === page)) continue
+      const { pane, id, title = "A page" } = of
+      all.set(page, { page, pane, id, title, private: !!of.private })
+    }
+    return [...all.values()]
+  }
+  /** For whoever looks: what waits is told also while the site doesn't answer. */
+  private async overview() {
+    const can = await this.way().then(
+      () => true,
+      () => false,
+    )
+    try {
+      const shared = await this.list()
+      return { can, shared, waiting: await this.waiting(shared) }
+    } catch (error) {
+      const waiting = await this.waiting([])
+      if (!(error instanceof ActionError) || waiting.length === 0) throw error
+      return { can, shared: [], waiting, unread: error.message }
+    }
   }
 
   // ---- an agent asks -------------------------------------------------------------------------
@@ -504,8 +545,16 @@ export class CloudShares {
     return cancelled
   }
   private async end(page: string) {
+    const waited = (await this.waitingNow([])).some((one) => one.page === page)
     await this.invalidate(page)
-    await this.deps.way!.shareEnd(page)
+    await this.deps.way!.shareEnd(page).catch((error: unknown) => {
+      if (!waited) throw error
+      console.error("a cancelled publish was not ended at the site:", String(error))
+      throw new ActionError(
+        "Publishing is cancelled. The sharing site did not answer, so if a link was made it will be listed once the site answers. End it there.",
+        502,
+      )
+    })
     const sources = await this.sources()
     if (sources[page]) {
       delete sources[page]
@@ -723,16 +772,10 @@ export class CloudShares {
     action({
       name: "list_shared_pages",
       description:
-        "The pages that are shared by a link: each with its url, how often it was opened, and its state (shown; held until somebody at the site has looked at it; stopped by them).",
+        "The pages that are shared by a link: each with its url, how often it was opened, and its state (shown; held until somebody at the site has looked at it; stopped by them). waiting: first publishes that the site has not answered yet; end_shared_page cancels one.",
       method: "GET",
       path: "shared",
-      run: async () => ({
-        can: await this.way().then(
-          () => true,
-          () => false,
-        ),
-        shared: await this.list(),
-      }),
+      run: () => this.overview(),
     }),
     action({
       name: "end_shared_page",

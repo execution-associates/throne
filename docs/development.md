@@ -413,7 +413,9 @@ granted to each caller.
     with `share_page` for the first upload and to open a private link. The Inbox question covers
     the title and files (`sum`). Updating a public page publishes immediately. The person shares one from its tab, where they see first which files go out and which stay
     (`GET /api/shared/page`), and nothing goes out that isn't what they saw (`POST`; nobody else may). They
-    end it there or in Connections (`ui/src/share/SharedPages.ts`).
+    end it there or in Connections (`ui/src/share/SharedPages.ts`). A first publish that the site hasn't
+    answered is shown in both as waiting, and cancelled there as it is ended. Ending a page or making it
+    private never waits on its open question: what can't be taken back then is tidied later (`tidy`).
     - What goes out are the files that a web page is made of and nothing beside them, no hidden file, key or
       program (`types`, `excluded`), never `/files` or `/files/pages` as a whole, and no file that has the
       value of a secret in it. A change goes out only as it is shared again, under the same link.
