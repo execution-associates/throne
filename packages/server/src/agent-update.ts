@@ -502,6 +502,8 @@ async function install(version: string) {
   for (const path of paths) if (existsSync(path)) current.set(path, readFileSync(path, "utf8"))
   const journal = keep(throneVersion, version, paths)
   writeJournal(journal)
+  // A release is held against only once it was in place: not for a copy that failed.
+  let switched = false
   try {
     systemctl("stop", ...services)
     if (schema) {
@@ -511,6 +513,7 @@ async function install(version: string) {
     }
     const next = readFileSync(join(work, "core", "herdr-core"))
     const cores = !next.equals(readFileSync(core))
+    switched = true
     replaceProgram(join(release, "throne"))
     replaceMod(join(release, "mod"))
     if (cores) put(core, next, 0o755)
@@ -522,7 +525,7 @@ async function install(version: string) {
       return restore(journal, `Throne ${version} did not start.`, true, home)
   } catch (error) {
     console.error(error instanceof Error ? error.message : error)
-    return restore(journal, `Throne ${version} could not be installed.`, true, home)
+    return restore(journal, `Throne ${version} could not be installed.`, switched, home)
   }
   report(version, {
     ok: true,

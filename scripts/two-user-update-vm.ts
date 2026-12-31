@@ -201,7 +201,8 @@ await wait("the agents machine", home)
 asThrone("run", "--bg", "--no-parent", "--on", "home", "--cwd", "/home/agents", "--", "/bin/cat")
 await wait("its terminal", () => catPids() !== "")
 const terminal = catPids()
-sql("CREATE TABLE kept_by_the_update (word text); INSERT INTO kept_by_the_update VALUES ('here')")
+// As throne makes its own: the copy of the database is throne's to take.
+sql("SET ROLE throne; CREATE TABLE kept_by_the_update (word text); INSERT INTO kept_by_the_update VALUES ('here')")
 listed = ["14.0.0", good]
 await state({ action: "check" })
 const at = new Date(Date.now() - 60_000).toISOString().slice(11, 16)
