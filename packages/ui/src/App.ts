@@ -6465,6 +6465,7 @@ export const App = Html.component({
               thread: place.thread,
               now: model.now,
               narrow: model.narrow,
+              folded: !model.railOpen,
             },
           })
         case "log":

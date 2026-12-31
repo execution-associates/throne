@@ -86,6 +86,7 @@
   --container-tip: 300px;
   /* The panel beside one of Claude's chats. */
   --container-beside: 340px;
+  --container-beside-slim: 260px;
   /* Now's pinned strip beside the meeting: never under three pins (size-8,
      gap-1) wide when it has that many; it grows into what the meeting leaves. */
   --container-machine: 80px;

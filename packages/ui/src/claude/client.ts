@@ -40,8 +40,12 @@ export const Item = Schema.Struct({
 export type Item = typeof Item.Type
 
 const Beside = Schema.Struct({ items: Schema.Array(Item) })
+/** The person's own day, which a channel's tasks are asked for by. */
 export const readBeside = (chat: string) =>
-  send(Schema.decodeUnknownSync(Beside))("GET", at(chat, "beside"))
+  send(Schema.decodeUnknownSync(Beside))(
+    "GET",
+    `${at(chat, "beside")}?today=${new Date().toLocaleDateString("sv")}`,
+  )
 
 const Chats = Schema.Struct({ chats: Schema.Array(Chat) })
 const Page = Schema.Struct({ messages: Schema.Array(Said), before: Schema.String })
@@ -51,10 +55,14 @@ const at = (...parts: ReadonlyArray<string>) =>
 
 export const readChats = () => send(Schema.decodeUnknownSync(Chats))("GET", at())
 /** A chat's messages, or one thread's; `before` asks for the ones before those read. */
-export const readMessages = (chat: string, thread: string, before = "") =>
-  send(Schema.decodeUnknownSync(Page))(
-    "GET",
-    `${at(chat, thread)}${before ? `?before=${encodeURIComponent(before)}` : ""}`,
-  )
+export const readMessages = (chat: string, thread: string, before = "") => {
+  // Only what somebody is looking at is marked read.
+  const query = before
+    ? `?before=${encodeURIComponent(before)}`
+    : globalThis.document?.visibilityState === "visible"
+      ? "?seen=1"
+      : ""
+  return send(Schema.decodeUnknownSync(Page))("GET", `${at(chat, thread)}${query}`)
+}
 export const postMessage = (chat: string, thread: string, text: string, id: string) =>
   send(() => undefined)("POST", at(chat, thread), { text, id })

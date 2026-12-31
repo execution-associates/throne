@@ -179,7 +179,19 @@ export function claudeChats(deps: {
 
   /** A Duet channel by its coordinator's session, which says the channel it is for. */
   const channelOf = new Map<string, string>()
+  const lastRead = new Map<string, ClaudeChat>()
   const duetChat = async (name: string, session: string): Promise<ClaudeChat | undefined> => {
+    try {
+      const chat = await readDuet(name, session)
+      if (chat) lastRead.set(name, chat)
+      return chat
+    } catch (error) {
+      const was = lastRead.get(name)
+      if (was) return was
+      throw error
+    }
+  }
+  const readDuet = async (name: string, session: string): Promise<ClaudeChat | undefined> => {
     let id = channelOf.get(session)
     if (id === undefined) {
       const code = session.replace(/^session_/, "cse_")
@@ -257,10 +269,12 @@ export function claudeChats(deps: {
 
   /** A chat that was unread and is now read here is marked so in Claude's app too. */
   const seen = async (chat: string) => {
-    const chats = await kept?.chats.catch(() => undefined)
-    if (!chats?.some((one) => one.id === chat && one.unread)) return
+    // Held before the wait: a post meanwhile empties `kept`.
+    const was = kept
+    const chats = await was?.chats.catch(() => undefined)
+    if (!was || !chats?.some((one) => one.id === chat && one.unread)) return
     kept = {
-      at: kept!.at,
+      at: was.at,
       chats: Promise.resolve(
         chats.map((one) => (one.id === chat ? { ...one, unread: false } : one)),
       ),
@@ -272,14 +286,14 @@ export function claudeChats(deps: {
 
   return {
     list,
-    async timeline(chat: string, cursor: string): Promise<ClaudePage> {
+    async timeline(chat: string, cursor: string, looked: boolean): Promise<ClaudePage> {
       const query = new URLSearchParams({ limit: "50", ...(cursor ? { cursor } : {}) })
       const got = await read("The chat", `/v1/code/channels/${channelId(chat)}/timeline?${query}`)
-      if (!cursor) void seen(chat)
+      if (!cursor && looked) seen(chat).catch(() => undefined)
       return page(got, text(got.next_cursor))
     },
     /** What stands beside a chat: a project's threads, or a Duet channel's tasks. */
-    async beside(chat: string): Promise<ReadonlyArray<ClaudeItem>> {
+    async beside(chat: string, day: string): Promise<ReadonlyArray<ClaudeItem>> {
       const id = channelId(chat)
       const one = (await list()).find((each) => each.id === id)
       if (!one) throw new ActionError("not a chat", 404)
@@ -290,7 +304,7 @@ export function claudeChats(deps: {
         )
       }
       // Today, where the person is: the machine's own day.
-      const today = new Date().toLocaleDateString("sv")
+      const today = /^\d{4}-\d\d-\d\d$/.test(day) ? day : new Date().toLocaleDateString("sv")
       const query = `limit=200&include_today=true&today_on=${today}`
       const got = await read("The tasks", `/v1/code/aibo/channels/${id}/tasks?${query}`)
       return rows(got.tasks).map(taskItem)
@@ -335,11 +349,16 @@ export async function claudeChatRoute(
     if (more !== undefined) return json({ error: "no such route" }, 404)
     if (request.method === "GET") {
       if (chat === undefined) return json({ chats: await chats.list() })
-      if (root === "beside") return json({ items: await chats.beside(chat) })
+      if (root === "beside")
+        return json({ items: await chats.beside(chat, url.searchParams.get("today") ?? "") })
       return json(
         root
           ? await chats.thread(chat, root)
-          : await chats.timeline(chat, url.searchParams.get("before") ?? ""),
+          : await chats.timeline(
+              chat,
+              url.searchParams.get("before") ?? "",
+              url.searchParams.has("seen"),
+            ),
       )
     }
     if (request.method !== "POST" || chat === undefined)

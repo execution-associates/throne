@@ -21,6 +21,7 @@ export const ClaudePageMessage = UiSchema.TaggedEnum({
   Beside: { items: Schema.Array(Item) },
   BesideFailed: { reason: Schema.String },
   ReadThread: { messages: Schema.Array(Said) },
+  ThreadFailed: { reason: Schema.String },
   ToggledBeside: {},
   Picked: { id: Schema.String },
   ToggledDone: {},
@@ -73,7 +74,11 @@ export const PostClaudeMessage = Command.make(
   ({ chat, thread, text, id }) =>
     Effect.promise(async () => {
       const key = id || crypto.randomUUID()
+      const at = `${chat}/${thread}`
+      // The same words sent again, from a page opened since, go under the same id.
+      drafts.set(at, { text, id: key })
       const got = await postMessage(chat, thread, text, key)
+      if (got.ok && drafts.get(at)?.id === key && drafts.get(at)?.text === text) drafts.delete(at)
       return got.ok ? M.Sent({ text }) : M.SendFailed({ reason: got.reason, text, id: key })
     }),
 )
@@ -89,8 +94,13 @@ export const latest = (messages: ReadonlyArray<Said>): ReadonlyArray<Said> => {
   )
 }
 
-/** What is typed and not sent, by chat and thread, while this page of throne is open. */
-const drafts = new Map<string, string>()
+/**
+ * What is typed and not yet known sent, by chat and thread, with the id it was last sent under:
+ * kept outside the page, which leaving it takes down while a send is still on its way.
+ */
+const drafts = new Map<string, { readonly text: string; readonly id: string }>()
+/** The chats whose panel was open in place of the chat, on a narrow window. */
+const besideOpen = new Set<string>()
 
 export const ReadClaudeBeside = Command.make(
   "claude/ReadBeside",
@@ -110,7 +120,7 @@ export const ReadClaudeThread = Command.make(
       const got = await readMessages(chat, thread)
       return got.ok
         ? M.ReadThread({ messages: got.value.messages })
-        : M.Failed({ reason: got.reason })
+        : M.ThreadFailed({ reason: got.reason })
     }),
 )
 
@@ -128,6 +138,8 @@ export const ClaudePage = Html.component({
     thread: Schema.String,
     now: Schema.Number,
     narrow: Schema.Boolean,
+    /** The sidebar is folded to icons, so it lists no chats. */
+    folded: Schema.Boolean,
   }),
   model: Schema.Struct({
     chats: Schema.NullOr(Schema.Array(Chat)),
@@ -142,6 +154,8 @@ export const ClaudePage = Html.component({
     unsent: Schema.String,
     /** What last failed to send, and its id, for sending it again. */
     failed: Schema.NullOr(Schema.Struct({ text: Schema.String, id: Schema.String })),
+    threadBusy: Schema.Boolean,
+    threadError: Schema.String,
     /** The open thread, shown beside the chat. */
     replies: Schema.NullOr(Schema.Array(Said)),
     items: Schema.NullOr(Schema.Array(Item)),
@@ -163,16 +177,18 @@ export const ClaudePage = Html.component({
       before: "",
       older: false,
       busy: chat !== "",
-      draft: drafts.get(`${chat}/${thread}`) ?? "",
+      draft: drafts.get(`${chat}/${thread}`)?.text ?? "",
       sending: false,
       listError: "",
       error: "",
       unsent: "",
       failed: null,
+      threadBusy: thread !== "",
+      threadError: "",
       replies: null,
       items: null,
       itemsError: "",
-      beside: false,
+      beside: besideOpen.has(chat),
       picked: "",
       done: false,
     }).run(ListClaudeChats.make())
@@ -183,15 +199,22 @@ export const ClaudePage = Html.component({
     return thread === "" ? read : read.run(ReadClaudeThread.make({ chat, thread }))
   },
   update: {
+    // Each read waits for its own last one, so a slow one is not cut off by the next tick.
     Ticked: ($) => {
       const { chat, thread } = $.props
-      return chat === "" || $.model.busy
-        ? $.model
-        : thread === ""
-          ? $.evolve({ busy: true }).run(ReadClaudeChat.make({ chat, thread }))
-          : $.evolve({ busy: true })
-              .run(ReadClaudeChat.make({ chat, thread: "" }))
-              .run(ReadClaudeThread.make({ chat, thread }))
+      if (chat === "") return $.model
+      const chatRead = !$.model.busy
+      const threadRead = thread !== "" && !$.model.threadBusy
+      if (!chatRead && !threadRead) return $.model
+      const next = $.evolve({
+        busy: true,
+        threadBusy: thread !== "",
+      })
+      if (!threadRead) return next.run(ReadClaudeChat.make({ chat, thread: "" }))
+      if (!chatRead) return next.run(ReadClaudeThread.make({ chat, thread }))
+      return next
+        .run(ReadClaudeChat.make({ chat, thread: "" }))
+        .run(ReadClaudeThread.make({ chat, thread }))
     },
     BesideTicked: ($) =>
       $.props.chat === ""
@@ -201,8 +224,14 @@ export const ClaudePage = Html.component({
           ),
     Beside: ($, { items }) => $.evolve({ items, itemsError: "" }),
     BesideFailed: ($, { reason }) => $.evolve({ itemsError: reason }),
-    ReadThread: ($, { messages }) => $.evolve({ replies: messages, busy: false }),
-    ToggledBeside: ($) => $.evolve({ beside: !$.model.beside }),
+    ReadThread: ($, { messages }) =>
+      $.evolve({ replies: messages, threadBusy: false, threadError: "" }),
+    ThreadFailed: ($, { reason }) => $.evolve({ threadError: reason, threadBusy: false }),
+    ToggledBeside: ($) => {
+      if ($.model.beside) besideOpen.delete($.props.chat)
+      else besideOpen.add($.props.chat)
+      return $.evolve({ beside: !$.model.beside })
+    },
     Picked: ($, { id }) => $.evolve({ picked: id }),
     ToggledDone: ($) => $.evolve({ done: !$.model.done }),
     ListTicked: ($) => $.evolve({ listError: $.model.listError }).run(ListClaudeChats.make()),
@@ -245,7 +274,9 @@ export const ClaudePage = Html.component({
             }),
           ),
     Typed: ($, { text }) => {
-      drafts.set(`${$.props.chat}/${$.props.thread}`, text)
+      const at = `${$.props.chat}/${$.props.thread}`
+      const was = drafts.get(at)
+      drafts.set(at, { text, id: was?.text === text ? was.id : "" })
       return $.evolve({ draft: text })
     },
     ClickedSend: ($) => {
@@ -257,14 +288,16 @@ export const ClaudePage = Html.component({
               chat: $.props.chat,
               thread: $.props.thread,
               text: draft,
-              id: failed?.text === draft ? failed.id : "",
+              id:
+                failed?.text === draft
+                  ? failed.id
+                  : (drafts.get(`${$.props.chat}/${$.props.thread}`)?.id ?? ""),
             }),
           )
     },
     Sent: ($, { text }) => {
       // What was typed while it went stays.
       const draft = $.model.draft === text ? "" : $.model.draft
-      drafts.set(`${$.props.chat}/${$.props.thread}`, draft)
       const sent = $.evolve({ sending: false, draft, failed: null, busy: true }).run(
         ReadClaudeChat.make({ chat: $.props.chat, thread: "" }),
       )
@@ -296,7 +329,8 @@ export const ClaudePage = Html.component({
     ),
   ],
   view: (h, model) => {
-    const { chat, thread, now, narrow } = h.props
+    const { chat, thread, now, narrow, folded } = h.props
+    const listed = chat === "" && (folded || model.listError !== "")
     const open = model.chats?.find((one) => one.id === chat)
 
     const entry = (one: Chat) =>
@@ -468,6 +502,7 @@ export const ClaudePage = Html.component({
         h.nav
           .class(
             "claude-chats hidden min-w-0 flex-1 flex-col gap-2 overflow-auto p-2 max-md:flex",
+            listed && "flex!",
             chat !== "" && "max-md:hidden!",
           )
           .attr("aria-label", "Claude chats")
@@ -478,14 +513,15 @@ export const ClaudePage = Html.component({
               : [group("Duet", "duet"), group("Projects", "project")],
           ),
         chat === ""
-          ? h.p
-              .class("m-auto text-13 text-muted max-md:hidden")
-              .children("Pick a channel or a project in the sidebar.")
+          ? !listed &&
+              h.p
+                .class("m-auto text-13 text-muted max-md:hidden")
+                .children("Pick a channel or a project in the sidebar.")
           : conversation(),
         chat !== "" &&
           h.aside
             .class(
-              "claude-beside flex w-beside min-w-0 flex-none flex-col border-l border-line wrap-anywhere max-md:w-full max-md:border-l-0",
+              "claude-beside flex w-beside min-w-0 flex-none max-lg:w-beside-slim flex-col border-l border-line wrap-anywhere max-md:w-full max-md:border-l-0",
               !model.beside && thread === "" && "max-md:hidden",
             )
             .attr("aria-label", thread === "" ? beside : "Thread")
