@@ -1,0 +1,258 @@
+import type { TerminalControl, TerminalNotice } from "@throne/protocol"
+import { inClaude } from "../embed/marker.ts"
+import worklet from "./microphone-worklet.ts?worker&url"
+
+type Request = Extract<TerminalNotice, { type: "mic" }>
+type Frame = { pcm: ArrayBuffer; start: number }
+type Source = {
+  granted: () => Promise<boolean>
+  open: (signal: AbortSignal, sound: (frame: Frame) => void, ended: () => void) => Promise<void>
+}
+type Pane = {
+  send: (message: TerminalControl) => void
+  buffered: () => number
+  show: (status: string) => void
+}
+type Recording = { pane: Pane; id: string; since: number; live: boolean }
+
+const embedded = "The page containing this terminal blocks the microphone."
+const insecure = "Open this page over HTTPS to use the microphone."
+export const refusal = (error: unknown, framed: boolean) => {
+  if (error instanceof Error && (error.message === embedded || error.message === insecure))
+    return error.message
+  switch (error instanceof Error ? error.name : "") {
+    case "SecurityError":
+    case "NotAllowedError":
+      return framed ? embedded : "Allow microphone access in your browser."
+    case "NotFoundError":
+    case "OverconstrainedError":
+      return "No microphone found."
+    default:
+      return "Could not start the microphone."
+  }
+}
+
+const browser: Source = {
+  granted: async () =>
+    (await navigator.permissions.query({ name: "microphone" })).state === "granted",
+  async open(signal, sound, ended) {
+    if (inClaude()) throw new Error(embedded)
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error(insecure)
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    })
+    const stop = () => stream.getTracks().forEach((track) => track.stop())
+    if (signal.aborted) return stop()
+    signal.addEventListener("abort", stop, { once: true })
+    const track = stream.getAudioTracks()[0]
+    if (!track || track.readyState === "ended") return ended()
+    track.addEventListener("ended", ended, { signal })
+    const context = new AudioContext()
+    signal.addEventListener("abort", () => void context.close(), { once: true })
+    // Vite's development worker wrapper expects importScripts, which worklets lack.
+    const url = import.meta.env.DEV ? worklet.split("?")[0]! : worklet
+    await Promise.all([context.resume(), context.audioWorklet.addModule(url)])
+    if (signal.aborted) return
+    const node = new AudioWorkletNode(context, "terminal-microphone", {
+      channelCount: 1,
+      channelCountMode: "explicit",
+      numberOfOutputs: 0,
+    })
+    node.addEventListener("processorerror", ended, { signal })
+    node.port.addEventListener(
+      "message",
+      ({ data }: MessageEvent<Frame>) => {
+        // A busy main thread can receive old frames after the key press.
+        sound({
+          pcm: data.pcm,
+          start: performance.now() - (context.currentTime - data.start) * 1000,
+        })
+      },
+      { signal },
+    )
+    node.port.start()
+    signal.addEventListener("abort", () => node.port.close(), { once: true })
+    context.createMediaStreamSource(stream).connect(node)
+  },
+}
+
+/** One physical input per page. Only a pane with its own recent gesture can
+ * receive samples. The idle history never includes another recording. */
+export function microphone(source: Source = browser, now = () => performance.now()) {
+  let capture: AbortController | undefined
+  let recording: Recording | undefined
+  let early: Pane | undefined
+  let used = false
+  let history: Frame[] = []
+  let release: ReturnType<typeof setTimeout> | undefined
+  let asking: ReturnType<typeof setTimeout> | undefined
+  let generation = 0
+
+  function close() {
+    clearTimeout(release)
+    capture?.abort()
+    capture = early = undefined
+    history = []
+  }
+  function finish(reason?: string, warm = false) {
+    const active = recording
+    recording = undefined
+    clearTimeout(asking)
+    if (active) {
+      const { pane, id } = active
+      pane.send(
+        reason
+          ? { type: "mic", id, state: "refused", reason }
+          : { type: "mic", id, state: "ended" },
+      )
+      pane.show(reason ?? "")
+    }
+    if (warm && active?.live) release = setTimeout(close, 60_000)
+    else close()
+  }
+  function sound(frame: Frame) {
+    if (!recording) {
+      history.push(frame)
+      if (history.length > 75) history.shift()
+      return
+    }
+    const { pane, id, since } = recording
+    if (frame.start < since) return
+    if (pane.buffered() > 430_000) return finish()
+    if (!recording.live) {
+      clearTimeout(asking)
+      recording.live = used = true
+      pane.send({ type: "mic", id, state: "live" })
+      pane.show("Recording")
+    }
+    pane.send({ type: "audio", id, pcm: btoa(String.fromCharCode(...new Uint8Array(frame.pcm))) })
+  }
+  function open() {
+    if (capture) return
+    capture = new AbortController()
+    const { signal } = capture
+    void source
+      .open(
+        signal,
+        (frame) => {
+          if (!signal.aborted) sound(frame)
+        },
+        () => {
+          if (!signal.aborted) finish()
+        },
+      )
+      .catch((error) => {
+        if (!signal.aborted) finish(refusal(error, window.top !== window))
+      })
+  }
+
+  function attach(client: Pane) {
+    let clear: ReturnType<typeof setTimeout> | undefined
+    const pane: Pane = {
+      ...client,
+      show(status) {
+        clearTimeout(clear)
+        client.show(status)
+        if (status && status !== "Recording" && status !== "Starting microphone")
+          clear = setTimeout(() => client.show(""), 5000)
+      },
+    }
+    let last = -Infinity
+    let start = -Infinity
+    let epoch = generation
+    let tried = false
+    const recent = new Set<string>()
+    let lastSpace = false
+    function input(event: Event) {
+      if (!event.isTrusted) return
+      const key = event as KeyboardEvent
+      const keyboard = event.type === "keydown"
+      if (!keyboard && event.type !== "input" && event.type !== "beforeinput") return
+      const text = event as InputEvent
+      // A browser paste or drop can also generate trusted input events.
+      if (
+        !keyboard &&
+        text.inputType !== "insertText" &&
+        text.inputType !== "insertCompositionText"
+      )
+        return
+      const space = keyboard ? key.key === " " || key.code === "Space" : text.data === " "
+      const time = now()
+      // A desktop key may also produce beforeinput and input. Keep the
+      // initial keydown across those events and all repeats of the hold.
+      const continuing = keyboard ? key.repeat && time - last <= 3000 : time - last < 50
+      if (!space || !lastSpace || !continuing || epoch !== generation) {
+        start = time
+        tried = false
+      }
+      lastSpace = space
+      last = time
+      epoch = generation
+      if (!keyboard || !space || !key.repeat || tried || !used || capture) return
+      tried = true
+      const press = start
+      void source
+        .granted()
+        .then((granted) => {
+          if (!granted || capture || epoch !== generation || press !== start || now() - last > 3000)
+            return
+          early = pane
+          open()
+          release = setTimeout(close, 4000)
+        })
+        .catch(() => undefined)
+    }
+    function notice({ id, on }: Request) {
+      if (!on) {
+        if (recording?.pane === pane && recording.id === id) finish(undefined, true)
+        return
+      }
+      if (recent.has(id)) return
+      recent.add(id)
+      if (recent.size > 64) recent.delete(recent.values().next().value!)
+      if (recording || epoch !== generation || now() - last > 3000) {
+        const reason = recording
+          ? "The microphone is in use."
+          : "Press a key in this terminal to use the microphone."
+        pane.send({ type: "mic", id, state: "refused", reason })
+        if (recording?.pane !== pane) pane.show(reason)
+        return
+      }
+      early = undefined
+      clearTimeout(release)
+      recording = { pane, id, live: false, since: Math.max(start, now() - 1500) }
+      pane.show("Starting microphone")
+      asking = setTimeout(() => pane.send({ type: "mic", id, state: "asking" }), 300)
+      open()
+      const buffered = history
+      history = []
+      for (const frame of buffered) {
+        if (!recording) break
+        sound(frame)
+      }
+    }
+    function reset() {
+      last = start = -Infinity
+      recent.clear()
+      if (recording?.pane === pane || early === pane) finish()
+      clearTimeout(clear)
+      client.show("")
+    }
+    return { input, notice, reset }
+  }
+  return {
+    attach,
+    pagehide() {
+      generation++
+      finish()
+    },
+  }
+}
+
+export const pageMicrophone = microphone()
+if (typeof window !== "undefined") window.addEventListener("pagehide", pageMicrophone.pagehide)

@@ -122,6 +122,7 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
     path: "secrets/values",
     why: "secrets' values, for agents and scripts on this machine through `throne secret`: the local listener only, never a tool, whose answer a transcript keeps (agent-secrets.ts)",
   },
+  { path: "mic", why: "live microphone bytes for a recorder on the local listener only" },
   { path: "paste-file", why: "a pasted or dropped file's bytes in, its path out" },
   {
     path: "pages",

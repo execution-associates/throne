@@ -1909,6 +1909,20 @@ for inherited defaults under the archive id, independent of address reuse.
 Resuming restores that selection to the new terminal. Deleting an agent, bot
 or archive clears its own saved access.
 
+## Claude Code voice input
+
+What throne starts in a local terminal has `~/.throne/mic/bin` first on `PATH`. A shell
+keeps its own `PATH`: a `claude` typed there is a function that adds the folder for it alone.
+Claude Code probes `arecord` there. When it records, the shim streams `GET /api/mic`
+from this server's local listener using `THRONE_MIC_URL` and `HC_TERMINAL_ID`.
+Other invocations fall through to the system recorder. Restart an existing agent to pick up the shim.
+
+The last interactive viewer to type in that terminal gets a `mic` notice over
+`/ws/term`. Only that viewer can answer for the recording ID. While the browser
+asks permission, the server feeds silence for up to a minute. Live `audio` frames
+carry base64 mono 16 kHz signed 16-bit little-endian PCM. Throne forwards the bytes
+without saving them. Closing either end stops the stream.
+
 ## Working on it
 
 Installs, checks, tests and builds run in this directory's isb sandbox

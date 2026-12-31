@@ -6,6 +6,9 @@
 
 const quote = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`
 
+/** Where throne's stand-in recorder is (mic-shim.ts), for Claude Code's /voice. */
+const micPath = '"$HOME/.throne/mic/bin:$PATH"'
+
 /** What throne gives a session that belongs to its terminal, not to one conversation in it. */
 const claudeKept = new Set(["--plugin-dir", "--settings", "--mcp-config", "--append-system-prompt"])
 
@@ -15,7 +18,8 @@ const claudeKept = new Set(["--plugin-dir", "--settings", "--mcp-config", "--app
  * mod, gateway servers and theme again. Its model, session,
  * permission mode, channels (they open a warning to answer) and prompt are the
  * person's to choose. A subcommand (`claude update`) runs as typed. Empty for
- * another program.
+ * another program. With `mic` it finds throne's recorder too, whatever the
+ * login profile made of PATH.
  *
  * What throne's launch set of Anthropic's own (a profile's endpoint, keys and
  * models) is that function's alone. Left in
@@ -23,7 +27,11 @@ const claudeKept = new Set(["--plugin-dir", "--settings", "--mcp-config", "--app
  * ANTHROPIC_BASE_URL too: its Claude models would go to throne's gateway,
  * which has none.
  */
-function claudeAgain(argv: ReadonlyArray<string>, env: Readonly<Record<string, string>>): string {
+function claudeAgain(
+  argv: ReadonlyArray<string>,
+  env: Readonly<Record<string, string>>,
+  mic: boolean,
+): string {
   if (argv[0] !== "claude") return ""
   const given: string[] = []
   for (let i = 1; i < argv.length; i++) {
@@ -46,11 +54,12 @@ function claudeAgain(argv: ReadonlyArray<string>, env: Readonly<Record<string, s
   const own = Object.keys(env).filter((name) =>
     /^(ANTHROPIC|CLAUDE_CODE)_[A-Za-z0-9_]+$/.test(name),
   )
-  if (given.length === 0 && own.length === 0) return ""
+  if (given.length === 0 && own.length === 0 && !mic) return ""
   // The session itself does not inherit the function: a `claude` its own
   // commands run is not this terminal's agent.
   const body = [
     "() {",
+    ...(mic ? [`local -x PATH=${micPath}`] : []),
     // First, so that a subcommand has them too. One the person set since is theirs.
     ...(own.length
       ? [
@@ -79,6 +88,15 @@ const keptPrefix = "THRONE_CLAUDE_"
  */
 const names = ["BASH_FUNC_claude%%", "__BASH_FUNC<claude>()"]
 
+/** Gives a shell a `claude` that finds throne's recorder, and nothing else of its own. */
+const withMic = `env ${names
+  .map((name) =>
+    quote(
+      `${name}=() {\nlocal -x PATH=${micPath}\nenv -u ${names.map(quote).join(" -u ")} claude "$@"\n}`,
+    ),
+  )
+  .join(" ")} `
+
 /**
  * The argv that runs `argv` from an interactive login shell. With `stay`, the
  * terminal outlives the program: when it exits, the shell takes its place in
@@ -94,6 +112,11 @@ export function fromLoginShell(
   } = {},
 ): ReadonlyArray<string> {
   if (process.env.THRONE_LAUNCH_SHELL === "0" || argv.length === 0) return argv
+  // Only what throne runs, and a `claude` typed after it, get the recorder: the
+  // shell itself starts as it always does, its PATH the person's own.
+  const mic = Boolean(options.env?.THRONE_MIC_URL)
+  const shell = mic ? withMic : ""
+  const program = mic && argv[0] !== "bash" ? `PATH=${micPath}; ` : ""
   // `"$@"` hands over the arguments untouched, so nothing is re-quoted.
   // A shell that stays for an omp agent reads throne's rcfile, which runs the
   // person's own bashrc and then puts throne's omp shim first on PATH (the
@@ -104,14 +127,14 @@ export function fromLoginShell(
     ? [
         "bash",
         "-lic",
-        `"$@"; ${
-          claudeAgain(argv, options.env ?? {}) ||
-          'if [ -n "$THRONE_OMP_CONFIG" ] && [ -f "$HOME/.throne/omp/bashrc" ]; then exec bash --rcfile "$HOME/.throne/omp/bashrc" -i; fi; exec bash -li'
+        `${program}"$@"; ${
+          claudeAgain(argv, options.env ?? {}, mic) ||
+          `if [ -n "$THRONE_OMP_CONFIG" ] && [ -f "$HOME/.throne/omp/bashrc" ]; then exec ${shell}bash --rcfile "$HOME/.throne/omp/bashrc" -i; fi; exec ${shell}bash -li`
         }`,
         "throne",
         ...argv,
       ]
-    : ["bash", "-lic", 'exec "$@"', "throne", ...argv]
+    : ["bash", "-lic", `${program}exec ${argv[0] === "bash" ? shell : ""}"$@"`, "throne", ...argv]
 }
 
 /**

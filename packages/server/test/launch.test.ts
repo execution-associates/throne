@@ -1,3 +1,4 @@
+import { installMic } from "../src/mic-shim.ts"
 import { expect, test } from "bun:test"
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -195,4 +196,53 @@ test("throne's rcfile keeps the login profile and puts the omp shim first on PAT
     `yes|${join(home, ".throne", "omp", "bin")}:/`,
   )
   await child.exited
+})
+
+test("a login profile resetting PATH still gives the recorder to the agent, its restart and a plain shell", async () => {
+  const home = mkdtempSync(join(tmpdir(), "throne-mic-home-"))
+  const bin = join(home, "bin")
+  mkdirSync(bin)
+  writeFileSync(join(home, ".bash_profile"), `export PATH='${bin}:/usr/bin:/bin'\n`)
+  writeFileSync(
+    join(bin, "claude"),
+    '#!/bin/sh\ncommand -v arecord\nprintf "%s\\n" "$THRONE_MIC_URL"\n',
+    { mode: 0o700 },
+  )
+  expect(installMic(home)).toBe(true)
+  expect(installMic(join(bin, "claude"))).toBe(false)
+  const env = { HOME: home, PATH: "/usr/bin:/bin", THRONE_MIC_URL: "http://127.0.0.1:9988/api/mic" }
+  for (const [argv, stay] of [
+    [["claude"], false],
+    [["claude", "--settings", "{}"], true],
+    [["bash", "-l"], false],
+  ] as const) {
+    const child = Bun.spawn([...fromLoginShell(argv, { stay, env })], {
+      env,
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "ignore",
+    })
+    child.stdin.write(
+      'printf "%s\\n" "$HOME" "$PATH"; shopt -q login_shell && echo login\nclaude -c\nexit\n',
+    )
+    child.stdin.end()
+    expect(await new Response(child.stdout).text()).toBe(
+      [
+        ...(stay || argv[0] === "claude"
+          ? [`${home}/.throne/mic/bin/arecord`, env.THRONE_MIC_URL]
+          : []),
+        ...(stay || argv[0] === "bash"
+          ? [
+              home,
+              `${bin}:/usr/bin:/bin`,
+              "login",
+              `${home}/.throne/mic/bin/arecord`,
+              env.THRONE_MIC_URL,
+            ]
+          : []),
+        "",
+      ].join("\n"),
+    )
+    expect(await child.exited).toBe(0)
+  }
 })

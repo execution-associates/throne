@@ -72,6 +72,38 @@ export async function run(s: System) {
   await shown("Echo Survey the harbor")
   const address = new URL(page.url()).pathname.split("/")[2]!
   assert.match(address, /^t[0-9a-z]+$/)
+  // A real terminal viewer types before attach can finish. The process on the
+  // other end probes arecord, reads a warm microphone burst, then kills it.
+  const mic = `${base}/api/mic?t=${address}`
+  assert.equal((await fetch(mic)).status, 403)
+  assert.equal(
+    (await fetch(mic.replace(base, s.bots), { headers: { "x-throne-mic": "1" } })).status,
+    404,
+  )
+  const pcm = Buffer.from(crypto.getRandomValues(new Uint8Array(48_000)))
+  const digest = new Bun.CryptoHasher("sha256").update(pcm).digest("hex")
+  const viewer = new WebSocket(`${base.replace("http", "ws")}/ws/term?t=${address}`)
+  let recording: string | undefined
+  let stopped = false
+  viewer.addEventListener("open", () => viewer.send(Buffer.from("RECORD\r")))
+  viewer.addEventListener("message", ({ data }) => {
+    if (typeof data !== "string") return
+    const notice = JSON.parse(data)
+    if (notice.type !== "mic") return
+    if (!notice.on) {
+      stopped = notice.id === recording
+      return
+    }
+    recording = notice.id
+    viewer.send(JSON.stringify({ type: "mic", id: recording, state: "live" }))
+    viewer.send(JSON.stringify({ type: "audio", id: recording, pcm: pcm.toString("base64") }))
+  })
+  try {
+    await shown(`Heard 48000 bytes ${digest}`)
+    await s.until(async () => stopped, "recorder disconnect stops the viewer's microphone")
+  } finally {
+    viewer.close()
+  }
   await send("Report the weather")
   await shown("Echo Report the weather")
   // A wide column in an answer's table leaves the narrow one beside it its whole words.

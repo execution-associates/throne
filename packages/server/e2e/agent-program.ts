@@ -22,11 +22,40 @@ async function file(command: string[], question: string) {
   return (JSON.parse(out) as { ask_id: string }).ask_id
 }
 
+// Match Claude Code's discovery, probe and recording sequence on Linux.
+const recorderAvailable = () => Bun.spawnSync(["arecord", "--version"]).success
+async function hear() {
+  if (!recorderAvailable()) return "Recorder missing"
+  const args = ["arecord", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "raw"]
+  const probe = Bun.spawn([...args, "/dev/null"])
+  await Bun.sleep(150)
+  if (probe.exitCode !== null) return "Recorder probe failed"
+  probe.kill("SIGTERM")
+  await probe.exited
+  if (!recorderAvailable()) return "Recorder disappeared"
+  const recorder = Bun.spawn([...args, "-q", "-"], { stdout: "pipe" })
+  const hash = new Bun.CryptoHasher("sha256")
+  let heard = 0
+  try {
+    for await (const bytes of recorder.stdout) {
+      hash.update(bytes)
+      heard += bytes.length
+      if (heard >= 48_000) break
+    }
+  } finally {
+    recorder.kill("SIGTERM")
+    await recorder.exited
+  }
+  return `Heard ${heard} bytes ${hash.digest("hex")}`
+}
+
 // The agent asks through throne's ask command, by its link's name (ASK:) or as
 // `throne ask` (THRONE ASK:). The answer comes back over the PTY.
 async function respond(input: string) {
   status("working")
-  if (input.startsWith("ASK: ")) {
+  if (input === "RECORD") {
+    turn(input, await hear())
+  } else if (input.startsWith("ASK: ")) {
     turn(input, `Filed ${await file(["throne-ask"], input.slice(5))}`)
   } else if (input.startsWith("THRONE ASK: ")) {
     turn(input, `Filed ${await file(["throne", "ask"], input.slice(11))}`)

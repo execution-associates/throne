@@ -10,6 +10,8 @@
 //   throne's own authority, which may sign for api.anthropic.com and nothing
 //   else (an X.509 name constraint). Only agents throne starts trust it
 //   (NODE_EXTRA_CA_CERTS); its key never leaves this folder.
+//   Voice uses a WebSocket for simultaneous audio and transcripts. Only
+//   that path may upgrade, so other requests go through the HTTP tap.
 // - CONNECT to a host the person allow-listed for a network secret (Settings
 //   › Server, network-secrets.ts) is decrypted too, with a certificate from
 //   that host's own authority, which may sign for that one name. Its requests
@@ -38,6 +40,7 @@ import type { Socket } from "bun"
 import { stateDir } from "./store.ts"
 import { MaskBook, maskFile, maskSealer } from "./mask-book.ts"
 import { Tap } from "./tap.ts"
+import { upgradeVoice, voiceSockets } from "./tap-voice.ts"
 import { anthropicHost, forwardInjected, rulesByHost, type TapRule } from "./tap-inject.ts"
 
 /** The proxy's loopback port: `THRONE_TAP_PORT`, else this. */
@@ -484,7 +487,11 @@ export function startTap({ dir, port, tap }: { dir: string; port: number; tap: T
     port: 0,
     idleTimeout: 0,
     tls: { cert: readFileSync(certs.cert), key: readFileSync(certs.key) },
-    fetch: (request) => tap.serve(request, new URL(request.url).pathname),
+    websocket: voiceSockets,
+    fetch: (request, server) =>
+      request.headers.has("upgrade")
+        ? upgradeVoice(request, server, tap)
+        : tap.serve(request, new URL(request.url).pathname),
   })
 
   // The hosts allow-listed for network secrets, once throne hands their rules over.
