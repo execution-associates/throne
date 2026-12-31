@@ -371,7 +371,7 @@ test("pins and read marks are each person's own, and a pin handed on is handed o
   })
   await pins.replace("t1", "t7")
   expect([await pins.all(), await seen.all()]).toEqual([["t7"], { t1: 3 }])
-  await fromDoor(hers, async () => expect(await pins.all()).toEqual(["t7", "t2"]))
+  await fromDoor(hers, async () => expect(await pins.all()).toEqual(["t2", "t7"]))
   // An agent that works for her keeps the owner's: she is not at the door.
   await asWorker(hers, async () => expect(await pins.all()).toEqual(["t7"]))
 })

@@ -663,7 +663,7 @@ async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
   assert.equal(pin.status, 200)
   assert.ok((await s.tool<{ pins: string[] }>("list_pins", {})).pins.includes("chat:chan_doors"))
   await s.tool("set_server_settings", { settings: { THRONE_CLAUDE_CHATS: "0" } })
-  assert.deepEqual(await read<unknown>(""), { chats: [] })
+  assert.deepEqual(await read<unknown>(""), { chats: [], groups: [] })
   assert.equal((await fetch(`${at}/chan_doors`)).status, 403)
   await s.tool("set_server_settings", { settings: { THRONE_CLAUDE_CHATS: "1" } })
   await assert.rejects(s.tool("post_claude_chat", { chat: "chan_doors", text: "me too" }))
