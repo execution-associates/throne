@@ -14,6 +14,8 @@ const allowed: Readonly<Record<string, ReadonlyArray<string>>> = {
     // What may be done (`refusedHere`).
     "people-routes.ts",
     "people.ts",
+    // Whether the owner is on their own link, for their claude.ai sessions: a tool's or a route's call.
+    "claude-own-sessions.ts",
     // Whose settings, devices and chat a request reads and writes.
     "api-settings.ts",
     "chat.ts",
