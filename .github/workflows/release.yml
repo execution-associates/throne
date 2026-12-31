@@ -25,9 +25,15 @@ permissions:
 jobs:
   release:
     if: github.event_name == 'push'
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
       - name: The tag matches package.json's version
@@ -51,6 +57,8 @@ jobs:
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           mkdir -p out
+          host=$(bun scripts/compile-server.ts --host-epoch)
+          printf '%s\n' "$host" > "out/throne-host-$host"
           for name in linux-x64 linux-arm64 darwin-arm64; do
             stage="build/throne-${version}-${name}"
             mkdir -p "$stage"
@@ -63,6 +71,19 @@ jobs:
           done
           (cd out && sha256sum *.tar.gz > checksums.txt)
           cp install.sh out/install.sh
+
+      # The updater verifies the signed platform-to-digest mapping with gh
+      # without needing a token to look up attestations on GitHub.
+      - name: Attest the archive checksums
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: out/checksums.txt
+          create-storage-record: false
+      - name: Include the attestation with the archives
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: cp "$BUNDLE" out/checksums.txt.sigstore.json
 
       - name: Publish the release
         env:
