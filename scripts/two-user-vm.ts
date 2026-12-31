@@ -672,6 +672,17 @@ if curl -s --unix-socket ${state}/tap/tap.sock http://tap/healthz; then exit 2; 
 grep -q CERTIFICATE /var/lib/throne-tap/trust.pem
 if touch /var/lib/throne-tap/x 2>/dev/null; then exit 3; fi`,
 )
+// With its tap down Throne says so, and so does a session started then.
+run("systemctl", "stop", "throne-tap")
+await wait("the tap said down", async () => (await api("setup?fresh=1")).tap === "down")
+const { address: untapped } = await api("agents", { scratch: true, prompt: "without the tap" })
+await wait(
+  "the session labelled",
+  async () => (await terminal(untapped))?.labels["throne.unmasked"] === "tap",
+)
+run("systemctl", "start", "throne-tap")
+await wait("the tap said up", async () => (await api("setup?fresh=1")).tap === "up")
+console.log("with the tap down Throne and a new session say so")
 // Throne restarts, then the tap without it, then without even the sealed copy.
 run("systemctl", "kill", "--kill-whom=main", "--signal=SIGKILL", "throne.service")
 await healthy()
