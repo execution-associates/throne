@@ -214,10 +214,10 @@ export class Browser extends DurableObject<Env> {
       this.send("Network.setBlockedURLs", { urls }, session),
     ])
     const children = this.send("Target.setAutoAttach", watches, session)
-    // Service workers pause in the browser before a renderer exists. Fetch and Target answer
+    // New windows and service workers can pause before a renderer exists. Fetch and Target answer
     // there, but Network answers only once the renderer starts. Queue it before the resume and
     // close on failure. The browser-side Fetch block must already be acknowledged either way.
-    if (type === "service_worker") {
+    if (type === "service_worker" || type === "page") {
       const socket = this.socket
       this.ctx.waitUntil(
         monitoring.catch(() => {
@@ -419,6 +419,16 @@ export class Browser extends DurableObject<Env> {
   }
   /** Those that are being joined: a new one is told of by the browser and asked for here as well. */
   private readonly joining = new Map<string, Promise<void>>()
+  /** A page may still be waiting for its network rules, and another may arrive while it waits.
+   * Never fall back to the page behind it when the deadline expires. */
+  private async frontReady() {
+    const end = Date.now() + 8000
+    while (this.joining.size > 0) {
+      const left = end - Date.now()
+      if (left <= 0) throw new Silent("the new window did not answer")
+      await inTime(Promise.all(this.joining.values()), left)
+    }
+  }
   private join(target: string, how: { own?: true; theirs?: boolean } = {}): Promise<void> {
     const under = this.joining.get(target)
     if (under) return under
@@ -491,6 +501,9 @@ export class Browser extends DurableObject<Env> {
         }
         watch = { session, ready: this.watch(session, type) }
         this.watched.set(targetId, watch)
+        // An opener can be hidden. Either attachment or discovery can announce its window first.
+        if (type === "page" && params.waitingForDebugger && !this.opening)
+          void this.join(targetId).catch(() => {})
       }
       const current = watch
       this.ctx.waitUntil(
@@ -631,6 +644,7 @@ export class Browser extends DurableObject<Env> {
         tab.context = context
       }
       still()
+      if (name === "choose" || name === "focus") this.checkFront(tab)
       const call = `__throneHands.${name}(${args.map((one) => JSON.stringify(one)).join(",")})`
       const said = await this.send(
         "Runtime.evaluate",
@@ -665,6 +679,7 @@ export class Browser extends DurableObject<Env> {
     const load = new Promise<void>((loaded) => this.loaded.add((done = loaded)))
     try {
       await rest(first)
+      await this.frontReady()
       const ready = await this.use(this.tab, always, "ready").catch(() => false)
       if (!ready) await Promise.race([load, rest(8000)])
     } finally {
@@ -780,6 +795,7 @@ export class Browser extends DurableObject<Env> {
       }
       this.touched()
       await this.open()
+      await this.frontReady()
       still()
       const lead = () => this.put("lease", { agent, last: Date.now() } satisfies Lease)
       lead()
@@ -814,6 +830,8 @@ export class Browser extends DurableObject<Env> {
   }
   /** Reads the page in front. Where it is is asked of the browser, and of the page as it is read. */
   private async seen(still: Still): Promise<Answer> {
+    await this.frontReady()
+    still()
     const { tab } = this
     const no = this.no(await this.at())
     if (no) return { says: no }
@@ -821,6 +839,7 @@ export class Browser extends DurableObject<Env> {
     const from = Math.max(await this.guard.pageNumber(), this.get<number>("next") ?? 1)
     const { at, text, next } = await this.use(tab, still, "read", tab.theirs, from)
     if (next > from) await this.guard.tookNumbers(next)
+    this.checkFront(tab)
     const wrong = this.no(URL.parse(at))
     if (wrong) return { says: wrong }
     const turned = wall(at, text, Boolean(this.env.EXTENSION))
@@ -836,6 +855,10 @@ export class Browser extends DurableObject<Env> {
   }
   read(agent: string): Promise<Answer> {
     return this.as(agent, false, (still) => this.seen(still))
+  }
+  private checkFront(tab: Tab) {
+    if (this.joining.size || this.tabs.at(-1) !== tab)
+      throw new Error("Another window opened. Read the page again before continuing.")
   }
   private async looks(tab: Tab, ref: number, still: Still): Promise<What | string> {
     const no = this.no(await this.at())
@@ -858,6 +881,7 @@ export class Browser extends DurableObject<Env> {
         ["mouseReleased", at],
       ] as const
       still()
+      this.checkFront(tab)
       await Promise.all(
         steps.map(([type, of]) =>
           this.send("Input.dispatchMouseEvent", { type, ...of }, tab.session).catch((error) => {
@@ -883,11 +907,13 @@ export class Browser extends DurableObject<Env> {
         if (!(await this.use(tab, still, "focus", ref)))
           return { says: "Nothing can be typed there." }
         still()
+        this.checkFront(tab)
         await this.send("Input.insertText", { text }, tab.session)
         await this.use(tab, still, "know", ref)
       }
       if (enter) {
         still()
+        this.checkFront(tab)
         await this.key(tab, "Enter")
       }
       await this.settle(enter ? 350 : 100)
