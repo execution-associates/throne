@@ -90,6 +90,21 @@ const post = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 })
 
+/** To the site itself, by the browser's own way and with its session, never through a machine. */
+const feedback: NonNullable<Host["feedback"]> = async (said, cloudId) => {
+  const init = post(said)
+  const answer = await ask("/api/feedback", {
+    ...(cloudId ? named(cloudId, init) : init),
+    redirect: "error",
+    signal: AbortSignal.timeout(20_000),
+  }).catch(() => undefined)
+  if (answer?.ok) return null
+  if (answer?.status === 401) return "You are signed out. Sign in again, then send it."
+  if (answer?.status === 409) return "Your account changed. Sign back in to send this feedback."
+  if (answer?.status === 429) return "That is a lot at once. Send it again in a while."
+  return "It didn't reach us. Try again in a moment."
+}
+
 interface User {
   readonly id: string
   readonly email: string
@@ -601,6 +616,7 @@ const cloud: CloudSite = {
 
 export const web: Host = {
   name: "browser",
+  feedback,
   signIn: {
     at: "here",
     who: async () => (await user())?.email ?? null,

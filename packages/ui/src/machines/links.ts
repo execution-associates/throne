@@ -82,6 +82,7 @@ export const openLinks = async (
     const { link } = links.get(id)!
     setLinkControls({
       name: host.name,
+      ...(host.feedback ? { feedback: host.feedback } : {}),
       invite: () => prove && letAnotherIn(link, prove),
       // Whoever locks this page means all that it shows.
       lock: lockAll,
