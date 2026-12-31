@@ -1051,7 +1051,10 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
   deps.watchFleet?.((current) => {
     if (!current.connected) return
     const present = new Set(current.terminals.map((t) => t.address))
-    for (const address of present) awaitingFleet.delete(address)
+    for (const address of present) {
+      awaitingFleet.delete(address)
+      arriving.delete(address)
+    }
     // The fleet's listener does not wait: what fails is tried again on the next update.
     void projects
       .reconcile(new Set(current.terminals.filter((t) => t.live).map((t) => t.address)))
