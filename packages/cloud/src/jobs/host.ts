@@ -225,21 +225,18 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
       }
     }
     if (!("id" in terms)) return { no: terms, isNew: false }
-    try {
-      const how = await this.box(run).open(this.ctx.props.machine, terms)
-      if (how === "again") return undefined
-      if (how !== "no") return { no: null, isNew: how === "new" }
-      return {
-        no: {
-          limit: "container_minutes",
-          why: "The programs of this run were ended before they began.",
-          until: null,
-        },
-        isNew: false,
-      }
-    } catch (error) {
-      await guard.boxEnded(terms.id)
-      throw error
+    // A lost reply may mean the container is running. Only its object or the guard's
+    // reconciliation may release that reservation. A retry reuses the same id.
+    const how = await this.box(run).open(this.ctx.props.machine, terms)
+    if (how === "again") return undefined
+    if (how !== "no") return { no: null, isNew: how === "new" }
+    return {
+      no: {
+        limit: "container_minutes",
+        why: "The programs of this run were ended before they began.",
+        until: null,
+      },
+      isNew: false,
     }
   }
   // What goes in and what comes out passes here, and is read by the machine alone (box/box.ts).

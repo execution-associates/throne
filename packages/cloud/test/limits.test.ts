@@ -1447,3 +1447,27 @@ test("a lifetime allowance stays spent when old container records expire", async
   }
   expect(await it.limits.mayBox()).toBeNull()
 })
+
+test("a restart while reserving room cannot turn a pending request into permission", async () => {
+  const kept = storage()
+  const asking = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<string | null>()
+  const meter = {
+    containers: async () => ({ limits: { container_room: 1 }, since: 0, until: null }),
+    containing: async () => {
+      asking.resolve()
+      return answer.promise
+    },
+  }
+  const before = counting({}, kept, meter).limits
+  const one = before.boxOpens("job")
+  await asking.promise
+  const pending = before.boxesOpen()[0]!
+  expect(before.boxStands(pending.id)).toBe(false)
+  expect(await before.boxOpens("job")).toMatchObject({ soon: true })
+  const after = counting({}, kept, { ...meter, containing: async () => "full" }).limits
+  expect(await after.boxOpens("job")).toMatchObject({ why: "full" })
+  answer.resolve(null)
+  await one
+  expect(after.boxStands(pending.id)).toBe(false)
+})

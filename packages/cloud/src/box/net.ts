@@ -318,8 +318,9 @@ export class BoxNet extends WorkerEntrypoint<
       if (left < 0) {
         const more = Math.max(next, -left)
         next = Math.min(Math.max(next, firstBytes) * 2, mostBytes)
-        left += more
         if ((await this.counted(0, more)) !== null) throw new Error("that is too much")
+        // Only a successful charge has spare bytes that can be refunded.
+        left += more
       }
       await inTime(writer.write(piece), takenMs)
     }

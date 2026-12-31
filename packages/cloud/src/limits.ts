@@ -388,6 +388,8 @@ export class Limits {
     private readonly now: () => number = Date.now,
   ) {
     this.open()
+    // A guard restart interrupts the meter call. No container may have started on that reservation.
+    this.storage.sql.exec("UPDATE limits_boxes SET ended=since WHERE pending=1 AND ended IS NULL")
     this.cut()
   }
   /** Nothing goes on of what computed before: what was set aside for it counts as used. */
@@ -398,6 +400,11 @@ export class Limits {
   open(): void {
     const { sql } = this.storage
     for (const one of tables) sql.exec(one)
+    if (
+      !sql.exec("SELECT 1 FROM pragma_table_info('limits_boxes') WHERE name='pending'").toArray()
+        .length
+    )
+      sql.exec("ALTER TABLE limits_boxes ADD COLUMN pending INTEGER NOT NULL DEFAULT 0")
     const has = new Set(
       sql
         .exec<{ name: string }>("SELECT name FROM pragma_table_info('limits_days')")
@@ -1105,15 +1112,17 @@ export class Limits {
     // Read the reservations after the last await so simultaneous runs cannot take the same place.
     const { may, terms, ms, over, open, period } = this.containers(await this.asked("containers"))
     const had = this.storage.sql
-      .exec<{ id: string; until: number; size: number; ends: number }>(
-        "SELECT id,until,size,ends FROM limits_boxes WHERE run=? AND ended IS NULL",
+      .exec<{ id: string; until: number; size: number; ends: number; pending: number }>(
+        "SELECT id,until,size,ends,pending FROM limits_boxes WHERE run=? AND ended IS NULL",
         run,
       )
       .toArray()[0]
-    if (had?.ends)
+    if (had?.ends || had?.pending)
       return {
         limit: "containers_at_once",
-        why: "the container that this run had is being ended",
+        why: had.pending
+          ? "waiting for a container reservation"
+          : "the container that this run had is being ended",
         until: null,
         soon: true,
       }
@@ -1158,7 +1167,7 @@ export class Limits {
       size: Math.min(Math.max(Math.floor(may.container_size), 1), sizes.length),
     }
     this.storage.sql.exec(
-      "INSERT INTO limits_boxes(id,run,since,until,size) VALUES(?,?,?,?,?)",
+      "INSERT INTO limits_boxes(id,run,since,until,size,pending) VALUES(?,?,?,?,?,1)",
       box.id,
       run,
       this.now(),
@@ -1166,7 +1175,10 @@ export class Limits {
       box.size,
     )
     const no = await this.noRoomFor(box, terms)
-    if (no === null) return { ...box, ...rest }
+    if (no === null) {
+      this.storage.sql.exec("UPDATE limits_boxes SET pending=0 WHERE id=?", box.id)
+      return { ...box, ...rest }
+    }
     this.boxEnded(box.id, 0)
     return { limit: "container_minutes", until: null, ...no }
   }
@@ -1230,7 +1242,10 @@ export class Limits {
   boxStands(id: string): boolean {
     return (
       this.storage.sql
-        .exec("SELECT 1 FROM limits_boxes WHERE id=? AND ended IS NULL AND ends=0", id)
+        .exec(
+          "SELECT 1 FROM limits_boxes WHERE id=? AND ended IS NULL AND ends=0 AND pending=0",
+          id,
+        )
         .toArray().length > 0
     )
   }
