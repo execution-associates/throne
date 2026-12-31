@@ -3,8 +3,9 @@
 import { expect, test } from "bun:test"
 import { as, base, deploy, hosts, onDisk, printed, start, stop, useMachines } from "./running.ts"
 import { meter, vars } from "./outside.ts"
+import { place, placed, shown } from "./place.ts"
 
-useMachines({ ...vars, CONTAINERS: "stand" })
+useMachines({ ...vars, ...placed, CONTAINERS: "stand" })
 const ann = as("account-ann-1", true)
 const bo = as("account-bo-22", true)
 type Who = ReturnType<typeof as>
@@ -736,6 +737,41 @@ test("where room can't be asked for, a free one waits and is tried again by itse
     meter.terms = null
   }
 }, 120_000)
+
+test("deletion takes down a shared page even while a container refuses to end", async () => {
+  const who = as("account-forget-17", true)
+  const { text } = await who.tool("open_page", { title: "Reef", html: "<p>Reef</p>" })
+  const { page, tab } = JSON.parse(text)
+  const target = { pane: page, id: tab.slice(2) }
+  const path = "/api/shared/page"
+  const { body } = await who.ask("GET", `${path}?${new URLSearchParams(target)}`)
+  expect((await who.ask("POST", path, { ...target, sum: body.sum })).status).toBe(200)
+  const machine = await (await doors(who, "machine")).text()
+  const visible = () => [...shown.keys()].some((key) => key.startsWith(`${machine}/`))
+  expect(visible()).toBe(true)
+  await make(who, "long", `return yield* Command.run(["count", "600000"])`)
+  await begun(who, "long")
+  await until(async () => open().length === 1)
+  try {
+    await stands({ failsToEnd: 1000 })
+    place.down = true
+    expect((await doors(who, "forget")).status).toBe(500)
+    expect(visible()).toBe(true)
+    place.down = false
+    expect((await doors(who, "forget")).status).toBe(500)
+    expect(open()).toHaveLength(1)
+    expect(visible()).toBe(false)
+    // The machine can finish independently, but the site must still retry a failed shares call.
+    await stands({ failsToEnd: 0 })
+    place.down = true
+    expect((await doors(who, "forget")).status).toBe(500)
+    expect(open()).toHaveLength(0)
+  } finally {
+    place.down = false
+    await stands({ failsToEnd: 0 })
+    expect((await doors(who, "forget")).status).toBe(200)
+  }
+}, 90_000)
 
 test("a machine whose container won't end says that it isn't switched off, until it is", async () => {
   const who = as("account-stays-16", true)

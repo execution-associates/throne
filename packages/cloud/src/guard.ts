@@ -694,12 +694,19 @@ export class Guard extends DurableObject<Env> {
    */
   async forget(): Promise<void> {
     this.ctx.storage.kv.put("gone", true)
-    const told = await this.halt(() => this.ctx.facets.delete("throne"), true)
-    // Also one that is switched off for this machine by now, and has its sign-ins still.
-    await this.env.BROWSERS?.getByName(this.ctx.id.toString()).forget()
-    await this.env.SHARES?.forget(this.ctx.id.toString())
+    // Neither can keep the other from starting. The site retries forget until both have answered.
+    const forgetPages = async () => this.env.SHARES?.forget(this.ctx.id.toString())
+    const forgetMachine = async () => {
+      const told = await this.halt(() => this.ctx.facets.delete("throne"), true)
+      // Also one that is switched off for this machine by now, and has its sign-ins still.
+      await this.env.BROWSERS?.getByName(this.ctx.id.toString()).forget()
+      return told
+    }
+    const [pages, machine] = await Promise.allSettled([forgetPages(), forgetMachine()])
+    if (machine.status === "rejected") throw machine.reason
+    if (pages.status === "rejected") throw pages.reason
     await this.ctx.storage.deleteAlarm()
-    if (!told)
+    if (!machine.value)
       throw new Error(
         "the meter has not heard yet what the machine used, or a container is there still",
       )
