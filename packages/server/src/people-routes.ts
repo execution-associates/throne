@@ -103,12 +103,12 @@ export const routesHere = table({
   /hooks/in/* /hooks/in/:source /hooks/jobs/* /hooks/jobs/:trigger /hooks/mcp-events/* /hooks/mcp-events/:route
   /bot-mcp /bot/v1/* /hooks/bots/*
 `),
-  later: words(`/api/draft /api/draft/* /api/shell`),
+  later: words(`/api/draft /api/draft/* /api/shell /api/own-chrome /api/own-chrome/waits/:id`),
 })
 
 export const socketsHere = table({
   everybody: words(`/ws/live /ws/term /ws/mods /ws/docs /ws/fleet /ws/opened`),
-  later: words(`/ws/chat /ws/shell /ws/net /ws/relay /ws/browser`),
+  later: words(`/ws/chat /ws/shell /ws/net /ws/relay /ws/browser /ws/own-chrome`),
 })
 
 /** The actions that change who has access to the machine, or how one gets to it. */
