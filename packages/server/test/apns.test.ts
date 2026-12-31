@@ -11,7 +11,9 @@ import { settingsActions } from "../src/api-settings.ts"
 import { Chat } from "../src/chat.ts"
 import { Access } from "../src/cloudflare.ts"
 import { Projects } from "../src/projects.ts"
-import { AdminPush } from "../src/push.ts"
+import { AdminPush, eachPerson, type Held, PushGate, sentTags } from "../src/push.ts"
+import { decide } from "../src/managed/routes.ts"
+import { fromDoor } from "../src/people.ts"
 import { memoryStore } from "../src/store.ts"
 import { Usage } from "../src/usage.ts"
 import { HostTop } from "../src/host-top.ts"
@@ -229,4 +231,235 @@ test("the iPhone app: added from its token, the same token is the same device, p
   expect(JSON.parse(sent[0]?.payload ?? "{}")).toEqual(notice)
   expect(await push.close(["ask:a1"])).toBe(1)
   expect(JSON.parse(sent[1]?.payload ?? "{}")).toEqual({ close: ["ask:a1"] })
+})
+
+test("whoever was let in has settings, devices and a chat of their own, and the owner's stay as they are", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "throne-apns-"))
+  const db = await memoryStore()
+  const sent: string[] = []
+  const fake: Transport = { send: async (one) => (sent.push(one.endpoint), "sent") }
+  const chat = new Chat({ db, dataDir: dir, runnerTickMs: 0, transports: { apns: fake } })
+  made.push({ chat, dir, db })
+  const ann = { id: "a".repeat(20), name: "Ann", owner: false }
+  const owner = { id: "owner", name: "", owner: true }
+  const push = new AdminPush(chat, () => [owner, ann])
+  const actions = settingsActions({
+    store: db,
+    usage: new Usage({ credentials: async () => undefined }),
+    hostTop: new HostTop(),
+    projectList: new Projects(db, async () => []),
+    push,
+    access: new Access(
+      db,
+      { token: undefined, account: undefined, hostname: "", envAdmins: [] },
+      () => [],
+    ),
+  })
+  const http = async (method: string, path: string, body?: unknown) => {
+    const url = new URL(`http://throne.test/api/${path}`)
+    const answer = await serveAction(
+      new Request(url, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
+      url,
+      url.pathname.slice(5).split("/").filter(Boolean).map(decodeURIComponent),
+      actions,
+    )
+    return { status: answer?.status ?? 404, json: (await answer?.json()) as any }
+  }
+  const hers = <A>(work: () => A) => fromDoor(ann, work)
+  const register = (name: string, of: string) =>
+    http("POST", "push/apns", {
+      token: of,
+      environment: "production",
+      origin: "https://throne.example",
+      name,
+    })
+  const [mine, theirs] = ["a1".repeat(32), "b2".repeat(32)]
+  await register("the owner's", mine)
+  await hers(() => register("Ann's", theirs))
+  const names = async () => (await http("GET", "push")).json.devices.map((one: any) => one.name)
+  expect(await names()).toEqual(["the owner's"])
+  expect(await hers(names)).toEqual(["Ann's"])
+
+  const notice = { title: "t3 asks", body: "Ship it?", tag: "ask:a1", url: "/agent/t3" }
+  await push.send("agent_question", notice)
+  expect(sent.splice(0)).toEqual([mine])
+  await push.send("agent_question", notice, undefined, ann)
+  expect(sent.splice(0)).toEqual([theirs])
+  await push.close(["ask:a1"])
+  expect(sent.splice(0).sort()).toEqual([mine, theirs])
+
+  await http("PATCH", "ui-state", { draft: "mine", panes: { "agent-one": { tabs: ["files"] } } })
+  const read = async () => (await http("GET", "ui-state")).json
+  expect((await hers(read)).draft).toBeUndefined()
+  expect((await hers(read)).panes).toHaveProperty("agent-one")
+  await hers(() => http("PATCH", "ui-state", { draft: "hers", folded: { agents: true } }))
+  expect((await hers(read)).draft).toBe("hers")
+  expect(await read()).toMatchObject({ draft: "mine", folded: {} })
+  await hers(() => http("PATCH", "ui-state", { railFolded: true }))
+  expect([(await hers(read)).railFolded, (await read()).railFolded]).toEqual([true, undefined])
+
+  const appearance = async () => (await http("GET", "appearance")).json.appearance
+  const was = await appearance()
+  await hers(() => http("PUT", "appearance", { appearance: { ...was, mode: "dark" }, themes: [] }))
+  expect((await hers(appearance)).mode).toBe("dark")
+  expect(await appearance()).toEqual(was)
+
+  const me = async () =>
+    await (await chat.serveAdmin(new Request("http://throne.test/api/chat/me"), "/me")).json()
+  const owners = await me()
+  expect(await hers(me)).not.toEqual(owners)
+  expect(await me()).toEqual(owners)
+})
+
+test("over the link a guest adds and removes devices of their own, no one else's, and they end with their access", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "throne-apns-"))
+  const db = await memoryStore()
+  const chat = new Chat({ db, dataDir: dir, runnerTickMs: 0 })
+  made.push({ chat, dir, db })
+  const ann = { id: "a".repeat(20), name: "Ann", owner: false }
+  const push = new AdminPush(chat, () => [{ id: "owner", name: "", owner: true }, ann])
+  const actions = settingsActions({
+    store: db,
+    usage: new Usage({ credentials: async () => undefined }),
+    hostTop: new HostTop(),
+    projectList: new Projects(db, async () => []),
+    push,
+    access: new Access(
+      db,
+      { token: undefined, account: undefined, hostname: "", envAdmins: [] },
+      () => [],
+    ),
+  })
+  // Who may ask: the owner as before, a guest for their own.
+  for (const [method, path] of [
+    ["POST", "/api/push/devices"],
+    ["POST", "/api/push/apns"],
+    ["DELETE", "/api/push/devices/d_1"],
+  ] as const) {
+    expect(decide(method, path, actions)).toEqual({ ok: false, why: "trust" })
+    expect(decide(method, path, actions, true).ok).toBe(true)
+  }
+  expect(decide("POST", "/api/push/devices/d_1/test", actions, true).ok).toBe(false)
+
+  const device = { token, environment: "production" as const, origin: "https://throne.example" }
+  const owners = await push.addApns({ ...device, name: "owner's" })
+  await fromDoor(ann, async () => {
+    // The owner's own token, sent by her, makes a device of hers and leaves the owner's be.
+    const hers = await push.addApns({ ...device, name: "hers" })
+    expect(hers.id).not.toBe(owners.id)
+    expect((await push.devices()).map((one) => one.name)).toEqual(["hers"])
+    for (const work of [
+      () => push.remove(owners.id),
+      () => push.setKinds(owners.id, {}),
+      () => push.test(owners.id),
+    ])
+      await expect(work()).rejects.toThrow("no such device")
+  })
+  expect((await push.devices()).map((one) => one.name)).toEqual(["owner's"])
+  await chat.removePerson(ann.id)
+  expect(await db.all("SELECT 1 FROM chat_push_subscriptions")).toHaveLength(1)
+})
+
+test("quiet hours are each person's own, and hold what is told about their agents until they end", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "throne-apns-"))
+  const db = await memoryStore()
+  const chat = new Chat({ db, dataDir: dir, runnerTickMs: 0 })
+  made.push({ chat, dir, db })
+  const ann = { id: "a".repeat(20), name: "Ann", owner: false }
+  const owner = { id: "owner", name: "", owner: true }
+  const push = new AdminPush(chat, () => [owner, ann])
+  const noon = Date.parse("2026-06-01T12:00:00Z")
+  const hours = { from: "11:00", to: "13:00", zone: "UTC" }
+  await fromDoor(ann, () => push.setQuiet(hours))
+  expect(await push.quiet()).toBeNull()
+  expect(await fromDoor(ann, () => push.quiet())).toEqual(hours)
+  // The owner's agents are told of at once, whatever hours they set.
+  await push.setQuiet(hours)
+  expect(await push.tellAt(owner, noon)).toBe(noon)
+  await push.setQuiet(null)
+  expect(await push.tellAt(ann, noon)).toBe(Date.parse("2026-06-01T13:00:00Z"))
+
+  // The gate waits it out, and then looks in the Inbox once more.
+  const told: string[] = []
+  let quietUntil = Date.now() + 120
+  const gate = new PushGate({
+    inbox: () => [{ kind: "ask", ask: { id: "a1" }, at: 0 } as never],
+    send: async (_kind, notice) => told.push(notice.tag),
+    close: async () => 0,
+    sent: { change: async (change) => change({}) },
+    settleMs: 10,
+    tellAt: async () => quietUntil,
+  })
+  await gate.offer("agent_question", { title: "t", body: "b", tag: "ask:a1", url: "/" })
+  await Bun.sleep(60)
+  expect(told).toEqual([])
+  await Bun.sleep(150)
+  expect(told).toEqual(["ask:a1"])
+  quietUntil = 0
+})
+
+test("one person's trouble stops nobody's push", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "throne-apns-"))
+  const db = await memoryStore()
+  const sent: string[] = []
+  const fake: Transport = { send: async (one) => (sent.push(one.endpoint), "sent") }
+  const chat = new Chat({ db, dataDir: dir, runnerTickMs: 0, transports: { apns: fake } })
+  made.push({ chat, dir, db })
+  const [owner, ann, bo] = [
+    { id: "owner", name: "", owner: true },
+    { id: "a".repeat(20), name: "Ann", owner: false },
+    { id: "b".repeat(20), name: "Bo", owner: false },
+  ]
+  const personFor = async (who: { id: string; name: string; owner: boolean }) => {
+    if (who.id === ann.id) throw new Error("her chat person is broken")
+    return chat.personFor(who)
+  }
+  const push = new AdminPush(
+    {
+      store: chat.store,
+      notifier: chat.notifier,
+      adminPersonId: () => chat.adminPersonId(),
+      personFor,
+    },
+    () => [owner, ann, bo],
+  )
+  const device = { environment: "production" as const, origin: "https://throne.example" }
+  await push.addApns({ ...device, token, name: "owner's" })
+  await fromDoor(bo, () => push.addApns({ ...device, token: "b2".repeat(32), name: "Bo's" }))
+  expect(await push.close(["ask:a1"])).toBe(2)
+  expect(sent).toHaveLength(2)
+  expect(await eachPerson([owner, ann, bo], personFor)).toHaveLength(2)
+})
+
+test("a notice that quiet hours hold is told after a restart", async () => {
+  const db = await memoryStore()
+  made.push({
+    chat: new Chat({ db, dataDir: tmpdir(), runnerTickMs: 0 }),
+    dir: mkdtempSync(join(tmpdir(), "throne-held-")),
+    db,
+  })
+  const told: string[] = []
+  const until = Date.now() + 250
+  const gate = () =>
+    new PushGate({
+      inbox: () => [{ kind: "ask", ask: { id: "a1" }, at: 0 } as never],
+      send: async (_kind, notice) => told.push(notice.tag),
+      close: async () => 0,
+      sent: sentTags(db),
+      held: sentTags<Held>(db, "push_held"),
+      settleMs: 10,
+      tellAt: async (_tag, now) => Math.max(until, now),
+    })
+  const first = gate()
+  await first.offer("agent_question", { title: "t", body: "b", tag: "ask:a1", url: "/" })
+  await Bun.sleep(80)
+  expect(told).toEqual([])
+  // Another process: the first is gone with its timers.
+  first.stop()
+  const second = gate()
+  await second.resume()
+  await second.resume()
+  await Bun.sleep(350)
+  expect(told).toEqual(["ask:a1"])
+  expect(await sentTags<Held>(db, "push_held").change((all) => Object.keys(all))).toEqual([])
 })

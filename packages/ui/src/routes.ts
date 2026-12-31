@@ -39,7 +39,7 @@ export type SetUnder = typeof SetUnder.Type
 export const ConnectionsTab = Schema.Literals(["apps", "secrets", "access", "skills"])
 export type ConnectionsTab = typeof ConnectionsTab.Type
 /** What throne itself connects to, each with a page of its own under Apps. */
-export const BuiltIn = Schema.Literals(["browser", "calendar", "cloudflare"])
+export const BuiltIn = Schema.Literals(["browser", "own-chrome", "calendar", "cloudflare"])
 export type BuiltIn = typeof BuiltIn.Type
 
 /** Settings' older addresses that lead somewhere else now. */

@@ -17,6 +17,7 @@ import {
   sortCards,
   starters,
   topicOf,
+  waitReason,
 } from "./spec.ts"
 
 const now = Date.UTC(2026, 11, 19, 12, 0, 0)
@@ -145,7 +146,7 @@ describe("a card", () => {
     const next = job({ name: "next", next_fire: now + 1000, recent: [run()] })
     const later = job({ name: "later", next_fire: now + 9e6, recent: [run()] })
     expect(cardState(failed, now, at)).toMatchObject({ edge: "bad", line: "upload: AccessDenied" })
-    expect(cardState(waiting, now, at)).toMatchObject({ edge: "warn", line: "waiting at approve" })
+    expect(cardState(waiting, now, at)).toMatchObject({ edge: "warn", line: "Waiting at approve" })
     expect(cardState(next, now, at)).toMatchObject({ edge: null, line: "next tomorrow 03:00" })
     expect(sortCards([later, next, failed, waiting], now, at).map((one) => one.name)).toEqual([
       "waiting",
@@ -153,6 +154,26 @@ describe("a card", () => {
       "next",
       "later",
     ])
+  })
+
+  test("a scheduler hold takes priority over the previous wait", () => {
+    const waiting = run({ status: "waiting", step: "report", waiting_step: "waitFor approval#2" })
+    expect(waitReason(waiting)).toBe("Waiting for an answer on approval")
+    expect(waitReason({ ...waiting, held_for: "place" })).toBe("Waiting for its turn")
+    expect(waitReason({ ...waiting, held_for: "cpu_minutes" })).toBe(
+      "Daily computing limit reached",
+    )
+    expect(waitReason(run({ status: "queued" }))).toBe("Waiting for its turn")
+    for (const recent of [
+      run({ status: "queued" }),
+      { ...waiting, waiting_step: "sleep 1 hour" },
+      { ...waiting, held_for: "place" },
+    ]) {
+      expect(cardState(job({ recent: [recent] }), now, () => "")).toMatchObject({
+        mark: "working",
+        edge: null,
+      })
+    }
   })
 
   test("filters by search, state and trigger", () => {

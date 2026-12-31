@@ -54,7 +54,7 @@ export const readCose = (bytes: Uint8Array): Map<number, number | Uint8Array> =>
 }
 
 /** The three kinds of key that passkeys are made with: ES256, EdDSA and RS256. */
-const publicKeyOf = (cose: Uint8Array): { key: KeyObject; hash: string | null } => {
+export const publicKeyOf = (cose: Uint8Array): { key: KeyObject; hash: string | null } => {
   const read = readCose(cose)
   const part = (label: number) => {
     const value = read.get(label)

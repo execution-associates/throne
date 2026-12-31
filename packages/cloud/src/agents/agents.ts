@@ -55,8 +55,10 @@ import { home } from "../files/store.ts"
 import type { AgentHost } from "./host.ts"
 import { runOn } from "./sdk.ts"
 import { everyTime, type AgentTool, free, toolsOf } from "./tools.ts"
-import { Turns } from "./turns.ts"
+import { answeredAsk, Turns } from "./turns.ts"
 import { mostDeep, speakAs, speaker, type Voice } from "./who.ts"
+import type { Own, OwnAsked } from "../browser/own.ts"
+import { askIn, declined, OwnAsks, withDeclines } from "../browser/own-asks.ts"
 import type { Shell } from "../shell/shell.ts"
 
 /** Of throne's actions for agents, terminals, bots and settings, those that need no machine. */
@@ -79,7 +81,16 @@ const there = new Set(
 /** And of a shell, where the deployment has one for its person's browser. */
 const shells = new Set(["start_terminal", "close_terminal", "send_terminal_keys"])
 /** Its part of throne that others serve here (parts.ts): it is not this file's to refuse. */
-const others = /gateway|_push|^notify$|_access$|_people|bot_person|secret|^(get|update)_settings$/
+const others =
+  /gateway|_quiet_hours$|_push|^notify$|_access$|_people|bot_person|secret|^(get|update)_settings$/
+
+/** On an agent whose browser is the person's own Chrome, since it opened a page there last. */
+const ownLabel = "throne.browser.own"
+/**
+ * On an agent to which somebody else has said something since the person last let it act in their own
+ * Chrome: the page then says so with what the person sends or answers (ui/src/now/OwnChromeLine.ts).
+ */
+const othersLabel = "throne.browser.others"
 
 /** Below this many days a deleted agent's conversation is kept, as its old link still resumes it. */
 const keptDays = 30
@@ -107,6 +118,8 @@ export interface AgentsDeps {
   >
   /** Whether agents have a browser, and where a picture of a page is kept. */
   readonly browser: boolean
+  /** The person's own Chrome, where the deployment has the extension for it (browser/own.ts). */
+  readonly own?: Own
   readonly keepPicture: (bytes: Uint8Array) => Promise<string>
   /** What the connected apps give the agent at an address (apps/tools.ts); "" for any agent. */
   readonly apps: (address: string, bot?: string) => Promise<ReadonlyArray<Tool>>
@@ -123,6 +136,8 @@ export interface AgentsDeps {
   readonly bots: () => CloudBots
   /** Why nothing more can be kept now. */
   readonly full: () => string | undefined
+  /** Included credit ran out, or an included call went through again. */
+  readonly credit: (reason: string | null) => Promise<void>
   /** An ask was filed: the person's devices are told. */
   readonly filed: (ask: string, permission?: boolean) => void
   /** What a page that is closed, or an agent that is deleted, leaves of its pages goes. */
@@ -223,6 +238,7 @@ export class Agents {
   readonly asks: AgentAskDeps & { readonly asks: AgentAsks }
   readonly actions: ReadonlyArray<ThroneAction>
   private readonly turns: Turns
+  private readonly ownAsks: OwnAsks
   private readonly delivery: AskDelivery
   private readonly prompts: PermissionAsks
   private readonly parked: ParkedAgents
@@ -271,14 +287,29 @@ export class Agents {
     private readonly accounts: Accounts,
   ) {
     const { db } = deps
+    this.ownAsks = new OwnAsks(db)
     this.turns = core.turns = new Turns({
       db,
-      net: deps.net,
+      answers: (line, clean) => this.ownAsks.lets(answeredAsk(line), clean),
+      heard: (session) => this.othersSpoke(session),
+      // All included calls pass here, even those that go on to a fallback or judge a rule.
+      net: {
+        left: (id) => deps.net.left(id),
+        ask: async (call) => {
+          const answer = await deps.net.ask(call)
+          if (answer.ok) await deps.credit(null).catch(() => undefined)
+          if (answer.status !== 402) return answer
+          const refusal = (await answer.json()) as { error: string; exhausted?: boolean }
+          if (refusal.exhausted) await deps.credit(refusal.error).catch(() => undefined)
+          return Response.json(refusal, { status: 402 })
+        },
+      },
       accounts,
       agentOf: (session) => core.agentOf(session),
       status: (...args) => core.status(...args),
       shell: deps.shell !== undefined,
-      browser: deps.browser,
+      browser: deps.browser ? "cloud" : undefined,
+      own: deps.own !== undefined,
       wrote: (session) => {
         const agent = core.agentOf(session)
         if (agent) void deps.shell?.wrote(agent).catch(() => undefined)
@@ -322,6 +353,9 @@ export class Agents {
         deps.hold(this.prompts.settled(ask).catch(() => undefined))
         this.delivery.kick()
         this.moved()
+        // An open page shows it at once.
+        const frame = `event: ask\ndata: ${JSON.stringify({ ask })}\n\n`
+        deps.hold(deps.net.tell("chat", frame).catch(() => undefined))
       },
     })
     this.asks = {
@@ -574,8 +608,9 @@ export class Agents {
    * throne's own page. Whoever serves the machine has to know that; where it can tell a token's
    * request from a page's, it says so here, and everything that is only theirs follows from it.
    */
-  said<A>(person: boolean, work: () => A): A {
-    return speakAs({ by: person ? "person" : "other" }, work)
+  said<A>(person: boolean, work: () => A, lets?: boolean): A {
+    const said = person && lets !== undefined ? { lets } : {}
+    return speakAs({ by: person ? "person" : "other", ...said }, work)
   }
 
   /** Starts one for a job's run. */
@@ -638,8 +673,30 @@ export class Agents {
 
   /** The browser as the agent at `address` has it: a tab beside it from its first page on. */
   private browserFor(address: string): NonNullable<Parameters<typeof toolsOf>[0]["browser"]> {
-    const { net, keepPicture } = this.deps
+    const { net, keepPicture, own } = this.deps
+    const agent = () => this.core.fleet().terminals.find((one) => one.address === address)
+    const label = (labels: Record<string, string>) =>
+      this.core.call("terminal.label", { terminal: address, labels })
     return {
+      cloud: this.deps.browser,
+      ...(own
+        ? {
+            own: {
+              ask: async (asked: OwnAsked) => {
+                const its = agent()
+                const session = this.core.sessionAt(address)
+                // Whoever writes to a bot or an agent would else have it act there as the person.
+                const alone = !session || !(await this.turns.byPerson(session))
+                return own.ask(address, its ? titleOf(its) : "An agent", { ...asked, alone })
+              },
+              is: () => agent()?.labels[ownLabel] !== undefined,
+              set: async (on: boolean) => {
+                if ((agent()?.labels[ownLabel] !== undefined) !== on)
+                  await label({ [ownLabel]: on ? "1" : "" })
+              },
+            },
+          }
+        : {}),
       browserOpen: (...args) => net.browserOpen(...args),
       browserRead: (...args) => net.browserRead(...args),
       browserPress: (...args) => net.browserPress(...args),
@@ -647,14 +704,41 @@ export class Agents {
       browserPicture: (...args) => net.browserPicture(...args),
       keeps: (picture) => keepPicture(Buffer.from(picture, "base64")),
       opened: async () => {
-        const { labels } = this.core.fleet().terminals.find((one) => one.address === address) ?? {}
-        if (labels && labels[browserLabel] === undefined)
-          await this.core.call("terminal.label", {
-            terminal: address,
-            labels: { [browserLabel]: "1" },
-          })
+        const labels = agent()?.labels
+        if (labels && labels[browserLabel] === undefined) await label({ [browserLabel]: "1" })
       },
     }
+  }
+  /** The person answers on throne's page: whether with the tick that lets the agent act in their Chrome. */
+  async answering(request: Request, url: URL): Promise<void> {
+    if (!this.deps.own || request.method !== "POST" || speaker().by !== "person") return
+    const one = /\/(?:agent-asks|chat\/asks)\/([^/]+)\/answer$/.exec(url.pathname)?.[1]
+    if (one === undefined && !url.pathname.endsWith("/api/agent-asks/answers")) return
+    const given = (await request
+      .clone()
+      .json()
+      .catch(() => ({}))) as Record<string, unknown>
+    const all = one === undefined ? given.answers : [{ ...given, ask: decodeURIComponent(one) }]
+    if (!Array.isArray(all)) return
+    for (const { ask, choice } of all as Array<Record<string, unknown>>)
+      if (typeof ask === "string")
+        await this.ownAsks.answers(
+          ask,
+          typeof choice === "string" ? choice : undefined,
+          speaker().lets,
+        )
+  }
+  /** The page is told whether anybody else's words are among what an agent was told. */
+  private async othersSpoke(session: string): Promise<void> {
+    const address = this.core.agentOf(session)
+    const at = address && this.core.fleet().terminals.find((one) => one.address === address)
+    if (!at) return
+    const others = (await this.turns.session(session))?.clean !== 1
+    if ((at.labels[othersLabel] !== undefined) !== others)
+      await this.core.call("terminal.label", {
+        terminal: address,
+        labels: { [othersLabel]: others ? "1" : "" },
+      })
   }
   /** The person gave the browser back to an agent that waits for it. */
   async browserBack(address: string): Promise<void> {
@@ -674,20 +758,41 @@ export class Agents {
     const { labels } = this.core.fleet().terminals.find((one) => one.address === address) ?? {}
     const bot = labels?.["throne.bot"]
     if (bot === undefined) return this.toolsFor(address)
-    const chat = (await this.deps.bots().tools(bot)).map((one) => [one.name, one] as const)
+    const chat = (await this.deps.bots().tools(bot)).map(
+      (one) => [one.name, one.name === "ask" ? this.asksOwn(one) : one] as const,
+    )
     // It asks in its chat, and there alone.
     const rest = [...(await this.toolsFor(address, bot))].filter(
       ([name]) => !/^(ask_user|get_ask|list_my_asks|withdraw_ask)$/.test(name),
     )
     return new Map([...rest, ...chat])
   }
+  /** What a question's options mean is noted as it is asked (browser/own-asks.ts). */
+  private asksOwn(tool: AgentTool): AgentTool {
+    if (!this.deps.own) return tool
+    return {
+      ...tool,
+      inputSchema: withDeclines(tool.inputSchema) as AgentTool["inputSchema"],
+      run: async (given) => {
+        const { input, no } = declined(given as Record<string, unknown>)
+        const result = await tool.run(input)
+        const id = askIn(result)
+        if (id !== undefined) await this.ownAsks.asked(id, no)
+        return result
+      },
+    }
+  }
   private async toolsFor(address: string, bot?: string): Promise<ReadonlyMap<string, AgentTool>> {
     const apps = await this.deps.apps(address, bot).catch((error: unknown) => {
       console.log(`agents: the apps' tools were not read: ${String(error)}`)
       return []
     })
+    const noted = (tools: ReadonlyMap<string, AgentTool>) => {
+      const ask = tools.get("ask_user")
+      return ask ? new Map([...tools, ["ask_user", this.asksOwn(ask)] as const]) : tools
+    }
     let mine = this.tools.get(address)
-    if (!mine) this.tools.set(address, (mine = this.toolsWith(address, [])))
+    if (!mine) this.tools.set(address, (mine = noted(this.toolsWith(address, []))))
     return apps.length === 0 ? mine : new Map([...mine, ...this.toolsWith(address, apps)])
   }
   /** With `apps`, those alone; else all that throne has of its own. */
@@ -728,7 +833,7 @@ export class Agents {
         ...(shell ? { browserOf: (at: string) => shell.labelOf(at) } : {}),
         ...(typed ? { typed: (at, seconds, line) => typed.run({ at, seconds, line }) } : {}),
         net: this.deps.net,
-        ...(this.deps.browser ? { browser: this.browserFor(address) } : {}),
+        ...(this.deps.browser || this.deps.own ? { browser: this.browserFor(address) } : {}),
       },
       address,
     )

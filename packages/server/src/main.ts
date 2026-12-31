@@ -48,6 +48,7 @@ import { Services } from "./jobs/services.ts"
 import { Pipelines } from "./jobs/pipeline.ts"
 import { JobError, JobStore } from "./jobs/store.ts"
 import { serveJobUi } from "./jobs/ui.ts"
+import { agentMachine, workParams } from "./agent-machine.ts"
 import { AgentAsks } from "./agent-asks.ts"
 import { AskCloudDelivery, reachable } from "./ask-cloud-delivery.ts"
 import { AskDelivery } from "./ask-delivery.ts"
@@ -127,6 +128,7 @@ import {
   gatewayCaller,
   linkCaller,
   gatewayContext,
+  overAssistant,
   gatewayRoute,
   overLink,
 } from "./gateway/http.ts"
@@ -172,9 +174,11 @@ import { agentInstructions, forAgent, surfaceOf } from "./own-server.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { DevServers } from "./dev-servers.ts"
 import { botPrefixes, Chat } from "./chat.ts"
+import { asWorker, fromDoor, People, type Person, whoAsks } from "./people.ts"
+import { guarded, refusedHere, socketPath, socketsHere } from "./people-routes.ts"
 import { Projects } from "./projects.ts"
 import { Apns, apnsTransport } from "./apns.ts"
-import { AdminPush, AgentNotices, PushGate, sentTags } from "./push.ts"
+import { type Held, AdminPush, AgentNotices, eachPerson, PushGate, sentTags } from "./push.ts"
 import {
   chatServer,
   heldChatToken,
@@ -364,16 +368,22 @@ async function staticFile(pathname: string): Promise<Response> {
   return new Response("the UI is not built", { status: 404 })
 }
 
-const call = <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+const coreCall = <T>(method: string, params: Record<string, unknown>): Promise<T> => {
   const hc = fleet.client()
   return hc ? hc.call<T>(method, params) : Promise.reject(new Error("herdr-core is not connected"))
 }
 
+const call = <T>(method: string, params: Record<string, unknown>): Promise<T> =>
+  coreCall<T>(method, workParams(method, params))
+
 /** Starts a program in a new terminal, from the person's login shell. */
-const runProgram = async (params: Record<string, unknown>): Promise<{ address?: string }> => {
+const runProgram = async (
+  params: Record<string, unknown>,
+  invoke = call,
+): Promise<{ address?: string }> => {
   // `stay`: a shell takes the program's place when it exits (agents).
-  const { stay, ...rest } = await resolveTrusted(call, params)
-  return call<{ address?: string }>("terminal.run", {
+  const { stay, ...rest } = await resolveTrusted(invoke, params)
+  const made = await invoke<{ address?: string }>("terminal.run", {
     ...rest,
     env: programEnv(rest.env as Record<string, string> | undefined),
     argv: fromLoginShell(rest.argv as ReadonlyArray<string>, {
@@ -381,6 +391,15 @@ const runProgram = async (params: Record<string, unknown>): Promise<{ address?: 
       env: rest.env as Record<string, string> | undefined,
     }),
   })
+  // What runs there works for whoever had it started, and a bot for whoever it is of.
+  const labels = (params.labels ?? {}) as Record<string, string>
+  if (made.address)
+    await people.worksFor(
+      "agent",
+      made.address,
+      labels["throne.kind"] === "bot" ? people.whom("bot", labels["throne.bot"] ?? "") : whoAsks(),
+    )
+  return made
 }
 
 // The throne that runs the loops owns the database (and on PGlite serves it);
@@ -395,6 +414,17 @@ const started = await startRuntime().catch((error: unknown) => {
 const { runtime, store, settingsStart, runsLoops, runner } = started
 // What agents' chats hold while they work (chat-queue.ts): on the fleet, so the UI shows it.
 const chatQueue = new ChatQueue(store, () => fleet.refresh())
+const people = await People.open(store)
+people.ownerName = () => process.env.THRONE_OWNER_NAME ?? ""
+// An address is given out again: what is said of an agent holds for the terminal it was said of.
+people.removed = async (ids) => {
+  await chatQueue.drop(ids)
+  for (const id of ids) await chat.removePerson(id)
+}
+chatQueue.stays = (person) => people.find(person) !== undefined
+people.born = (address) =>
+  fleet.snapshot().terminals.find((one) => one.address === address)?.createdMs || undefined
+fleet.watch(() => people.look())
 const assetTokens = await pageTokens(store)
 const humanInput = new HumanInput()
 const drafts = new Drafts((address, typing) => humanInput.composer(address, typing))
@@ -701,7 +731,24 @@ const chat: Chat = new Chat({
   // Chat's loops hold their own lock; a process that never runs loops starts no timer.
   ...(runsLoops ? {} : { runnerTickMs: 0 }),
 })
-const adminPush: AdminPush = new AdminPush(chat)
+const adminPush: AdminPush = new AdminPush(chat, () => people.all())
+/**
+ * Whom a notice is for: an agent's dialog and ask go to whom that agent works for, a bot's alerts and
+ * throne's own to the owner. A bot's ask is chat's to send, to the person whose thread it is in.
+ */
+const toldOf = async (tag: string): Promise<Person> => {
+  const [kind, id = ""] = [tag.slice(0, tag.indexOf(":")), tag.slice(tag.indexOf(":") + 1)]
+  if (kind === "agent") return people.whom("agent", id)
+  const ask = kind === "ask" ? await agentAsks.get(id).catch(() => undefined) : undefined
+  return ask && !ask.alert ? people.whom("agent", ask.agent.address) : people.owner
+}
+/** The open asks of bots in everybody's threads, for what may be pushed. */
+const botAsksOpen = async () =>
+  (
+    await eachPerson(people.all(), async (one) =>
+      chat.store.listAsks(await chat.personFor(one), "open"),
+    )
+  ).flat()
 // Agents' asks (agent-asks.ts): throne's own, in the Inbox beside the bots'.
 // A change reaches the UI on chat's stream as an `ask` event, as a bot's does.
 // Set once the transcripts it reads sessions from exist; until then nothing is pushed.
@@ -712,6 +759,7 @@ let askTerminals = fleet.snapshot().terminals
 // Every permission prompt as an ask (permission-asks.ts); set once the fleet's calls exist.
 let permissionAsks: PermissionAsks | undefined
 const agentAsks = new AgentAsks(store, {
+  signed: () => people.signature(),
   // A yes that shares something is given at this machine, however the ask was named on its way here.
   refused: async (ask, choice) =>
     overLink() && choice !== "deny" && (await shares.proposed(ask))
@@ -721,11 +769,12 @@ const agentAsks = new AgentAsks(store, {
   changed: (ask) => {
     void permissionAsks?.settled(ask).catch(() => undefined)
     askDelivery?.kick()
-    void chat
-      .adminPersonId()
-      .then((person) => chat.store.emit(person, "", "ask", { ask }))
-      // No admin person yet: the UI reads the asks when it loads.
-      .catch(() => {})
+    for (const one of people.all())
+      void chat
+        .personFor(one)
+        .then((person) => chat.store.emit(person, "", "ask", { ask }))
+        // No chat person yet: the UI reads the asks when it loads.
+        .catch(() => {})
   },
 })
 const agentAskDeps: AgentAskDeps = {
@@ -831,7 +880,8 @@ const sessionMod = makeSessionMod(call)
 const bots = new Bots(store, {
   connected: () => fleet.client() !== undefined,
   fleet: () => fleet.snapshot(),
-  run: runProgram,
+  made: (name) => people.worksFor("bot", name),
+  run: (params) => runProgram(params, coreCall),
   kill: async (terminal) => {
     await call("terminal.kill", { terminal })
     // Nobody reads a stopped bot's finished record, and they would pile up.
@@ -942,7 +992,7 @@ const claudeUpdates = new ClaudeUpdates({
     return record.foreground ?? undefined
   },
   exec: async (machine, argv) => {
-    const ran = await call<{ code: number | null; stdout: string }>("machine.exec", {
+    const ran = await coreCall<{ code: number | null; stdout: string }>("machine.exec", {
       argv,
       timeout: 30,
       ...(machine === null ? {} : { on: machine }),
@@ -959,7 +1009,9 @@ const claudeUpdates = new ClaudeUpdates({
 // An agent step starts its agent through create_agent, found once the
 // actions are made below.
 // A signed webhook's secret is sealed with the key alerts seal their channels' secrets with.
-const jobStore = new JobStore(store, Date.now, fileSealer(join(stateDir(), "alert-secrets.key")))
+const jobStore = new JobStore(store, Date.now, fileSealer(join(stateDir(), "alert-secrets.key")), {
+  made: (id) => people.worksFor("job", id),
+})
 // Decision models: typed questions, quick probabilities (decisions/).
 /** What is asked of a decision model has the secrets hidden too, and waits for nothing: unknown, it fails. */
 const maskingFetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -1020,6 +1072,7 @@ let createAgentAction: ThroneAction | undefined
 let botJobs: BotTargets | undefined
 const jobRunner = new JobRunner({
   store: jobStore,
+  asJob: (job, work) => asWorker(people.whom("job", job), work),
   secrets: agentSecrets,
   root: join(stateDir(), "jobs"),
   localUrl: () => localListening.promise,
@@ -1699,6 +1752,7 @@ const ompCatalogs: OmpCatalogs = new Map()
 const restarting = new Set<string>()
 const deps: ApiDeps = {
   restarting,
+  asAgent: (address, work) => asWorker(people.whom("agent", address), work),
   ompCatalogs,
   tapReady,
   ompProviders: () => machineSetup.tellOmp(),
@@ -1732,6 +1786,19 @@ const deps: ApiDeps = {
   projects: () => projectList.list(),
   terminals: {
     modPanes,
+    // An agent's, a bot's or an assistant's word moves nobody to another.
+    sign: async (text, address) => {
+      if (people.signature() === undefined) return text
+      const session = address ? await transcripts.session(address) : undefined
+      const commands = session ? modPanes.commandsOf(session.id) : []
+      return people.sign(text, new Set(commands.map((one) => one.name)))
+    },
+    sender: (from) => people.sender(from),
+    guest: () => people.guest(),
+    wrote: async (address) => {
+      if (gatewayContext.getStore()?.principal || overAssistant()) return
+      await people.wrote(address)
+    },
     transcripts,
     shownMsg: (msg) => hiddenMsg(msg, networkSecrets.known()),
     annotate: (address, msg, questions) => fleet.annotate(address, msg, questions),
@@ -2002,7 +2069,10 @@ const machineSetup = new MachineSetup({
       await Bun.sleep(100)
     return bots.names().length > 0 || usedBefore(store, fleet.snapshot())
   },
-  gateway: () => sessionGateway(gatewayUrl(), llmService.current()) ?? gatewayUrl(),
+  gateway: () =>
+    agentMachine
+      ? `${llmService.url}/llm`
+      : (sessionGateway(gatewayUrl(), llmService.current()) ?? gatewayUrl()),
   ownPorts: () => [server.port ?? 0, Number(process.env.THRONE_LLM_PORT ?? defaultLlmPort)],
   createAgent: async (args) => {
     if (!createAgentAction) throw new Error("agents cannot be started yet")
@@ -2190,7 +2260,8 @@ const everyAction: ReadonlyArray<ThroneAction> = [
   ...docActions({
     docs,
     access: ownerAccess,
-    caller: () => actionContext.getStore()?.caller ?? "owner",
+    caller: () => people.writer(actionContext.getStore()?.caller ?? "owner"),
+    named: (by) => people.named(by),
   }),
   ...libraryActions(store, pageEvents.forget.bind(pageEvents)),
   ...pageActions({
@@ -2216,7 +2287,8 @@ const everyAction: ReadonlyArray<ThroneAction> = [
     fleet: () => fleetForCaller(fleet.snapshot()),
     call,
     replies,
-    push: (kind, notice) => adminPush.send(kind, notice),
+    // An agent's word to its person reaches whom it works for.
+    push: (kind, notice) => adminPush.send(kind, notice, undefined, whoAsks()),
     chat: (request, rest) => chat.serveAdmin(request, rest),
     actions: () => actions,
     hostname: machineName().split(".")[0] ?? "this machine",
@@ -2259,22 +2331,23 @@ const modelGateway = gatewayRelay((request, path) =>
 )
 const mcpTools =
   (role: Role, request?: Request, email = "") =>
-  async (): Promise<ReadonlyArray<Tool>> => [
-    // The Access settings change only from this machine: never a tool behind Access.
-    ...toolsFor(role, fixedTools),
-    ...askToolsFor(role, request),
-    // The whole Inbox in one list, agents' and bots' asks answered by one tool each.
-    ...inboxTools({
-      items: inboxNow,
-      asks: agentAsks,
-      chat: (request, rest) => chat.serveAdmin(request, rest),
-    }),
-    // Every agent's asks alone, for callers that use them: inbox covers both.
-    ...inboxAskTools(agentAskDeps),
-    modelGateway,
-    // Throne's own page inside Claude, for the person behind Access alone.
-    ...(role === "access" && email !== "" ? appTools(appBridge, email) : []),
-  ]
+  async (): Promise<ReadonlyArray<Tool>> =>
+    [
+      // The Access settings change only from this machine: never a tool behind Access.
+      ...toolsFor(role, fixedTools),
+      ...askToolsFor(role, request),
+      // The whole Inbox in one list, agents' and bots' asks answered by one tool each.
+      ...inboxTools({
+        items: inboxNow,
+        asks: agentAsks,
+        chat: (request, rest) => chat.serveAdmin(request, rest),
+      }),
+      // Every agent's asks alone, for callers that use them: inbox covers both.
+      ...inboxAskTools(agentAskDeps),
+      modelGateway,
+      // Throne's own page inside Claude, for the person behind Access alone.
+      ...(role === "access" && email !== "" ? appTools(appBridge, email) : []),
+    ].map(guarded)
 
 // A question dialog's questions, read from the session's transcript once
 // it is up (herdr-core's status carries the first only), a few times while
@@ -2327,10 +2400,7 @@ const serverInbox = async (): Promise<ReadonlyArray<InboxItem> | undefined> => {
   const now = fleet.snapshot()
   if (!now.connected) return undefined
   try {
-    const asks = [
-      ...(await chat.store.listAsks(await chat.adminPersonId(), "open")),
-      ...(await agentAsks.openForInbox()),
-    ]
+    const asks = [...(await botAsksOpen()), ...(await agentAsks.openForInbox())]
     return inboxItems({ terminals: now.terminals, asks, bots: await bots.list() })
   } catch {
     return undefined
@@ -2341,17 +2411,16 @@ const inboxNow = async (): Promise<ReadonlyArray<InboxItem>> =>
   (await serverInbox()) ??
   inboxItems({
     terminals: [],
-    asks: [
-      ...(await chat.store.listAsks(await chat.adminPersonId(), "open")),
-      ...(await agentAsks.openForInbox()),
-    ],
+    asks: [...(await botAsksOpen()), ...(await agentAsks.openForInbox())],
     bots: await bots.list(),
   })
 pushGate = new PushGate({
   inbox: serverInbox,
-  send: (kind, notice) => adminPush.send(kind, notice),
+  send: async (kind, notice) => adminPush.send(kind, notice, undefined, await toldOf(notice.tag)),
   close: (tags) => adminPush.close(tags),
+  tellAt: async (tag, now) => adminPush.tellAt(await toldOf(tag), now),
   sent: sentTags(store),
+  held: sentTags<Held>(store, "push_held"),
   log: (line) => console.log(line),
 })
 
@@ -2368,6 +2437,7 @@ const sweepPushes = () => {
   if (!runner.held() || Date.now() - sweptAt < 1000) return
   sweptAt = Date.now()
   void pushGate?.sweep().catch(() => undefined)
+  void pushGate?.resume().catch(() => undefined)
 }
 fleet.watch(() => sweepPushes())
 setInterval(sweepPushes, 5000)
@@ -2649,6 +2719,26 @@ function routesFor(role: Role) {
       actionContext.run({ local, caller: entry.caller?.email || "owner" }, run),
     )
 
+  /**
+   * Whom a request is for. The link says it itself. Behind Access everybody who gets in is the owner.
+   * Here it is whom the agent or bot works for that asks, by its own terminal or token; what comes with
+   * neither is the owner's page or shell.
+   */
+  const whoOf = async ({ request, who }: Admitted): Promise<Person> => {
+    if (who) return who
+    if (role === "access") return people.owner
+    return people.asker(
+      {
+        token: /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1],
+        terminal: local ? headerOf(request.headers, "x-throne-terminal")?.trim() : undefined,
+      },
+      async (token) =>
+        token.startsWith("pb_")
+          ? (await chat.store.authBot(token))?.botName
+          : await botToolTokens.botOf(token),
+    )
+  }
+
   // Effect wildcards include their bare prefix. Keep /gw distinct from /gw/,
   // and similarly for paths where the bare name belongs to a different handler.
   const routes = [
@@ -2876,7 +2966,28 @@ function routesFor(role: Role) {
         : api(entry),
     ),
   )
-  return httpHandler(routes)
+  const handle = httpHandler(routes)
+  /** A person at this machine's page, or through Access. A browser says where its page is from; a program doesn't. */
+  const byHandHere = ({ request, link }: Admitted) =>
+    !link &&
+    (role === "access" ||
+      (local &&
+        request.headers.has("origin") &&
+        !request.headers.has("authorization") &&
+        !request.headers.has("x-throne-terminal")))
+  const admit = async (entry: Admitted) =>
+    handle({
+      ...entry,
+      who: await whoOf(entry),
+      ...(byHandHere(entry) ? { hand: true } : {}),
+      // A person's own request to the pages' routes, not an assistant's over MCP.
+      ...(role === "access" && entry.caller?.email && entry.url.pathname.startsWith("/api/")
+        ? { proved: true }
+        : {}),
+    })
+  return Object.assign(admit, {
+    registered: handle.registered,
+  })
 }
 
 const modFeeds = modFeed(modPanes, (address) => transcripts.session(address))
@@ -2899,22 +3010,37 @@ const appBridge = new AppBridge({
 // The link to the person's own app through a relay (managed/): for a throne that runs its
 // loops, never a dev server beside it. The app is served by the Access listener's routes, so
 // what is refused off this machine stays refused, behind a list of its own (managed/routes.ts).
+/** As throne's own list has them, whose names are there; the link's word that they are let in stands. */
+const named = (who: Person): Person => (who.owner ? people.owner : (people.find(who.id) ?? who))
 const managedLink = runsLoops
   ? new ManagedLink(join(stateDir(), "managed"), {
-      serve: (request, url) =>
+      letIn: (others) => people.set(others),
+      serve: (request, url, who) =>
         Promise.resolve(
           url.pathname.startsWith("/api/")
-            ? handlers.access({ request, url, caller: { email: "", commonName: "" }, link: true })
+            ? handlers.access({
+                request,
+                url,
+                caller: { email: "", commonName: "" },
+                link: true,
+                who: named(who),
+              })
             : notFound(),
         ),
-      connect: (url, peer) => connectApp(url, "owner", peer),
+      // Run as whoever opened it, this and all that is said on it later (session.ts).
+      connect: (url, peer, who) =>
+        refusedHere(socketsHere, socketPath(url.pathname))
+          ? undefined
+          : connectApp(url, who.owner ? "owner" : `person:${who.id}`, peer),
       actions: () => actions,
       acts: [{ refusal: "trust", no: "deny", holds: (ask) => shares.proposed(ask) }],
       assistant: {
         tools: mcpTools("access"),
-        run: (assistant, work) =>
-          gatewayContext.run({ ...linkCaller, assistant }, () =>
-            actionContext.run({ local: false, caller: "owner" }, work),
+        run: (assistant, work, who) =>
+          fromDoor(named(who), () =>
+            gatewayContext.run({ ...linkCaller, assistant }, () =>
+              actionContext.run({ local: false, caller: "owner" }, work),
+            ),
           ),
       },
       registered: () => [...handlers.access.registered, ...chatRoutes(personActions)],

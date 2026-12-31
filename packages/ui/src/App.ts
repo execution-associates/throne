@@ -125,6 +125,7 @@ import {
   LoadUiState,
   SaveUiState,
   SaveAgentDefaults,
+  RememberOwnChrome,
   SaveAgentView,
   SaveAskMinimized,
   ExchangeDraft,
@@ -237,6 +238,7 @@ import {
 } from "./machines/commands.ts"
 import { hasTerminals, machines, offers } from "./machines/machines.ts"
 import { backTo, wordsFollow } from "./domain/words.ts"
+import { chromeSent, chromeSpent, letsByAnswer, letsByChat } from "./now/OwnChromeLine.ts"
 import { cameForward, noteFront, takeFirst, withKnown } from "./machines/known.ts"
 import { besideChanges, outcomes } from "./machines/watch.ts"
 import {
@@ -509,6 +511,9 @@ const chatTerminal = (world: AppModel["world"], id: string): Terminal | undefine
   agentById(world, id) ??
   world.terminals.find((one) => one.live && botOf(one) !== null && idOf(one) === id)
 
+/** What a send says of the person's own Chrome, or nothing. */
+const ofLets = (lets: boolean | undefined) => (lets === undefined ? {} : { lets })
+
 /** Only a send that relies on the last transcript read needs to recheck its cursor. */
 const chatCommand = (
   world: AppModel["world"],
@@ -517,8 +522,10 @@ const chatCommand = (
   chat: string | null,
   restore: string,
   owner?: string,
+  lets?: boolean,
 ) => {
   const args = {
+    ...ofLets(lets),
     terminal: terminal.address,
     text,
     chat,
@@ -1421,6 +1428,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   drafts: {},
   wordsOf: {},
   answersOf: {},
+  chromeOff: {},
   draftMentions: {},
   mention: null,
   mentionModels: {},
@@ -2118,7 +2126,14 @@ export const App = Html.component({
           },
           `Answered ${askerOf(ask)}: ${label}`,
         ),
-      ).run(AnswerAsk.make({ id: askId, choice, other }))
+      ).run(
+        AnswerAsk.make({
+          id: askId,
+          choice,
+          other,
+          ...ofLets(letsByAnswer(model, everyAsk(world), ask, choice)),
+        }),
+      )
     }
 
     /**
@@ -2189,7 +2204,12 @@ export const App = Html.component({
           },
           `Answered ${askerOf(lead)}'s ${members.length} questions.`,
         ),
-      ).run(AnswerAsks.make({ answers }))
+      ).run(
+        AnswerAsks.make({
+          answers,
+          ...ofLets(letsByAnswer(model, everyAsk(world), lead)),
+        }),
+      )
     }
 
     /** Brings back a dropped ask; chat refuses once the bot has been told. */
@@ -3789,7 +3809,18 @@ export const App = Html.component({
           : keptPanes(message.panes ?? {}, model.panes)
         const empty = Object.keys(message.folded).length === 0 && message.agentOrder === null
         const kept = remembered(agentOrderKey)
-        if (!model.uiStateRead && empty && (kept === "grouped" || kept === "priority")) {
+        // What was pressed before the first of these came, and is being kept: nothing is folded until then,
+        // and the order is the first one.
+        const pressed = !model.uiStateRead && {
+          folded: model.folded,
+          order: model.agentOrder === "priority" ? null : model.agentOrder,
+        }
+        if (
+          pressed &&
+          pressed.order === null &&
+          empty &&
+          (kept === "grouped" || kept === "priority")
+        ) {
           return $.set({ ...model, panes, uiStateRead: true, agentOrder: kept }).run(
             SaveUiState.make({ agentOrder: kept }),
           )
@@ -3811,8 +3842,8 @@ export const App = Html.component({
           ...model,
           uiStateRead: true,
           minimizedAsks: { ...message.minimizedAsks, ...minimizing },
-          folded: message.folded,
-          agentOrder: message.agentOrder ?? "priority",
+          folded: pressed ? { ...message.folded, ...pressed.folded } : message.folded,
+          agentOrder: (pressed && pressed.order) || (message.agentOrder ?? "priority"),
           // A fold made here and not yet kept stays as it was made.
           railOpen:
             model.railSaving > 0 || several(model) ? model.railOpen : message.railFolded !== true,
@@ -4427,8 +4458,10 @@ export const App = Html.component({
         const terminal = chatTerminal(world, message.id)
         if (!terminal || text === "") return model
         const owner = model.wordsOf[message.id]
+        const lets = letsByChat(model, terminal)
         return $.set({
           ...sent,
+          chromeOff: chromeSent(model, terminal),
           chatSending: {
             ...model.chatSending,
             [message.id]: { text, files, mentions: mentionsOf(model, key) },
@@ -4442,9 +4475,10 @@ export const App = Html.component({
                 text,
                 chat: message.id,
                 ...(owner === undefined ? {} : { owner }),
+                ...ofLets(lets),
                 restore: typed,
               })
-            : chatCommand(world, terminal, text, message.id, typed, owner),
+            : chatCommand(world, terminal, text, message.id, typed, owner, lets),
         )
       }
       case "LoadedOmpCatalog":
@@ -4482,6 +4516,12 @@ export const App = Html.component({
             edit: message.edit,
           }),
         )
+      }
+      case "TurnedOwnChrome": {
+        const { key, on, keep } = message
+        const was = keep ? chromeSpent(model.chromeOff, key) : model.chromeOff
+        const turned = $.set({ ...model, chromeOff: { ...was, [key]: !on } })
+        return keep ? turned.run(RememberOwnChrome.make({ key, on })) : turned
       }
       case "UnqueuedChat": {
         // Back in the box, before whatever is being written there now.

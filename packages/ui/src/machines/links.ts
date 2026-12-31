@@ -5,6 +5,7 @@ import type { PasskeyProof, SessionProve } from "@throne/link/talk"
 import {
   cover,
   letAnotherIn,
+  managePeople,
   signingOut,
   stillSignedIn,
   tapToOpen,
@@ -83,6 +84,16 @@ export const openLinks = async (
     setLinkControls({
       name: host.name,
       ...(host.feedback ? { feedback: host.feedback } : {}),
+      get people() {
+        return prove && link.sharing
+          ? () => managePeople((action, args) => link.owner(action, args, prove))
+          : undefined
+      },
+      get owner() {
+        return prove && link.sharing
+          ? (action: string, args: Record<string, unknown>) => link.owner(action, args, prove)
+          : undefined
+      },
       invite: () => prove && letAnotherIn(link, prove),
       // Whoever locks this page means all that it shows.
       lock: lockAll,

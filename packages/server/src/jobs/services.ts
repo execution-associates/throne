@@ -286,12 +286,15 @@ export class Services {
         if (one.busy || wanted.has(one.job)) continue
         this.letGo(one, () => this.off(one.job))
       }
-      // Turned off while no throne was there to stop it.
+      // Turned off while no throne was there to stop it. Known before the look at the runs: one that is let
+      // go of during it is stopped already, whatever that look still found.
+      const ours = new Set(this.going.keys())
       const left = await this.deps.store.db.all<{ job_id: string }>(
         "SELECT DISTINCT job_id FROM job_runs WHERE trigger_kind = 'service' AND ended_at IS NULL",
       )
       for (const { job_id: id } of left) {
-        if (wanted.has(id) || this.going.has(id) || !(await this.orphanGone(id))) continue
+        if (wanted.has(id) || ours.has(id) || this.going.has(id) || !(await this.orphanGone(id)))
+          continue
         await this.off(id)
       }
       for (const row of wanted.values()) {
@@ -352,8 +355,12 @@ export class Services {
   private letGo(one: Going, then?: () => Promise<void>): void {
     this.during(one, async () => {
       await this.end(one)
-      this.going.delete(one.job)
-      await then?.()
+      // Kept until what follows is written too: a tick would take it for one left behind, and stop it again.
+      try {
+        await then?.()
+      } finally {
+        this.going.delete(one.job)
+      }
     })
   }
 

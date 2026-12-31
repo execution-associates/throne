@@ -31,6 +31,7 @@ import { App, MakeDoc, NoteLibrary } from "./App.ts"
 import { BotPage, BotPageEvents } from "./bot/Bot.ts"
 import {
   AnswerAsk,
+  AnswerAsks,
   AnswerQuestion,
   LoadAppearance,
   LoadAsks,
@@ -49,6 +50,7 @@ import {
   QueueToTerminal,
   RenameTerminal,
   ScrollChatToLatest,
+  RememberOwnChrome,
   SendToTerminal,
   LoadUsage,
   LoadMeeting,
@@ -1387,6 +1389,186 @@ it.effect("omp tasks and running subagents fold independently as progress arrive
     s.expect(withClass("subagents-dock")).toBeAbsent()
   }),
 )
+
+describe("where somebody else has said something to an agent", () => {
+  const others = { ...thrones, "throne.browser.others": "1" }
+  const tick = HtmlLocator.role("checkbox", { name: /act in my own Chrome/ })
+  const lets = (s: { pending: ReadonlyArray<{ command: { args?: unknown } }> }) =>
+    (s.pending.at(-1)?.command.args as { lets?: boolean } | undefined)?.lets
+
+  const always = HtmlLocator.role("checkbox", {
+    name: "Always let my messages to Login fix act in my Chrome",
+  })
+  const chat = { ...done("t1", 1), title: "Login fix", labels: others }
+  const opened = Effect.gen(function* () {
+    const { s } = yield* openAgentChat(chat)
+    s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+    s.resolve(
+      LoadTranscript,
+      AppMessage.LoadedTranscript({ address: "t1", from: "", cursor: "s:1", records: [] }),
+    )
+    return s
+  })
+  const box = HtmlLocator.role("textbox", { name: "Message Login fix" })
+
+  it.effect("a tick above the box is for the one message that is sent", () =>
+    Effect.gen(function* () {
+      const s = yield* opened
+      // It starts off, and ticking it remembers nothing.
+      s.expect(tick).toBeChecked(false)
+      s.expect(always).toBeChecked(false)
+      s.click(tick).expect(tick).toBeChecked()
+      s.type(box, "Go on")
+      s.click(button("Send")).expectHas(SendToTerminal)
+      assert.isTrue(lets(s))
+      s.expect(tick).toBeChecked(false)
+      s.resolve(SendToTerminal, Component.noop)
+    }),
+  )
+  it.effect(
+    "to have it on for every message is a setting of its own, which says what it does",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* opened
+        s.click(always).expectHas(RememberOwnChrome)
+        s.resolve(RememberOwnChrome, Component.noop)
+        s.expect(always).toBeChecked()
+        s.expect(tick).toBeChecked()
+        s.type(box, "Go on")
+        s.click(button("Send")).expectHas(SendToTerminal)
+        assert.isTrue(lets(s))
+        s.expect(tick).toBeChecked()
+        s.resolve(SendToTerminal, Component.noop)
+      }),
+  )
+  it.effect("the setting is remembered for this account and agent, and for no other", () =>
+    Effect.gen(function* () {
+      localStorage.setItem("throne-open-user", "u1")
+      localStorage.setItem(`throne.own-chrome:u1:agent:/t1:${chat.createdMs}:always`, "1")
+      const kept = yield* openAgentChat(chat)
+      kept.s.expect(tick).toBeChecked()
+      const later = yield* openAgentChat({ ...chat, createdMs: chat.createdMs + 1 })
+      later.s.expect(tick).toBeChecked(false)
+      localStorage.setItem("throne-open-user", "u2")
+      const another = yield* openAgentChat(chat)
+      another.s.expect(tick).toBeChecked(false)
+      localStorage.clear()
+    }),
+  )
+  it.effect("and without the tick, or without the line, it doesn't", () =>
+    Effect.gen(function* () {
+      for (const labels of [others, thrones]) {
+        const { s } = yield* openAgentChat({ ...chat, labels })
+        s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+        s.resolve(
+          LoadTranscript,
+          AppMessage.LoadedTranscript({ address: "t1", from: "", cursor: "s:1", records: [] }),
+        )
+        if (labels !== others) s.expect(tick).toBeAbsent()
+        s.type(box, "Go on")
+        s.click(button("Send")).expectHas(SendToTerminal)
+        // A tick that isn't set is said; where there is no line, nothing is.
+        assert.strictEqual(lets(s), labels === others ? false : undefined)
+        s.resolve(SendToTerminal, Component.noop)
+      }
+    }),
+  )
+
+  // The question is of a machine in the cloud, which need not be the one in front.
+  const at = (local: string) => `c_abcdefgh!${local}`
+  const asked = (n: number, more: object = {}) =>
+    ask(at(`a${n}`), n, {
+      bot: "",
+      agent: { address: at("t1"), title: "Lamps", source: "tool" },
+      // As the machine in the cloud marks them.
+      options: [
+        { id: "yes", label: "Yes", grants: true },
+        { id: "no", label: "No", grants: false },
+      ],
+      ...more,
+    })
+  const settled = (n: number) => AppMessage.SettledAsk({ ask: { ...asked(n), state: "answered" } })
+  const cards = (asks: ReadonlyArray<Ask>, ...terminals: Fleet["terminals"]) =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, [], [], undefined, undefined, asks)
+      s.expectMount(NowCarousel({ index: 0 }))
+      s.subscription('fleet:"live"', AppMessage.ChangedFleet({ fleet: fleetOf(...terminals) }))
+      s.expectMount(SwipeAway())
+      return s
+    })
+  const lamps = terminal(at("t1"), { title: "Lamps", labels: others })
+
+  it.effect("an answer says so too, whichever machine is in front", () =>
+    Effect.gen(function* () {
+      const s = yield* cards([asked(1)], lamps)
+      s.expect(tick).toBeChecked()
+      s.click(button(/Yes/)).expectHas(AnswerAsk)
+      assert.isTrue(lets(s))
+      s.resolve(AnswerAsk, settled(1)).expectMount(NowCarousel({ index: 0 }))
+      const without = yield* cards([asked(1)], lamps)
+      without.click(tick).click(button(/Yes/)).expectHas(AnswerAsk)
+      assert.isFalse(lets(without))
+      without.resolve(AnswerAsk, settled(1)).expectMount(NowCarousel({ index: 0 }))
+    }),
+  )
+  it.effect("one tick is for every question of a card", () =>
+    Effect.gen(function* () {
+      const both = [1, 2].map((n) => asked(n, { group: { key: "k", index: n - 1, size: 2 } }))
+      for (const on of [true, false]) {
+        const s = yield* cards(both, lamps)
+        // The tick is read before what it goes with is sent.
+        const first = Locator.make("the line or Submit, whichever is first", (root) =>
+          Locator.elements(root)
+            .filter((one) => /(^| )(own-chrome-line|ask-submit)( |$)/.test(one.attrs?.class ?? ""))
+            .slice(0, 1),
+        )
+        s.expect(first).toHaveText(/act in my own Chrome/)
+        if (!on) s.click(tick)
+        s.fireDocument("keydown", { key: "1" })
+        s.fireDocument("keydown", { key: "1" })
+        s.click(button("Submit 2 answers to Lamps")).expectHas(AnswerAsks)
+        assert.strictEqual(lets(s), on)
+        s.resolve(
+          AnswerAsks,
+          AppMessage.SettledAsks({ asks: both.map((one) => ({ ...one, state: "answered" })) }),
+        )
+      }
+    }),
+  )
+  it.effect("where its agent can't be seen the card says that the answer lets nothing", () =>
+    Effect.gen(function* () {
+      const s = yield* cards([asked(1)], terminal("t9", { labels: thrones }))
+      s.expect(tick).toBeAbsent()
+      s.expect(withClass("own-chrome-line")).toHaveText(/doesn't let it act in your own Chrome/)
+      s.click(button(/Yes/)).expectHas(AnswerAsk)
+      assert.isFalse(lets(s))
+      s.resolve(AnswerAsk, settled(1)).expectMount(NowCarousel({ index: 0 }))
+    }),
+  )
+  it.effect("the buttons that let it act say so, and no other press does", () =>
+    Effect.gen(function* () {
+      const options = [
+        { id: "a", label: "Evet", grants: true },
+        { id: "b", label: "No" },
+      ]
+      for (const [name, grants] of [
+        [/Evet.*also acts in my Chrome/, true],
+        [/No/, false],
+      ] as const) {
+        const s = yield* cards([asked(1, { options })], lamps)
+        s.expect(button(/No.*also acts/)).toBeAbsent()
+        s.click(button(name)).expectHas(AnswerAsk)
+        assert.strictEqual(lets(s), grants)
+        s.resolve(AnswerAsk, settled(1)).expectMount(NowCarousel({ index: 0 }))
+      }
+      const off = yield* cards([asked(1, { options })], lamps)
+      off
+        .click(tick)
+        .expect(button(/also acts/))
+        .toBeAbsent()
+    }),
+  )
+})
 
 it.effect("chat sends between foreground turns even while background agents keep working", () =>
   Effect.gen(function* () {

@@ -69,7 +69,8 @@ export const LibraryPage = Html.component({
   view: (h, { page, error }) =>
     h.div.class("view flex h-full min-h-0 flex-col").children(
       HeaderBar(h, {
-        title: page?.title ?? (page === null ? "This page is gone" : "Page"),
+        // Nothing until its name is known: Claude, reading this one, waits for a title (embed/drive.ts).
+        title: page?.title ?? (page === null ? "This page is gone" : error === null ? "" : "Page"),
         meta: page?.owner ? [page.owner] : [],
         back: { href: href(docsRoute), label: "Library" },
         controls: [

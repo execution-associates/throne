@@ -42,7 +42,7 @@ function found(name: string, from: string, files: Readonly<Record<string, string
   if (given.has(node)) return `node:${node}`
   if (isBuiltin(name) || name.startsWith("node:"))
     throw no(
-      `${name} needs a machine: a job in the cloud has no disk to keep files on, starts no programs and opens no ports. ${elsewhere}`,
+      `${name} needs a machine: a job in the cloud has no disk to keep files on, starts programs by throne's Command.run alone and opens no ports. ${elsewhere}`,
     )
   if (name.startsWith("cloudflare:")) throw no(`${name} is not given to a job`)
   throw no(

@@ -36,10 +36,13 @@ export function docActions({
   docs,
   access,
   caller = () => "owner",
+  named = (by) => by,
 }: {
   docs: DocStore
   access: DocAccess
   caller?: () => string
+  /** Who did something, as the others read it (people.ts). */
+  named?: (by: string) => string
 }): readonly ThroneAction[] {
   function reach(id: string, least: DocLevel) {
     const level = access.levelOf(caller(), id)
@@ -171,7 +174,8 @@ export function docActions({
       input: one,
       run: async ({ id }) => {
         reach(id, "view")
-        return { kind: "doc", snapshots: await docs.snapshots(id) }
+        const snapshots = await docs.snapshots(id)
+        return { kind: "doc", snapshots: snapshots.map((one) => ({ ...one, by: named(one.by) })) }
       },
     }),
     action({

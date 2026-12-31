@@ -45,6 +45,7 @@ import {
 import { inCloud, type AppModel, type ChatFile, chatOnly, draftOf, mentionsOf } from "../model.ts"
 import { loadHarnesses, loadOmpModels } from "../client.ts"
 import { AgentCard, AskCard } from "../now/Cards.ts"
+import { OwnChromeChatLine } from "../now/OwnChromeLine.ts"
 import { PromptSlots } from "./ModPanes.ts"
 import { ModelPicker } from "../ui/ModelPicker.ts"
 import {
@@ -2184,6 +2185,7 @@ export const ChatView = (
               onHighlight: (index) => AppMessage.HighlightedMention({ index }),
               onPick: (mention) => AppMessage.PickedMention({ id, mention }),
             }),
+          OwnChromeChatLine(h, model, terminal),
           files.length > 0 && ChatFiles(h, id, terminal.address, files),
           // What is queued for the agent and not yet taken: each can be pulled
           // back into the box to edit, or removed, until the agent's next step.

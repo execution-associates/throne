@@ -34,6 +34,8 @@ export interface LinkControls {
    */
   readonly feedback?: Feedback
   /** Lets another browser or phone in, from here. */
+  readonly people?: (() => void) | undefined
+  readonly owner?: ((action: string, args: Record<string, unknown>) => Promise<unknown>) | undefined
   readonly invite?: () => void
   readonly lock: () => void
   /** How long the machine stays open, by its own word. */

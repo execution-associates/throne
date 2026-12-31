@@ -176,7 +176,7 @@ export class Browser extends DurableObject<Env> {
   // ---- what its pages ask for ----------------------------------------------------------------
 
   /** The session that watches each page, frame and worker, by its target. */
-  private readonly watched = new Map<string, string>()
+  private readonly watched = new Map<string, { session: string; ready: Promise<void> }>()
   /** Asked for and not added up yet, and how many more there may be. */
   private unadded = 0
   private left = Infinity
@@ -188,18 +188,48 @@ export class Browser extends DurableObject<Env> {
   private stopping = false
 
   /** The hosts of whoever runs the cloud are stopped in the page as they are asked for. */
-  private watch(session: string) {
-    this.fire("Network.enable", {}, session)
+  private async watch(session: string, type: string) {
+    const network = this.send("Network.enable", {}, session)
     // A name may end in a dot, and is the same.
     const names = ownHosts(this.env)
       .flatMap((one) => (one.startsWith("*.") ? [one, one.slice(2)] : [one]))
       .flatMap((one) => [one.replace(/\.$/, ""), `${one.replace(/\.$/, "")}.`])
     const patterns = names.flatMap((name) => [`*://${name}/*`, `*://${name}:*/*`])
-    this.fire("Fetch.enable", { patterns: patterns.map((urlPattern) => ({ urlPattern })) }, session)
+    // Dedicated workers share their creator's Fetch interception. Chrome has no Fetch domain on
+    // their session. Give every worker its own network block before letting its script run, too.
+    const fetch =
+      type === "worker"
+        ? undefined
+        : this.send(
+            "Fetch.enable",
+            { patterns: patterns.map((urlPattern) => ({ urlPattern })) },
+            session,
+          )
     // Asked of Chrome for its sockets too, which it doesn't stop (`heard`).
     const urls = patterns.flatMap((one) => [`ws${one.slice(1)}`, `wss${one.slice(1)}`])
-    this.fire("Network.setBlockedURLs", { urls }, session)
-    this.fire("Target.setAutoAttach", watches, session)
+    if (type === "worker" || type === "shared_worker" || type === "service_worker")
+      urls.push(...patterns)
+    const monitoring = Promise.all([
+      network,
+      this.send("Network.setBlockedURLs", { urls }, session),
+    ])
+    const children = this.send("Target.setAutoAttach", watches, session)
+    // New windows and service workers can pause before a renderer exists. Fetch and Target answer
+    // there, but Network answers only once the renderer starts. Queue it before the resume and
+    // close on failure. The browser-side Fetch block must already be acknowledged either way.
+    if (type === "service_worker" || type === "page") {
+      const socket = this.socket
+      this.ctx.waitUntil(
+        monitoring.catch(() => {
+          if (
+            this.socket === socket &&
+            [...this.watched.values()].some((one) => one.session === session)
+          )
+            this.stops("Chrome could not protect the network, so your agents' browser was closed.")
+        }),
+      )
+      await Promise.all([fetch, children])
+    } else await Promise.all([fetch, children, monitoring])
   }
   /** Whether a page may have this of the cloud's own: nothing but what anybody reads there. */
   private mayAsk(address: string, method: string): boolean {
@@ -243,7 +273,7 @@ export class Browser extends DurableObject<Env> {
     this.stopping = true
     // Nothing more goes out while what is kept of its sign-ins is written down.
     const offline = { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 }
-    for (const session of this.watched.values())
+    for (const { session } of this.watched.values())
       this.fire("Network.emulateNetworkConditions", offline, session)
     this.ctx.waitUntil(this.close(true, why).finally(() => (this.stopping = false)))
   }
@@ -354,7 +384,9 @@ export class Browser extends DurableObject<Env> {
       }
       socket.addEventListener("close", gone)
       socket.addEventListener("error", gone)
-      socket.addEventListener("message", ({ data }) => this.heard(JSON.parse(String(data))))
+      socket.addEventListener("message", ({ data }) => {
+        if (this.socket === socket) this.heard(JSON.parse(String(data)))
+      })
       await this.ctx.storage.setAlarm(Date.now() + times.look)
       const { left, minute } = await this.guard.browserAsked(0)
       this.left = left
@@ -387,6 +419,16 @@ export class Browser extends DurableObject<Env> {
   }
   /** Those that are being joined: a new one is told of by the browser and asked for here as well. */
   private readonly joining = new Map<string, Promise<void>>()
+  /** A page may still be waiting for its network rules, and another may arrive while it waits.
+   * Never fall back to the page behind it when the deadline expires. */
+  private async frontReady() {
+    const end = Date.now() + 8000
+    while (this.joining.size > 0) {
+      const left = end - Date.now()
+      if (left <= 0) throw new Silent("the new window did not answer")
+      await inTime(Promise.all(this.joining.values()), left)
+    }
+  }
   private join(target: string, how: { own?: true; theirs?: boolean } = {}): Promise<void> {
     const under = this.joining.get(target)
     if (under) return under
@@ -407,6 +449,7 @@ export class Browser extends DurableObject<Env> {
       targetId: target,
       flatten: true,
     })
+    await this.watched.get(target)?.ready
     const tab: Tab = {
       target,
       session: sessionId,
@@ -444,17 +487,42 @@ export class Browser extends DurableObject<Env> {
     const { method, params, sessionId } = message
     const tab = this.tabs.find((one) => one.session === sessionId)
     if (method === "Target.attachedToTarget") {
-      const { targetId } = params.targetInfo
-      // One session watches each: what throne joins a page by is told here too.
-      if (!this.watched.has(targetId)) {
-        this.watched.set(targetId, params.sessionId)
-        this.watch(params.sessionId)
+      const { targetId, type } = params.targetInfo
+      const session = params.sessionId
+      // Chrome can attach twice to one target, even while the first attachment is still being set
+      // up. Resuming from either session starts the same script. Both wait for the same protection.
+      let watch = this.watched.get(targetId)
+      if (!watch) {
+        if (!params.waitingForDebugger && /^(shared_worker|service_worker|worker)$/.test(type)) {
+          this.stops(
+            "A worker started without waiting for its network rules, so your agents' browser was closed.",
+          )
+          return
+        }
+        watch = { session, ready: this.watch(session, type) }
+        this.watched.set(targetId, watch)
+        // An opener can be hidden. Either attachment or discovery can announce its window first.
+        if (type === "page" && params.waitingForDebugger && !this.opening)
+          void this.join(targetId).catch(() => {})
       }
-      if (params.waitingForDebugger)
-        this.fire("Runtime.runIfWaitingForDebugger", {}, params.sessionId)
+      const current = watch
+      this.ctx.waitUntil(
+        current.ready
+          .then(async () => {
+            if (this.stopping || this.watched.get(targetId) !== current) return
+            if (params.waitingForDebugger)
+              await this.send("Runtime.runIfWaitingForDebugger", {}, session)
+          })
+          .catch(() => {
+            if (this.watched.get(targetId) === current)
+              this.stops(
+                "Chrome could not protect the network, so your agents' browser was closed.",
+              )
+          }),
+      )
     } else if (method === "Target.detachedFromTarget") {
-      for (const [target, session] of this.watched)
-        if (session === params.sessionId) this.watched.delete(target)
+      for (const [target, watch] of this.watched)
+        if (watch.session === params.sessionId) this.watched.delete(target)
     } else if (method === "Network.requestWillBeSent") this.sent(params.request.url)
     else if (method === "Network.webSocketCreated" || method === "Network.webTransportCreated") {
       // Chrome stops no socket before it is asked for: a page that opens one here loses its browser.
@@ -576,6 +644,7 @@ export class Browser extends DurableObject<Env> {
         tab.context = context
       }
       still()
+      if (name === "choose" || name === "focus") this.checkFront(tab)
       const call = `__throneHands.${name}(${args.map((one) => JSON.stringify(one)).join(",")})`
       const said = await this.send(
         "Runtime.evaluate",
@@ -610,6 +679,7 @@ export class Browser extends DurableObject<Env> {
     const load = new Promise<void>((loaded) => this.loaded.add((done = loaded)))
     try {
       await rest(first)
+      await this.frontReady()
       const ready = await this.use(this.tab, always, "ready").catch(() => false)
       if (!ready) await Promise.race([load, rest(8000)])
     } finally {
@@ -725,6 +795,7 @@ export class Browser extends DurableObject<Env> {
       }
       this.touched()
       await this.open()
+      await this.frontReady()
       still()
       const lead = () => this.put("lease", { agent, last: Date.now() } satisfies Lease)
       lead()
@@ -759,15 +830,19 @@ export class Browser extends DurableObject<Env> {
   }
   /** Reads the page in front. Where it is is asked of the browser, and of the page as it is read. */
   private async seen(still: Still): Promise<Answer> {
+    await this.frontReady()
+    still()
     const { tab } = this
     const no = this.no(await this.at())
     if (no) return { says: no }
-    const from = this.get<number>("next") ?? 1
+    // The count is the guard's; "next" is where one that ran before kept its own.
+    const from = Math.max(await this.guard.pageNumber(), this.get<number>("next") ?? 1)
     const { at, text, next } = await this.use(tab, still, "read", tab.theirs, from)
-    if (next > from) this.put("next", next)
+    if (next > from) await this.guard.tookNumbers(next)
+    this.checkFront(tab)
     const wrong = this.no(URL.parse(at))
     if (wrong) return { says: wrong }
-    const turned = wall(at, text)
+    const turned = wall(at, text, Boolean(this.env.EXTENSION))
     return { page: text, ...(turned ? { says: turned } : {}) }
   }
   go(agent: string, url: string): Promise<Answer> {
@@ -780,6 +855,10 @@ export class Browser extends DurableObject<Env> {
   }
   read(agent: string): Promise<Answer> {
     return this.as(agent, false, (still) => this.seen(still))
+  }
+  private checkFront(tab: Tab) {
+    if (this.joining.size || this.tabs.at(-1) !== tab)
+      throw new Error("Another window opened. Read the page again before continuing.")
   }
   private async looks(tab: Tab, ref: number, still: Still): Promise<What | string> {
     const no = this.no(await this.at())
@@ -802,6 +881,7 @@ export class Browser extends DurableObject<Env> {
         ["mouseReleased", at],
       ] as const
       still()
+      this.checkFront(tab)
       await Promise.all(
         steps.map(([type, of]) =>
           this.send("Input.dispatchMouseEvent", { type, ...of }, tab.session).catch((error) => {
@@ -827,11 +907,13 @@ export class Browser extends DurableObject<Env> {
         if (!(await this.use(tab, still, "focus", ref)))
           return { says: "Nothing can be typed there." }
         still()
+        this.checkFront(tab)
         await this.send("Input.insertText", { text }, tab.session)
         await this.use(tab, still, "know", ref)
       }
       if (enter) {
         still()
+        this.checkFront(tab)
         await this.key(tab, "Enter")
       }
       await this.settle(enter ? 350 : 100)
@@ -1074,7 +1156,11 @@ export class Browser extends DurableObject<Env> {
       this.closed(id)
       await this.env.BROWSER?.closeSession(id).catch((error: unknown) => {
         console.error("a browser was not closed:", String(error))
-        this.put("left", [...this.unclosed(), { id, since: Date.now() }])
+        // A network stop and a shutdown can be saving the same session at once. Keep the
+        // first failure time and a single retry, or a second one can follow the final alert.
+        const left = this.unclosed()
+        if (!left.some((one) => one.id === id))
+          this.put("left", [...left, { id, since: Date.now() }])
       })
     }
     socket?.close()

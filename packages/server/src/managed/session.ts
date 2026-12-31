@@ -31,10 +31,17 @@ import {
   type TimesTold,
   toBase64url,
   windowBytes,
+  type JoinTold,
+  sixWords,
+  type Passkey,
 } from "@throne/link"
-import type { ThroneAction } from "../actions.ts"
+import { changePeople, roster } from "./owner.ts"
+import { IdentityError, isSame } from "./identity.ts"
+import { fromProof } from "../people.ts"
+import { runAction, type ThroneAction } from "../actions.ts"
 import type { Registered } from "../http.ts"
 import type { Connection, Peer } from "../app-bridge.ts"
+import { fromDoor, type Person } from "../people.ts"
 import { type AskAct, refusedAnswer } from "./asks.ts"
 import type { Device, Identity } from "./identity.ts"
 import { masked, maskedEvents } from "./masks.ts"
@@ -44,14 +51,28 @@ import { provesPasskey } from "./passkey.ts"
 import { type Decision, decide, linkSocket, type Refusal } from "./routes.ts"
 import type { Span, Tickets } from "./tickets.ts"
 
+/** Whether the handshake's last message says that the app comes with an invitation. */
+const asksToJoin = (message: Uint8Array) => {
+  try {
+    return (JSON.parse(new TextDecoder().decode(message)) as { t?: unknown }).t === "join"
+  } catch {
+    return false
+  }
+}
+
 export interface ManagedDeps {
+  /**
+   * Says who is let in beside the owner, as the machine's file has it now. It holds as this is called:
+   * what one of them asks may be served in the same turn.
+   */
+  readonly letIn: (others: NonNullable<Identity["people"]>) => Promise<void>
   /** Throne's own MCP tools, for an assistant. */
   readonly assistant: AssistantDeps
 
   /** Throne's routes for somebody who is not at this machine: the Access listener's own. */
-  readonly serve: (request: Request, url: URL) => Promise<Response>
+  readonly serve: (request: Request, url: URL, who: Person) => Promise<Response>
   /** Opens one of the UI's sockets, or undefined for an address that is none. */
-  readonly connect: (url: URL, peer: Peer) => Connection | undefined
+  readonly connect: (url: URL, peer: Peer, who: Person) => Connection | undefined
   readonly actions: () => ReadonlyArray<ThroneAction>
   /** Throne's own asks whose yes does something the link refuses. */
   readonly acts: ReadonlyArray<AskAct>
@@ -91,7 +112,12 @@ interface Live {
 
 /** What this machine decided, as it is now: it may have changed since a channel began. */
 export interface Trust {
+  readonly current: () => Identity | undefined
+  readonly guestStatus: () => string | undefined
+  readonly change: (apply: (now: Identity) => Identity) => void
   readonly devices: () => ReadonlyArray<Device>
+  /** Whose one of them is; undefined for somebody who is not let in. */
+  readonly whose: (device: Device) => Person | undefined
   readonly appsOnly: () => boolean
   /** This machine's own, as they are now: a change counts for what is open too. */
   readonly times: () => Times
@@ -103,9 +129,23 @@ export interface Trust {
   /** Takes the ticket a browser was given as it was let in: once, and soon after. */
   readonly first: (device: Device, ticket: string) => Span | undefined
   /** Lets an assistant in, which the person's passkey has just signed for. */
-  readonly assistant: (one: { key: string; name: string; level: AssistantLevel }) => Device
+  readonly assistant: (one: {
+    key: string
+    name: string
+    level: AssistantLevel
+    /** Whose it is: of whoever let it in. */
+    person?: string | undefined
+  }) => Device
   /** Lets one more in, as `throne join` does, from here; undefined while another is being let in. */
   readonly invite: (screen: PairingScreen, signal: AbortSignal) => Promise<Paired> | undefined
+  /** Whether an invitation could be opened now, and whose this proof of one is. */
+  readonly invited: () => boolean
+  readonly invitation: (mac: string, binding: Uint8Array) => { readonly id: string } | undefined
+  /** Keeps whoever opened one as waiting for the owner; throws where it is gone. */
+  readonly waits: (
+    invitation: string,
+    asked: { key: string; passkey: Passkey; words: ReadonlyArray<string> },
+  ) => void
 }
 
 export interface SessionView {
@@ -119,6 +159,8 @@ export interface SessionView {
 export class ManagedSession {
   readonly id = toBase64url(randomBytes(9))
   device: Device | undefined
+  /** Whose that device is: whom all that is asked here is for. */
+  private who: Person | undefined
   /** A browser that has shown its key, and is still to show its person's passkey. */
   private proving:
     | {
@@ -194,8 +236,61 @@ export class ManagedSession {
     }
   }
 
+  /** Opening an invitation: nothing of the machine is theirs to ask for. */
+  private joining:
+    | { invitation?: string; challenge?: string; readonly until: number; busy?: boolean }
+    | undefined
+
+  private async join(message: Control) {
+    const asked = this.joining!
+    if (asked.busy) return this.close(closed.refused)
+    if (message.t === "join" && !asked.invitation) {
+      const found = this.trust.invitation(String(message.mac), this.secure!.binding)
+      if (!found) return this.end("revoked")
+      asked.invitation = found.id
+      asked.challenge = newChallenge("join", this.identity.machine, this.secure!.binding)
+      return this.mux!.control({ t: "join-prove", challenge: asked.challenge } satisfies JoinTold)
+    }
+    if (message.t !== "join-proof" || !asked.challenge) return this.close(closed.refused)
+    asked.busy = true
+    const given = (message.passkey ?? {}) as { id?: unknown; publicKey?: unknown }
+    const passkey = { id: String(given.id), publicKey: String(given.publicKey) }
+    if (!/^[\w-]{1,1400}$/.test(passkey.id) || !/^[\w-]{1,4096}$/.test(passkey.publicKey))
+      return this.end("unproved")
+    const yes =
+      this.now() < asked.until &&
+      (await provesPasskey(message.proof as PasskeyProof, {
+        challenge: asked.challenge,
+        passkey,
+        site: this.identity.site,
+        passkeys: this.identity.passkeys,
+      }))
+    if (this.over) return
+    if (!yes || this.now() >= asked.until) return this.end("unproved")
+    const appKey = this.secure!.remote
+    try {
+      this.trust.waits(asked.invitation!, {
+        key: toBase64url(appKey),
+        passkey,
+        words: sixWords({
+          machineKey: this.keys.public,
+          appKey,
+          binding: this.secure!.binding,
+        }),
+      })
+    } catch {
+      return this.end("revoked")
+    }
+    this.mux!.control({
+      t: "waiting",
+      name: this.identity.name,
+      admitted: this.trust.devices().some((one) => one.key === toBase64url(appKey)),
+    } satisfies JoinTold)
+    this.close(closed.gone)
+  }
+
   private admit(last: Uint8Array) {
-    const { secure } = this.handshake!.finish(last)
+    const { secure, message } = this.handshake!.finish(last)
     const device = this.trust.devices().find((one) => same(fromBase64url(one.key), secure.remote))
     // The key is real and nobody here let it in. It is told so where only its holder can read.
     this.secure = secure
@@ -205,7 +300,13 @@ export class ManagedSession {
       over: () => undefined,
       broken: () => this.close(closed.refused),
     })
-    if (!device) return this.end("revoked")
+    const who = device && this.trust.whose(device)
+    if (!device && asksToJoin(message) && this.trust.invited() && !this.trust.appsOnly()) {
+      this.joining = { until: this.now() + challengeMs }
+      return
+    }
+    if (!device || !who) return this.end("revoked")
+    this.who = who
     if (device.kind && this.trust.appsOnly()) return this.end("apps-only")
     if (device.kind !== "browser") {
       const now = this.now()
@@ -223,13 +324,26 @@ export class ManagedSession {
     } satisfies SessionProve)
   }
 
+  /** Whether what was asked of a device still stands: an answer takes a while, and it may be gone. */
+  private stands({ id, key, person }: Device): boolean {
+    const now = this.trust.devices().find((one) => one.id === id && one.key === key)
+    return now !== undefined && now.person === person && this.trust.whose(now) !== undefined
+  }
+
   private let(device: Device, span: Span) {
+    if (!this.stands(device)) return this.end("revoked")
     this.proving = undefined
     this.device = device
     this.span = span
     this.admitted = this.now()
+    const current = this.trust.current()
     this.mux!.control({
       t: "opened",
+      ...(this.who?.owner &&
+      device.kind === "browser" &&
+      (current?.sharing || current?.people?.length)
+        ? { sharing: true }
+        : {}),
       session: this.id,
       until: span.started + this.trust.times().longest,
       lasts: span.started + this.trust.times().longest - this.now(),
@@ -286,9 +400,10 @@ export class ManagedSession {
     if (this.over) return
     if (!yes) return this.end("unproved")
     if (asked.assistant) {
+      if (!this.stands(asked.device)) return this.end("revoked")
       // The browser wanted no more than this: nothing of the machine is opened to it.
       try {
-        const { id } = this.trust.assistant(asked.assistant)
+        const { id } = this.trust.assistant({ ...asked.assistant, person: asked.device.person })
         this.mux!.control({ t: "assistant-in", id } satisfies AssistantIn)
       } catch {
         return this.end("unproved")
@@ -328,7 +443,7 @@ export class ManagedSession {
   tick() {
     if (this.over || !this.device) {
       // A channel that has not shown its key by now will not.
-      const until = this.proving?.until ?? this.began + 15_000
+      const until = this.joining?.until ?? this.proving?.until ?? this.began + 15_000
       if (!this.over && this.now() > until) this.close(closed.refused)
       return
     }
@@ -375,7 +490,130 @@ export class ManagedSession {
     work.catch(() => this.close(closed.refused))
   }
 
+  private pendingOwner?:
+    | {
+        challenge: string
+        until: number
+        action: string
+        args: Record<string, unknown>
+        state: string
+      }
+    | undefined
+
+  /** Only the owner's linked browser sees these fields. Never expose the process environment. */
+  private async accessView() {
+    const get = this.deps.actions().find((one) => one.name === "get_server_settings")
+    if (!get) return this.mux!.control({ t: "owner-error" })
+    const view = (await runAction(get, {})) as {
+      settings: Array<{ localOnly: boolean }>
+      accessListener?: unknown
+    }
+    if (!this.over)
+      this.mux!.control({
+        t: "owner-result",
+        value: {
+          settings: view.settings.filter((one) => one.localOnly),
+          accessListener: view.accessListener,
+          process: [],
+        },
+      })
+  }
+
+  private async owner(message: Control) {
+    const reply = (value: unknown) => this.mux!.control({ t: "owner-result", value })
+    const refuse = (error = "Only the owner's paired browser can do this.") =>
+      this.mux!.control({ t: "owner-error", error })
+    const device = this.device!
+    const current = this.trust.current()
+    if (
+      this.over ||
+      !current ||
+      !this.who?.owner ||
+      device.kind !== "browser" ||
+      !device.passkey ||
+      !this.stands(device) ||
+      !isSame(current, this.identity) ||
+      (!current.sharing && !current.people?.length)
+    )
+      return refuse()
+    const stateOf = (identity: Identity) =>
+      JSON.stringify([
+        identity.sharing,
+        identity.people,
+        identity.waiting,
+        identity.invitations?.map((one) => one.id),
+        identity.devices.find((one) => one.id === device.id),
+      ])
+    const state = stateOf(current)
+    const pending = this.pendingOwner
+    this.pendingOwner = undefined
+    if (message.t === "owner") {
+      const action = String(message.action)
+      if (action === "list_people")
+        return reply({ ...roster(current), notice: this.trust.guestStatus() })
+      if (action === "access_view") return this.accessView()
+      const args = (message.args ?? {}) as Record<string, unknown>
+      const challenge = newChallenge(
+        "owner",
+        current.machine,
+        this.secure!.binding,
+        action,
+        JSON.stringify(args),
+        state,
+      )
+      this.pendingOwner = { challenge, action, args, state, until: this.now() + challengeMs }
+      return this.mux!.control({ t: "owner-prove", challenge, passkey: device.passkey.id })
+    }
+    if (
+      !pending ||
+      pending.state !== state ||
+      pending.until <= this.now() ||
+      !(await provesPasskey(message.proof as PasskeyProof, {
+        challenge: pending.challenge,
+        passkey: device.passkey,
+        site: current.site,
+        passkeys: current.passkeys,
+      }))
+    )
+      return refuse("The passkey was not accepted.")
+    const latest = this.trust.current()
+    if (
+      this.over ||
+      !latest ||
+      !isSame(latest, current) ||
+      stateOf(latest) !== state ||
+      pending.until <= this.now()
+    )
+      return refuse()
+    const { action, args } = pending
+    try {
+      if (action === "set_access_settings" || action === "connect_access") {
+        const one = this.deps.actions().find((one) => one.name === action)
+        if (!one) return refuse()
+        await fromProof(this.who, () => runAction(one, args))
+        if (!this.over) await this.accessView()
+        return
+      }
+      let link: string | undefined
+      this.trust.change((now) => {
+        if (!isSame(current, now) || stateOf(now) !== state)
+          throw new IdentityError("The list changed. Check it again.")
+        const changed = changePeople(now, action, args)
+        link = changed.link
+        return changed.identity
+      })
+      return reply({ link, ...roster(this.trust.current()!), notice: this.trust.guestStatus() })
+    } catch (error) {
+      return refuse(
+        error instanceof IdentityError
+          ? error.message
+          : "The change failed. Check the settings and try again.",
+      )
+    }
+  }
+
   private control(message: Control) {
+    if (this.joining) return this.follow(this.join(message))
     if (!this.device) return this.follow(this.shown(message))
     // An assistant asks and lets go: nothing else of what a person's page may say is its to say.
     if (this.device.kind === "assistant" && !["request", "close"].includes(message.t))
@@ -390,6 +628,9 @@ export class ManagedSession {
         return this.times(message)
       case "times-proof":
         return this.follow(this.longer(message.proof as PasskeyProof))
+      case "owner":
+      case "owner-proof":
+        return this.follow(this.owner(message))
       case "invite":
         return this.invite()
       case "let-in":
@@ -437,9 +678,10 @@ export class ManagedSession {
   private times(message: Control) {
     const mux = this.mux!
     const times = readTimes(message)
-    const refuse = (why: "passkey" | "browsers-only" | "bad") =>
+    const refuse = (why: "passkey" | "browsers-only" | "bad" | "owner") =>
       mux.control({ t: "times-refused", why } satisfies TimesTold)
     if (!times) return refuse("bad")
+    if (!this.who!.owner) return refuse("owner")
     const now = this.trust.times()
     if (times.idle <= now.idle && times.longest <= now.longest) return this.setTimes(times)
     const { passkey } = this.device!
@@ -485,6 +727,8 @@ export class ManagedSession {
     const own = this.device!
     const over = (told: Omit<Extract<InviteTold, { t: "invite-over" }>, "t">) =>
       this.over || mux.control({ t: "invite-over", ...told } satisfies InviteTold)
+    // Whom to let in is the owner's to say alone.
+    if (!this.who!.owner) return void over({ why: "owner" })
     if (own.kind !== "browser" || !own.passkey) return void over({ why: "browsers-only" })
     if (this.inviting) return void over({ why: "busy" })
     const inviting: Inviting = { stop: new AbortController() }
@@ -551,7 +795,7 @@ export class ManagedSession {
         this.device!.level ?? "read",
         `${String(asked.method).toUpperCase()} ${path}`,
         body?.bytes,
-        { ...this.deps, device: this.device!.id },
+        { ...this.deps, device: this.device!.id, who: this.who! },
       )
     const run = async (body: Message | undefined) => {
       const { status, answer } = await serve(body).catch(() => ({
@@ -577,7 +821,7 @@ export class ManagedSession {
   private request(id: number, path: string, asked: Control) {
     const mux = this.mux!
     const method = String(asked.method).toUpperCase()
-    const decision = decide(method, path, this.deps.actions())
+    const decision = decide(method, path, this.deps.actions(), !this.who!.owner)
     const refuse = (why: Refusal | "unknown") => {
       const error =
         why === "unknown"
@@ -637,7 +881,7 @@ export class ManagedSession {
     signal: AbortSignal,
   ) {
     const mux = this.mux!
-    const response = await masked(action, await this.deps.serve(request, url))
+    const response = await masked(action, await this.deps.serve(request, url, this.who!))
     if (signal.aborted) return letGo(response)
     if (response.headers.get("content-type")?.startsWith("text/event-stream")) {
       // A stream is opened, not requested: nobody would read this one to its end.
@@ -711,7 +955,7 @@ export class ManagedSession {
       headers: { accept: "text/event-stream" },
       signal: stop.signal,
     })
-    const response = await this.deps.serve(request, url)
+    const response = await this.deps.serve(request, url, this.who!)
     const kind = response.headers.get("content-type") ?? ""
     if (!response.ok || !response.body || !kind.startsWith("text/event-stream")) {
       letGo(response)
@@ -729,13 +973,14 @@ export class ManagedSession {
 
   private socket(id: number, url: URL) {
     const mux = this.mux!
+    const who = this.who!
     let open = true
     let connection: Connection | undefined
     const end = () => {
       if (!open) return false
       open = false
       // As a socket does: the close is heard after whoever asked for it has returned.
-      queueMicrotask(() => connection?.closed())
+      queueMicrotask(() => fromDoor(who, () => connection?.closed()))
       return true
     }
     const peer: Peer = {
@@ -747,7 +992,7 @@ export class ManagedSession {
         if (!open) return
         mux.send(id, data, () => {
           delivered?.()
-          if (open && mux.behind(id) === 0) connection?.drained?.()
+          if (open && mux.behind(id) === 0) fromDoor(who, () => connection?.drained?.())
         })
         if (mux.behind(id) > behindLimit) peer.close(1013)
       },
@@ -760,15 +1005,17 @@ export class ManagedSession {
     this.live.set(id, {
       message: (message) => {
         if (!open) return
-        connection?.message(
-          message.text ? new TextDecoder().decode(message.bytes) : Buffer.from(message.bytes),
+        fromDoor(who, () =>
+          connection?.message(
+            message.text ? new TextDecoder().decode(message.bytes) : Buffer.from(message.bytes),
+          ),
         )
       },
       stop: end,
     })
     mux.hear(id)
     mux.control({ t: "began", id })
-    connection = this.deps.connect(url, peer)
+    connection = fromDoor(who, () => this.deps.connect(url, peer, who))
     if (!connection) peer.close(1008)
   }
 }

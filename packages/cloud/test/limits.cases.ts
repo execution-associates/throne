@@ -80,6 +80,7 @@ const flowing = async (atOnce: number) => {
     may: async () => (asked.may++, says.no),
     mayBegin: async () => says.no,
     mayCompute: async () => (asked.compute++, says.no),
+    mayBox: async () => says.no,
     hold: (work) => {
       const one = work.finally(() => under.delete(one))
       under.add(one)

@@ -333,6 +333,69 @@ test("one owner's app opens no other owner's machine", async () => {
 
 // ---- the ends of a session --------------------------------------------------------------------
 
+test("throne is told who is let in, as the machine's file has it, and nothing of a file it cannot read", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  // A machine on no site has nobody but its owner.
+  expect(machine.letIn).toEqual([[]])
+  await machine.joined()
+  const ann = "a".repeat(20)
+  machine.file.change(
+    (now) =>
+      now && {
+        ...now,
+        people: [
+          { id: ann, name: "Ann" },
+          { id: "no", name: "x" },
+        ],
+      },
+  )
+  await until(() => machine.letIn.at(-1)?.join() === ann)
+  const told = machine.letIn.length
+  writeFileSync(join(machine.dir, "identity.json"), "not a file")
+  await Bun.sleep(700)
+  expect(machine.letIn).toHaveLength(told)
+  rmSync(join(machine.dir, "identity.json"))
+  await until(() => machine.letIn.length > told)
+  expect(machine.letIn.at(-1)).toEqual([])
+})
+
+test("a list of who is let in that could not be written is said again", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  await machine.joined()
+  const ann = "a".repeat(20)
+  machine.unwritten.left = 2
+  machine.file.change((now) => now && { ...now, people: [{ id: ann, name: "Ann" }] })
+  await until(() => machine.letIn.filter((list) => list.join() === ann).length === 3)
+  const said = machine.letIn.length
+  await Bun.sleep(700)
+  expect(machine.letIn).toHaveLength(said)
+})
+
+test("all that is said on a guest's socket is heard as theirs, its end too", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const pinned = await machine.joined()
+  const ann = "a".repeat(20)
+  machine.file.change(
+    (now) =>
+      now && {
+        ...now,
+        people: [{ id: ann, name: "Ann" }],
+        devices: now.devices.map((one) => ({ ...one, person: ann })),
+      },
+  )
+  await Bun.sleep(700)
+  const app = await TestApp.open(relay.site, pinned)
+  const terminal = app.open("/ws/term?t=t1")
+  terminal.send("typed")
+  await until(() => machine.peers[0]?.said.includes("typed"))
+  app.close()
+  await until(() => machine.peers[0]?.closed)
+  expect(machine.heard).toEqual([`connect ${ann}`, `message ${ann}`, `closed ${ann}`])
+})
+
 test("a device taken away at the shell: within one second of it, all it had open has ended at both ends", async () => {
   const relay = relayFor()
   const machine = machineAt(relay)
@@ -719,4 +782,82 @@ test("throne devices takes no dead server's word, nor that of a process given it
   say()
   expect(await listed()).toMatch(/: unknown, .*restart throne\n/)
   expect(await listed()).not.toContain("open now")
+})
+
+test("what a guest has stands in a file of its own, which nothing but it is read from", () => {
+  const dir = mkdtempSync(join(homedir(), "throne-link-test-"))
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+  const file = new IdentityFile(dir)
+  const read = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8"))
+  const ann = "a".repeat(20)
+  const device = (id: string, person?: string) => ({
+    id,
+    name: id,
+    key: id,
+    addedAt: 1,
+    ...(person === undefined ? {} : { person }),
+  })
+  const identity = newIdentity("http://127.0.0.1:1", "home")
+  file.change(() => ({ ...identity, devices: [device("d_own")] }))
+  const alone = readFileSync(join(dir, "identity.json"), "utf8")
+  expect(existsSync(join(dir, "guests.json"))).toBe(false)
+
+  const before = file.stamp()
+  file.change(
+    (now) =>
+      now && {
+        ...now,
+        people: [{ id: ann, name: "Ann" }],
+        devices: [
+          ...now.devices,
+          device("d_hers", ann),
+          { ...device("d_claude", ann), kind: "assistant" },
+        ],
+      },
+  )
+  // An older throne reads this one alone: the owner's, and not one of hers, as it was before.
+  expect(readFileSync(join(dir, "identity.json"), "utf8")).toBe(alone)
+  expect(read("guests.json").devices.map((one: { id: string }) => one.id)).toEqual([
+    "d_hers",
+    "d_claude",
+  ])
+  expect(statSync(join(dir, "guests.json")).mode & 0o777).toBe(0o600)
+  expect(file.stamp()).not.toBe(before)
+  expect(file.read()!.devices.map((one) => one.id)).toEqual(["d_own", "d_hers", "d_claude"])
+
+  // A change of her file alone is seen.
+  const with_ = file.stamp()
+  file.change((now) => now && { ...now, devices: now.devices.filter((one) => one.id !== "d_hers") })
+  expect(file.stamp()).not.toBe(with_)
+
+  // One that cannot be read changes nothing, the owner's file neither.
+  const guests = readFileSync(join(dir, "guests.json"), "utf8")
+  writeFileSync(join(dir, "guests.json"), "not a file")
+  expect(() => file.read()).toThrow()
+  expect(() => file.change((now) => now)).toThrow()
+  expect(readFileSync(join(dir, "identity.json"), "utf8")).toBe(alone)
+
+  // Joined anew, by this throne or an older one: what is left of hers is another machine's.
+  writeFileSync(join(dir, "guests.json"), guests)
+  writeFileSync(
+    join(dir, "identity.json"),
+    JSON.stringify(newIdentity("http://127.0.0.1:1", "home")),
+  )
+  expect([file.read()!.people, file.read()!.devices]).toEqual([undefined, []])
+
+  // A device that says whose it is has no place among the owner's.
+  writeFileSync(
+    join(dir, "identity.json"),
+    // Of another identity than her file's, so that only the one in this file counts.
+    JSON.stringify({
+      ...newIdentity("http://127.0.0.1:1", "home"),
+      devices: [device("d_stray", ann)],
+    }),
+  )
+  expect(file.read()!.devices).toEqual([])
+  file.change(() => undefined)
+  expect([existsSync(join(dir, "identity.json")), existsSync(join(dir, "guests.json"))]).toEqual([
+    false,
+    false,
+  ])
 })

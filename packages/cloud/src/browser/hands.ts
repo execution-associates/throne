@@ -28,6 +28,12 @@ export interface Hands {
   focus(ref: number): boolean
   /** Picks what a list offers by these words. */
   choose(ref: number, words: string): boolean
+  /** Where a plain link leads, for who may only read. */
+  leads(ref: number): string | null
+  // For where there is no real mouse and keyboard: a person's own Chrome (extension/).
+  press(ref: number): boolean
+  write(ref: number, text: string): boolean
+  enter(ref: number): boolean
   /** Where a person can type, for a phone to know when to show its keyboard. */
   fields(): Array<{ x: number; y: number; w: number; h: number; kind: string }>
   /** What the site keeps in the browser beside its cookies, and which site that is. */
@@ -98,7 +104,7 @@ export function hands(): Hands {
   }
   /** Of codes only those that nobody else is to have: a postcode is none. */
   const codes =
-    /passw|passcode|passphrase|\bpwd|\bpin\b|\botp|otp\b|totp|\bmfa|\b2fa|one.?time|(auth|login|sms|verif\w*|security|access|confirm\w*|backup|recovery|digit).{0,3}code|^code\b|\bcode$|card.?(num|no\b)|cvc|cvv|\bcsc\b|\bssn\b|social.?security|\biban\b/i
+    /passw|passcode|passphrase|\bpwd|\bpin\b|\botp|otp\b|totp|\bmfa|\b2fa|one.?time|(auth|login|sms|verif\w*|security|access|confirm\w*|backup|recovery|digit).{0,3}code|^code\b|\bcode$|card.?(num|no\b)|cvc|cvv|\bcsc\b|\bssn\b|social.?security|\biban\b|(credit|debit|bank).?card|kennwort|passwort|kreditkarte|karten.?(num|nr)|prüf(ziffer|nummer)|sicherheits.?(code|nummer)|mot de passe|carte (bancaire|bleue|de crédit|de paiement)|(num[ée]ro|n°) de (la )?carte|cryptogramme|code (de|du) (sécurité|vérification)|contraseña|\bclave\b|tarjeta|c[oó]digo (de|do) (seguridad|verificación|segurança|verificação)|senha\b|cart[aã]o (de|do) (crédito|débito)|número do cartão|(carta di (credito|debito))|numero (della )?carta|codice (di sicurezza|cvv)|wachtwoord|kaart.?nummer|credit.?kaart|beveiligings.?code|kort.?nummer|lösenord|adgangskode|numer karty|hasło|пароль|номер карты|код безопасности|カード番号|暗証番号|パスワード|卡号|信用卡|密码|安全码|카드 ?번호|비밀번호/i
   const others =
     /(post|zip|postal|area|country|promo\w*|coupon|discount|voucher|gift|dial\w*|region|state|product|item|source|colou?r|language|currency|qr|bar).{0,3}code/i
   const secret = (el: Element) => {
@@ -357,6 +363,56 @@ export function hands(): Hands {
     return true
   }
   const ready = () => document.readyState === "complete"
-  held.__throneHands = { read, know, ready, what, focus, choose, fields, kept, keep }
+  const leads = (ref: number) => {
+    const el = at(ref)
+    return el instanceof HTMLAnchorElement && !el.hasAttribute("download") ? el.href : null
+  }
+  const press = (ref: number) => {
+    const el = at(ref)
+    if (!(el instanceof HTMLElement)) return false
+    // A window that no person's press opened is stopped by Chrome: the link stays in this one.
+    if (el instanceof HTMLAnchorElement && el.target) el.target = "_self"
+    HTMLElement.prototype.click.call(el)
+    return true
+  }
+  const write = (ref: number, text: string) => {
+    if (!focus(ref)) return false
+    // As typed: pages that watch their fields hear of it.
+    const done = document.execCommand("insertText", false, text)
+    know(ref)
+    return done
+  }
+  const enter = (ref: number) => {
+    const el = at(ref) as HTMLInputElement | undefined
+    if (!el) return false
+    el.focus()
+    const of = {
+      key: "Enter",
+      code: "Enter",
+      keyCode: 13,
+      which: 13,
+      bubbles: true,
+      cancelable: true,
+    }
+    const go = el.dispatchEvent(new KeyboardEvent("keydown", of))
+    el.dispatchEvent(new KeyboardEvent("keyup", of))
+    if (go && tag(el) === "INPUT") el.form?.requestSubmit()
+    return true
+  }
+  held.__throneHands = {
+    leads,
+    press,
+    write,
+    enter,
+    read,
+    know,
+    ready,
+    what,
+    focus,
+    choose,
+    fields,
+    kept,
+    keep,
+  }
   return held.__throneHands
 }

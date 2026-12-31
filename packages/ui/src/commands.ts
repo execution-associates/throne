@@ -1,10 +1,12 @@
 // The app's requests, each a Command whose answer is a message. Reads put
 // what the server holds into the world; changes answer with a line for the
 // notice. Every one goes through client.ts.
+import { remember } from "./storage.ts"
 import { shownName } from "./domain/machineId.ts"
 import { lookAgain } from "./machines/follow.ts"
 import { tellOutcome } from "./machines/known.ts"
 import { machines, offers, setSaid, type Steady, steady } from "./machines/machines.ts"
+import { offerChrome } from "./browser/own.ts"
 import { askedHere, hearTrouble, offerShell, tryAgain } from "./linux/shell.ts"
 import { readOffers } from "./machines/offers.ts"
 import { Command, Component } from "effect/ui"
@@ -408,9 +410,12 @@ const ChatOrigin = {
   /** Whose chat that is (words.ts), should its id be another's by the time this is answered. */
   owner: Schema.optionalKey(Schema.String),
   restore: Schema.String,
+  /** It lets the agent act in the person's own Chrome as well. */
+  lets: Schema.optionalKey(Schema.Boolean),
 }
 interface Origin {
   readonly chat: string | null
+  readonly lets?: boolean | undefined
   readonly owner?: string | undefined
 }
 const nameOf = ({ owner }: Origin) => (owner === undefined ? {} : { owner })
@@ -440,7 +445,7 @@ const queueChat = async (
   restore: string,
   by: Steady = steady(),
 ) => {
-  const done = await client.queueToTerminal(terminal, text, by)
+  const done = await client.queueToTerminal(terminal, text, by, from.lets)
   return done.ok ? accepted(from, by) : refused(from, restore, `Not queued: ${done.reason}`, by)
 }
 
@@ -454,9 +459,9 @@ export const SendToTerminal = Command.make(
       ...ChatOrigin,
     },
   },
-  ({ terminal, text, chat, owner, restore, after }) =>
+  ({ terminal, text, chat, owner, restore, after, lets }) =>
     Effect.promise(async () => {
-      const from = { chat, owner }
+      const from = { chat, owner, lets }
       // The words are for this agent of this machine, whichever is in front by the time they go.
       const by = steady()
       // A new turn can start without changing herdr-core's working status.
@@ -466,7 +471,7 @@ export const SendToTerminal = Command.make(
         if (!latest.ok || latest.value.cursor !== after)
           return queueChat(terminal, text, from, restore, by)
       }
-      const done = await client.sendToTerminal(terminal, text, chat !== null, by)
+      const done = await client.sendToTerminal(terminal, text, chat !== null, by, lets)
       if (done.ok) {
         // Typed, but the Enter did not start a turn: the words sit in its prompt
         // unsent, and only its terminal shows them. Say so.
@@ -494,8 +499,8 @@ export const SendToTerminal = Command.make(
 export const QueueToTerminal = Command.make(
   "app/QueueToTerminal",
   { args: { terminal: Schema.String, text: Schema.String, ...ChatOrigin } },
-  ({ terminal, text, chat, owner, restore }) =>
-    Effect.promise(() => queueChat(terminal, text, { chat, owner }, restore)),
+  ({ terminal, text, chat, owner, restore, lets }) =>
+    Effect.promise(() => queueChat(terminal, text, { chat, owner, lets }, restore)),
 )
 
 /** Takes a queued message back; Edit puts its text in the chat's box, Remove drops it. */
@@ -951,11 +956,16 @@ export const AnswerAsk = Command.make(
       id: Schema.String,
       choice: Schema.NullOr(Schema.String),
       other: Schema.NullOr(Schema.String),
+      lets: Schema.optionalKey(Schema.Boolean),
     },
   },
-  ({ id, choice, other }) =>
+  ({ id, choice, other, lets }) =>
     Effect.promise(async () => {
-      const read = await client.answerAsk(id, choice !== null ? { choice } : { other: other ?? "" })
+      const read = await client.answerAsk(
+        id,
+        choice !== null ? { choice } : { other: other ?? "" },
+        lets,
+      )
       return read.ok
         ? AppMessage.SettledAsk({ ask: read.value })
         : AppMessage.FailedAsk({ ask: id, reason: read.reason })
@@ -974,9 +984,10 @@ export const AnswerAsks = Command.make(
           other: Schema.NullOr(Schema.String),
         }),
       ),
+      lets: Schema.optionalKey(Schema.Boolean),
     },
   },
-  ({ answers }) =>
+  ({ answers, lets }) =>
     Effect.promise(async () => {
       const read = await client.answerAsks(
         answers.map((one) =>
@@ -984,6 +995,7 @@ export const AnswerAsks = Command.make(
             ? { ask: one.ask, choice: one.choice }
             : { ask: one.ask, other: one.other ?? "" },
         ),
+        lets,
       )
       return read.ok
         ? AppMessage.SettledAsks({ asks: read.value })
@@ -1096,12 +1108,14 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
             if (fleet.news === undefined || machines()) {
               Queue.offerUnsafe(changes, fleet)
               offerShell()
+              offerChrome()
             } else
               void (can ??= learn()).then((all) => {
                 if (over) return
                 setSaid(all)
                 Queue.offerUnsafe(changes, fleet)
                 offerShell()
+                offerChrome()
               })
           }
           next.onerror = () => {
@@ -1466,6 +1480,17 @@ export const SaveAskMinimized = Command.make(
     Effect.promise(async () => {
       await request("PATCH", "/api/ui-state", { minimizedAsks: { [ask]: minimized } })
       return AppMessage.SavedAskMinimized({ ask })
+    }),
+)
+
+/** A chat's tick for the person's own Chrome, kept in this browser alone (now/OwnChromeLine.ts). */
+export const RememberOwnChrome = Command.make(
+  "app/RememberOwnChrome",
+  { args: { key: Schema.String, on: Schema.Boolean } },
+  ({ key, on }) =>
+    Effect.sync(() => {
+      remember(key, on ? "1" : "0")
+      return Component.noop
     }),
 )
 

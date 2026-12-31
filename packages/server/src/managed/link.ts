@@ -5,7 +5,10 @@ import { randomBytes } from "node:crypto"
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { closed, defaultTimes, type KeyPair, toBase64url, tokenHash } from "@throne/link"
-import { type Device, type Identity, IdentityFile, isSame, keysOf } from "./identity.ts"
+import { snapshot } from "./owner.ts"
+import { invitationFor, wait } from "./guests.ts"
+import { type Device, type Identity, IdentityFile, isSame, keysOf, whose } from "./identity.ts"
+import { personRule } from "../people.ts"
 import { policyLines } from "./policy.ts"
 import { RelayLink } from "./relay.ts"
 import { admit, pair } from "./pairing.ts"
@@ -57,7 +60,50 @@ export class ManagedLink {
   private told = 0
   private inviting = false
   private telling: ReturnType<typeof setTimeout> | undefined
+  private syncAfter = 0
+  private syncing = false
+  private guestNotice: string | undefined
+  private async syncGuests(identity: Identity) {
+    if (this.syncing || (!identity.sharing && !identity.people?.length && !this.syncAfter)) return
+    this.syncing = true
+    const guests = snapshot(identity)
+    const previous = this.guestNotice
+    this.guestNotice =
+      previous ??
+      "Waiting for the site to confirm the list. Refresh to check before sending a link."
+    this.syncAfter = Date.now() + 15000
+    try {
+      const result = await fetch(`${identity.site}/api/link/machine/guests`, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          authorization: `Bearer ${identity.machine}.${identity.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ guests }),
+      })
+      this.guestNotice = result.ok
+        ? undefined
+        : result.status === 429
+          ? "The site’s invitation limit has been reached. Cancel the invitation or try again tomorrow."
+          : "The site did not confirm the list. Check that sharing is enabled there and refresh."
+      if (result.ok) this.syncAfter = identity.sharing || guests.length ? Date.now() + 60000 : 0
+      await result.body?.cancel()
+    } catch {
+      this.guestNotice = "The site could not be reached. This machine will try again."
+    } finally {
+      this.syncing = false
+      if (this.identity !== identity) {
+        this.syncAfter = 1
+        this.guestNotice = "The list changed. Refresh to check that the site has it."
+      }
+    }
+  }
   private askedGone = 0
+  /** Who is let in as throne has yet to write it down. */
+  private unsaid: Identity | "none" | undefined
+  private lists = 0
   private stopped = false
   private readonly writer = thisProcess()
 
@@ -74,10 +120,13 @@ export class ManagedLink {
     this.trust = this.trustOf()
     this.publish()
     this.look()
+    // Also a machine that left its site while throne was down: whoever was let in is so no more.
+    this.sayIfGone()
     this.timers = [
       setInterval(() => this.look(), 500),
       setInterval(() => {
         for (const session of this.sessions.values()) session.tick()
+        if (this.identity && Date.now() >= this.syncAfter) void this.syncGuests(this.identity)
         if (this.relay?.connected && Date.now() - this.askedGone >= goneMs) void this.letGo()
       }, 1000),
     ]
@@ -92,24 +141,31 @@ export class ManagedLink {
   }
 
   private look() {
+    const owed = this.unsaid
+    if (owed !== undefined) this.say(owed === "none" ? undefined : owed)
     const stamp = this.file.stamp()
     if (stamp === this.stamp) return
     this.stamp = stamp
     let next: Identity | undefined
     try {
       next = this.file.read()
+      this.say(next)
     } catch (error) {
       // One that cannot be read lets nobody in.
       console.error(`throne: ${error instanceof Error ? error.message : "no identity"}`)
     }
     const before = this.identity
     this.identity = next
+    if (next && (next.sharing || before?.sharing || before?.people?.length || next.people?.length))
+      void this.syncGuests(next)
     if (before && next && isSame(before, next)) {
-      const kept = new Set(next.devices.map((one) => one.key))
       this.tickets.keep(new Set(next.devices.map((one) => one.id)))
       for (const session of this.sessions.values()) {
         if (!session.device) continue
-        if (!kept.has(session.device.key)) session.end("revoked")
+        const now = next.devices.find((one) => one.key === session.device!.key)
+        // Also where it became another's: whom it asks for is said as it opens.
+        if (!now || now.person !== session.device.person || !whose(next, now))
+          session.end("revoked")
         else if (next.appsOnly && session.device.kind) session.end("apps-only")
       }
       this.relay?.now()
@@ -120,6 +176,29 @@ export class ManagedLink {
     this.keys = next && keysOf(next)
     this.relay = next && this.dial(next)
     this.tell()
+  }
+
+  /**
+   * Who is let in beside the owner, for whom throne counts what they start. Never said of a file that
+   * cannot be read, which would make all of theirs the owner's for good.
+   */
+  private say(identity: Identity | undefined) {
+    const others = (identity?.people ?? []).filter(({ id }) => personRule.test(id))
+    this.unsaid = undefined
+    const list = ++this.lists
+    this.deps.letIn(others).catch((error: unknown) => {
+      // Said again at the next look, unless something newer was said meanwhile.
+      if (list === this.lists) this.unsaid = identity ?? "none"
+      console.error(`throne: who is let in was not written down: ${String(error)}`)
+    })
+  }
+
+  private sayIfGone() {
+    try {
+      if (this.file.read() === undefined) this.say(undefined)
+    } catch {
+      // look() has said that it cannot be read.
+    }
   }
 
   /**
@@ -201,6 +280,7 @@ export class ManagedLink {
       this.look()
       return this.identity?.devices ?? []
     },
+    whose: (device) => this.identity && whose(this.identity, device),
     appsOnly: () => this.identity?.appsOnly === true,
     tickets: this.tickets,
     first: ({ id, first }, ticket) => {
@@ -218,7 +298,7 @@ export class ManagedLink {
       })
       return spent ? { device: id, started: first.at, active: first.at } : undefined
     },
-    assistant: ({ key, name, level }) => {
+    assistant: ({ key, name, level, person }) => {
       const { identity } = this
       if (!identity) throw new Error("this machine is on no site")
       const device: Device = {
@@ -228,9 +308,36 @@ export class ManagedLink {
         addedAt: Date.now(),
         kind: "assistant",
         level,
+        ...(person === undefined ? {} : { person }),
       }
       this.file.admit(identity, identity, device)
       return device
+    },
+    guestStatus: () => this.guestNotice,
+    current: () => {
+      this.look()
+      return this.identity
+    },
+    change: (apply) => {
+      this.file.change((now) => {
+        if (!now) throw new Error()
+        return apply(now)
+      })
+      this.look()
+    },
+    invited: () => {
+      this.look()
+      const now = (this.deps.now ?? Date.now)()
+      return (
+        this.identity?.sharing === true &&
+        (this.identity.invitations ?? []).some((one) => one.until > now)
+      )
+    },
+    invitation: (mac, binding) =>
+      this.identity && invitationFor(this.identity, mac, binding, (this.deps.now ?? Date.now)()),
+    waits: (invitation, asked) => {
+      this.file.change((now) => now && wait(now, invitation, asked, (this.deps.now ?? Date.now)()))
+      this.look()
     },
     invite: (screen, signal) => {
       const { identity, keys } = this

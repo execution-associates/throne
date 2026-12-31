@@ -9,10 +9,11 @@ import { run as bot } from "./bot.ts"
 import { run as library } from "./library.ts"
 import { run as pins } from "./pins.ts"
 import { run as jobs } from "./jobs.ts"
+import { run as people } from "./people.ts"
 import { run as link } from "./link.ts"
 import { run as cloudMachine } from "./cloud.ts"
 import { run as bothWays } from "./both-ways.ts"
-import { run as linkBrowser } from "./link-browser.ts"
+import { run as linkBrowser, sharedMachine } from "./link-browser.ts"
 import { run as machinesTogether } from "./machines.ts"
 import { run as log } from "./log.ts"
 import { run as mcpEvents } from "./mcp-events.ts"
@@ -40,6 +41,11 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
     await Bun.$`bun run build:open`.cwd(resolve(import.meta.dir, "../../.."))
   }, 180_000)
 
+  test(
+    "sharing a machine with a second browser and passkey",
+    () => journey("sharing", sharedMachine),
+    180_000,
+  )
   // The longest first: they run side by side, and one begun late would be waited for alone.
   test(
     "a webhook reaches a bot across a crash, a Claude project and a Duet channel, and an MCP event an agent, each once",
@@ -115,6 +121,11 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
     "a cloud machine opens by itself beside a person's own, is answered there, and locks",
     () => journey("cloud", cloudMachine),
     200_000,
+  )
+  test(
+    "a second person has an agent, its push and their name on the answer, until they are taken off",
+    () => journey("people", people),
+    120_000,
   )
   test(
     "an app let in at the shell works over a relay that reads nothing, until the shell takes it away",

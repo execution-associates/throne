@@ -413,6 +413,7 @@ export class Core implements SdkAgents {
     }
     this.agents.set(agent.address, agent)
     await this.keep(agent)
+    await this.turns.told(session)
     this.moved()
     if (first.trim() !== "") await this.turns.say(session, first)
     return { address: agent.address }
@@ -456,6 +457,7 @@ export class Core implements SdkAgents {
     delete agent.labels[unmaskedLabel]
     this.agents.set(agent.address, agent)
     await this.keep(agent)
+    await this.turns.told(session)
     this.moved()
     return { address: agent.address }
   }

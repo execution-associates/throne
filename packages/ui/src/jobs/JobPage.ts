@@ -79,6 +79,7 @@ import {
   mainFile,
   tabOf,
   triggerLine,
+  waitReason,
 } from "./spec.ts"
 
 const AddKind = Schema.Literals(["schedule", "webhook", "event"])
@@ -1121,7 +1122,7 @@ export const JobPage = Html.component({
           ? `failed ${elapsed(Math.max(0, now - (last.ended_at ?? last.started_at)))} ago`
           : last.status === "succeeded"
             ? `ok ${elapsed(Math.max(0, now - (last.ended_at ?? last.started_at)))} ago`
-            : last.status
+            : (waitReason(last) ?? last.status)
 
     // ---- Overview -------------------------------------------------------------------
 

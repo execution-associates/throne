@@ -37,6 +37,8 @@ export interface AskOption {
   readonly label: string
   /** A link pressing the option opens (sms:, tel:, mailto:, https:), as it answers the ask. */
   readonly url?: string
+  /** In the cloud: pressing it lets the agent act in the person's own Chrome, where the page says so. */
+  readonly grants?: boolean
 }
 
 /** Who asked: an agent's terminal (`t7`), or an MCP caller (no address). */
@@ -55,7 +57,12 @@ export interface NewAsk {
   readonly question: string
   readonly why?: string | undefined
   readonly options?:
-    | ReadonlyArray<{ readonly id?: string; readonly label: string; readonly url?: string }>
+    | ReadonlyArray<{
+        readonly id?: string
+        readonly label: string
+        readonly url?: string
+        readonly grants?: boolean
+      }>
     | undefined
   readonly allow_other?: boolean | undefined
   readonly blocking?: boolean | undefined
@@ -174,6 +181,8 @@ interface Answer {
   readonly url?: string
   readonly text?: string
   readonly at: number
+  /** Who gave it (`AgentAsksOptions.signed`). */
+  readonly by?: string
 }
 
 /** An ask as the agent reads it. */
@@ -228,7 +237,13 @@ export interface AgentAskView {
   readonly blocking?: boolean
   /** Throne's own notice: shown as an alert, with no answer to give. */
   readonly alert?: boolean
-  readonly answer?: { readonly choice?: string; readonly label?: string; readonly other?: string }
+  readonly answer?: {
+    readonly choice?: string
+    readonly label?: string
+    readonly other?: string
+    /** Who gave it, on a machine that more than one person uses. */
+    readonly by?: string
+  }
   /** One question of a dialog of several, answered together. */
   readonly group?: AskGroup
 }
@@ -324,6 +339,8 @@ const iso = (ms: number | null | undefined): string | null =>
   ms === null || ms === undefined ? null : new Date(ms).toISOString()
 
 export interface AgentAsksOptions {
+  /** The name of who answers now, where there is somebody to tell them from (people.ts). */
+  readonly signed?: () => string | undefined
   readonly terminals?: () => ReadonlyArray<Terminal>
   readonly now?: () => number
   /** How long a dismissal can be undone before the agent hears of it. */
@@ -426,6 +443,7 @@ export class AgentAsks {
               ...(answer.choice !== undefined ? { choice: answer.choice } : {}),
               ...(answer.label !== undefined ? { label: answer.label } : {}),
               ...(answer.text !== undefined ? { other: answer.text } : {}),
+              ...(answer.by !== undefined ? { by: answer.by } : {}),
             },
           }
         : {}),
@@ -448,7 +466,14 @@ export class AgentAsks {
       state,
       question: row.question,
       choice: state === "answered" ? (answer?.choice ?? null) : null,
-      text: state === "answered" ? (answer?.label ?? answer?.text ?? null) : null,
+      // Words somebody typed go by their name, where there is somebody to tell them from.
+      text:
+        state === "answered"
+          ? (answer?.label ??
+            (answer?.text !== undefined && answer.by !== undefined
+              ? `${answer.by}: ${answer.text}`
+              : (answer?.text ?? null)))
+          : null,
       ...(state === "answered" && answer?.url ? { url: answer.url } : {}),
       answered_at: state === "answered" ? iso(answer?.at) : null,
       created_at: iso(row.created_ms) as string,
@@ -710,10 +735,11 @@ export class AgentAsks {
       const asked = one.id === undefined ? "" : clean(String(one.id), 64)
       const id = asked !== "" && !taken.has(asked) ? asked : optionId(label, index, taken)
       taken.add(id)
-      if (one.url === undefined || one.url === "") return { id, label }
+      const whole = { id, label, ...(one.grants === undefined ? {} : { grants: one.grants }) }
+      if (one.url === undefined || one.url === "") return whole
       const url = askUrlOf(String(one.url))
       if (!url.ok) throw new AskError(`option ${index + 1}: ${url.reason}`)
-      return { id, label, url: url.url }
+      return { ...whole, url: url.url }
     })
     const allowOther = !alert && (input.allow_other ?? true)
     if (options.length === 0 && !allowOther && input.terminal_only !== true && !alert) {
@@ -1002,6 +1028,11 @@ export class AgentAsks {
 
   // ---- the person's side
 
+  private signed<A>(answer: A): A & { by?: string } {
+    const by = this.options.signed?.()
+    return by === undefined ? (answer as A & { by?: string }) : { ...answer, by }
+  }
+
   /** Refuses an answer that whoever gives it now may not, where the deed is done. */
   private async mayAnswer(ask: string, choice: string | undefined): Promise<void> {
     const why = await this.options.refused?.(ask, choice)
@@ -1031,7 +1062,7 @@ export class AgentAsks {
       await this.db.run(
         `UPDATE agent_asks SET state = 'answered', answer = ?, closed_ms = ?, updated_ms = ?, revision = revision + 1,
            settle_seq = ${NEXT_SEQ} WHERE id = ? AND state = 'open'`,
-        JSON.stringify(answer),
+        JSON.stringify(this.signed(answer)),
         now,
         now,
         id,
@@ -1093,7 +1124,7 @@ export class AgentAsks {
         const done = await this.db.run(
           `UPDATE agent_asks SET state = 'answered', answer = ?, closed_ms = ?, updated_ms = ?, revision = revision + 1,
              settle_seq = ${NEXT_SEQ} WHERE id = ? AND state = 'open'`,
-          JSON.stringify(one.answer),
+          JSON.stringify(this.signed(one.answer)),
           now,
           now,
           one.id,

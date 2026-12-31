@@ -16,6 +16,7 @@ import { foreign } from "../settings.ts"
 import { type CheckCall, checkMs } from "../../../server/src/jobs/hook-check.ts"
 import type { Modules } from "./modules.ts"
 import type { PartEnv, PartSdk } from "./part.ts"
+import { type BoxFile, boxOf } from "../box/box.ts"
 
 /** The library, Effect and what starts a script: each module's code, and what it needs of the others. */
 interface Kit {
@@ -176,6 +177,119 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
   /** Why agents and jobs may start no agent now; null when they may, and then it is counted. */
   async mayAgent(): Promise<Refusal | null> {
     return this.guard.mayAgent()
+  }
+
+  // ---- the container of a run (box/box.ts) ----------------------------------------------------
+
+  /** Why a run that runs programs may not begin now, where it is worth waiting for. */
+  async mayBox(): Promise<Refusal | null> {
+    return this.env.BOXES ? this.guard.mayBox() : null
+  }
+  private box(run: string) {
+    const { BOXES } = this.env
+    if (!BOXES) throw new Error("this throne has no containers for programs")
+    // The machine names a run; whose it is, is said here.
+    if (!/^[\w.-]{1,200}$/.test(run)) throw new Error("that is no run")
+    return BOXES.getByName(boxOf(this.ctx.props.machine, run))
+  }
+  /** Has one there for this run; `no`: why not, `soon` when it is worth asking again in a moment. */
+  async boxOpen(run: string): Promise<{ no: Refusal | null; isNew: boolean }> {
+    const there = await this.box(run).there()
+    if (there) return { no: null, isNew: there === "new" }
+    for (let failed = false; ;) {
+      try {
+        const begun = await this.boxBegun(run)
+        if (begun) return begun
+      } catch (error) {
+        // Cloudflare fails to begin one now and then, above all just after a deploy: another is tried once.
+        if (failed) throw error
+        failed = true
+        await new Promise((done) => setTimeout(done, 2000))
+      }
+    }
+  }
+  /** Undefined where the one that was on the books is over: it is asked for anew. */
+  private async boxBegun(run: string): Promise<{ no: Refusal | null; isNew: boolean } | undefined> {
+    const { guard } = this
+    let terms
+    try {
+      terms = await guard.boxOpens(run)
+    } catch {
+      return {
+        no: {
+          limit: "container_minutes",
+          why: "Throne could not ask how long programs may run here, so none was started. Try again in a minute.",
+          until: null,
+        },
+        isNew: false,
+      }
+    }
+    if (!("id" in terms)) return { no: terms, isNew: false }
+    // A lost reply may mean the container is running. Only its object or the guard's
+    // reconciliation may release that reservation. A retry reuses the same id.
+    const how = await this.box(run).open(this.ctx.props.machine, terms)
+    if (how === "again") return undefined
+    if (how !== "no") return { no: null, isNew: how === "new" }
+    return {
+      no: {
+        limit: "container_minutes",
+        why: "The programs of this run were ended before they began.",
+        until: null,
+      },
+      isNew: false,
+    }
+  }
+  // What goes in and what comes out passes here, and is read by the machine alone (box/box.ts).
+  async boxHas(run: string, id: string): Promise<boolean> {
+    return this.box(run).has(id)
+  }
+  boxPut(run: string, path: string, from: ReadableStream<Uint8Array>): Promise<void> {
+    return this.box(run).put(path, from)
+  }
+  /** The job's own files are in it now. */
+  async boxFilled(run: string): Promise<void> {
+    await this.box(run).filled()
+  }
+  boxStart(
+    run: string,
+    id: string,
+    turn: string,
+    anew: boolean,
+    asked: ReadableStream<Uint8Array>,
+  ): Promise<"started" | "lost" | "stopped" | { readonly why: string }> {
+    return this.box(run).start(id, turn, anew, asked)
+  }
+  boxFollow(
+    run: string,
+    id: string,
+    out: number,
+    err: number,
+  ): Promise<ReadableStream<Uint8Array>> {
+    return this.box(run).follow(id, out, err)
+  }
+  boxKill(run: string, id: string, turn: string, there: boolean): Promise<void> {
+    return this.box(run).kill(id, turn, there)
+  }
+  boxFiles(run: string, path: string, most: number): Promise<ReadableStream<Uint8Array>> {
+    return this.box(run).files(path, most)
+  }
+  boxGet(run: string, file: BoxFile): Promise<ReadableStream<Uint8Array>> {
+    return this.box(run).get(file)
+  }
+  /** Its script waits for what goes on in it. */
+  boxStays(run: string): Promise<void> {
+    return this.box(run).stays()
+  }
+  /** Why it is over; null while it is there. */
+  async boxWhy(run: string): Promise<string | null> {
+    return this.box(run).why()
+  }
+  boxFail(run: string, why: string): Promise<void> {
+    return this.box(run).endThis(why)
+  }
+  /** Its container goes, by the guard's books, and with `whole` all that is kept of the run beside it. */
+  async boxEnd(run: string, whole: boolean): Promise<void> {
+    if (this.env.BOXES) await this.guard.boxOver(run, whole)
   }
 
   /**

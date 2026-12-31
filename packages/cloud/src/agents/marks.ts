@@ -11,7 +11,7 @@ const breaks = /\r\n?|[\n\v\f\u0085\u2028\u2029]/g
 export const oneBreak = (text: string): string => text.replace(breaks, "\n")
 
 /** Letters of other scripts that look as those of the marks' words do. */
-const looks: Readonly<Record<string, string>> = Object.fromEntries(
+export const looks: Readonly<Record<string, string>> = Object.fromEntries(
   Object.entries({
     a: "аɑα",
     b: "ЬвƄ",

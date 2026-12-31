@@ -1,0 +1,14 @@
+#!/bin/sh
+# The container's own first program. What a program here asks of the web goes through throne's handler
+# (src/box/net.ts), which answers HTTPS with a certificate of its own, made as this one starts: every
+# tool here is told to trust it. Then it only stays, and takes in the processes that nobody waits for.
+own=/etc/cloudflare/certs/cloudflare-containers-ca.crt
+n=0
+while [ ! -s "$own" ] && [ $n -lt 100 ]; do
+  sleep 0.1
+  n=$((n + 1))
+done
+[ -s "$own" ] && cat "$own" >> /etc/ssl/certs/ca-certificates.crt
+mkdir -p /run/throne
+: > /run/throne/ready
+exec tini -s -- sleep infinity

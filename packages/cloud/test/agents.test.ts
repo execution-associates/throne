@@ -539,6 +539,75 @@ test("a provider's page of HTML is no word for the person", async () => {
   await ownAccount(ann)
 }, 60_000)
 
+test("a shorter answer needs a fresh hold, and says when it hit that limit", async () => {
+  const before = meter.asked.length
+  const sent = requests.length
+  const reason = "There is too little left."
+  script("fit the balance", [{ truncated: true, say: "The beginning" }])
+  // Enough for 512 tokens at this model's price, with half a token to spare.
+  meter.may = (ask) =>
+    ask.shortened ? null : { left: ask.most! - ((ask.max_tokens - 512.5) * 50) / 1e6, reason }
+  try {
+    const address = await start(ann, "fit the balance", { model: "model-large" })
+    await stands(ann, address, "done")
+    expect(await said(ann, address)).toContain("cut short to fit your remaining model credit")
+    const [full, held] = meter.asked.slice(before)
+    expect(full).toMatchObject({ shortens: true, max_tokens: 8000 })
+    expect(held).toMatchObject({ id: full!.id, shortens: true, shortened: true, max_tokens: 512 })
+    expect(held!.most).toBeCloseTo(full!.most! - ((8000 - 512) * 50) / 1e6, 10)
+    expect(requests.slice(sent).map((one) => one.body.max_tokens)).toEqual([512])
+    await until(async () => meter.spent.some((one) => one.id === held!.id))
+    expect(meter.spent.find((one) => one.id === held!.id)).toMatchObject(held!)
+    // Somebody else took part of the balance before the second hold. No third try.
+    meter.may = (ask) => ({
+      left: ask.most! - ((ask.max_tokens - (ask.shortened ? 300 : 512)) * 50) / 1e6,
+      reason,
+    })
+    await stands(ann, await start(ann, "lost the race", { model: "model-large" }), "error")
+    expect(meter.asked.length - before).toBe(4)
+    meter.may = (ask) => ({ left: ask.most! - ((ask.max_tokens - 255.5) * 50) / 1e6, reason })
+    await stands(ann, await start(ann, "below the minimum", { model: "model-large" }), "error")
+    expect(meter.asked.length - before).toBe(5)
+    expect(requests.length - sent).toBe(1)
+  } finally {
+    meter.may = null
+  }
+}, 60_000)
+
+test("exhausted included credit files one Inbox alert until credit returns", async () => {
+  const who = as("account-credit-1", true)
+  const alerts = async () =>
+    (await who.ask("GET", "/api/agent-asks?state=open")).body.asks.filter(
+      (one: any) => one.alert && one.state === "open",
+    )
+  const reason = "The included model use is used up. It renews next month."
+  const denied = async () => stands(who, await start(who, "try the included model"), "error")
+  try {
+    meter.no = { closed: "This machine is off." }
+    await denied()
+    meter.no = { left: 0.00001, reason: "Too little for this model." }
+    await denied()
+    expect(await alerts()).toHaveLength(0)
+    meter.no = { left: 0, reason }
+    await Promise.all([denied(), denied()])
+    const open = await alerts()
+    expect(open).toMatchObject([{ question: reason, why: wayOn }])
+    expect((await who.ask("POST", `/api/agent-asks/${open[0].id}/drop`, {})).status).toBe(200)
+    await denied()
+    expect(await alerts()).toHaveLength(0)
+    meter.no = null
+    await stands(who, await start(who, "credit restored"), "done")
+    meter.no = "Your credit is used up."
+    await denied()
+    expect(await alerts()).toMatchObject([{ question: meter.no }])
+    meter.no = null
+    await stands(who, await start(who, "renewed again"), "done")
+    expect(await alerts()).toHaveLength(0)
+  } finally {
+    meter.no = null
+  }
+}, 60_000)
+
 test("what the meter refuses is not asked of the model, and the agent says why", async () => {
   meter.no = "Your credit is used up."
   const before = requests.length

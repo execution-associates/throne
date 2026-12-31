@@ -34,6 +34,10 @@ function far(hook: (message: Message) => unknown = () => undefined) {
     browses: async (): Promise<string | null> => null,
     browsed: async (id: string, ms: number, over: boolean) => (counted.push([id, ms, over]), null),
     browserBack: async () => {},
+    /** The count of the numbers on pages, which is the guard's. */
+    count: 1,
+    pageNumber: async () => guard.count,
+    tookNumbers: async (next: number) => void (guard.count = Math.max(guard.count, next)),
     /** As guard.ts answers of the day's requests; `spent` is why there are no more. */
     browserAsked: async (
       requests: number,
@@ -79,7 +83,12 @@ function far(hook: (message: Message) => unknown = () => undefined) {
         const [, hand] = /__throneHands\.(\w+)\(/.exec(params.expression) ?? []
         const url = page?.url ?? ""
         const value = {
-          read: { at: url, text: `PAGE ${url}` },
+          // Seven things on each page, which are given numbers from where it was told to.
+          read: {
+            at: url,
+            text: `PAGE ${url}`,
+            next: Number(/\.read\(\w+,(\d+)\)/.exec(params.expression)?.[1]) + 7,
+          },
           kept: { origin: new URL(url || "about:blank").origin, items: [] },
           fields: [],
         }[hand ?? ""]
@@ -133,6 +142,7 @@ function far(hook: (message: Message) => unknown = () => undefined) {
         put: (key: string, value: unknown) => void kv.set(key, value),
         delete: (key: string) => kv.delete(key),
       },
+      getAlarm: async () => alarm.at,
       setAlarm: async (at: number) => void (alarm.at = at),
       deleteAlarm: async () => void (alarm.at = null),
       deleteAll: async () => kv.clear(),
@@ -221,6 +231,17 @@ test("what the person began is not finished once they gave it back", async () =>
   view.say({ done: true })
   await Bun.sleep(300)
   expect(at(it)).toEqual(["https://shop.example/"])
+})
+
+test("the numbers on its pages are of the one count that the person's own Chrome takes them from", async () => {
+  const it = far()
+  // Pages were read in their Chrome before.
+  it.guard.count = 500
+  await it.browser.go("a", "https://a.example")
+  expect(it.sent.map((one) => String(one.params?.expression))).toContain(
+    "__throneHands.read(false,500)",
+  )
+  expect(it.guard.count).toBe(507)
 })
 
 test("the next agent has a page of its own in the browser that is open", async () => {
@@ -524,6 +545,10 @@ test("a wall is told as one, and a page that only speaks of robots is not", () =
     "Robot or human?\nPress & Hold to confirm you are a human",
   ])
     expect(wall("https://shop.example/", text)).toContain("press its check themselves")
+  // Where their own Chrome can be had, that is said too, and only there.
+  const blocks = "You've been blocked by network security."
+  expect(wall("https://www.reddit.com/", blocks, true)).toContain("browser_open with own true")
+  expect(wall("https://www.reddit.com/", blocks)).not.toContain("own true")
   const blocked = wall("https://www.reddit.com/", "You've been blocked by network security.")
   expect(blocked).toContain("turns this browser away")
   expect(blocked).not.toContain("Take over")
@@ -565,4 +590,114 @@ test("a site that keeps much pushes out no other's sign-in", () => {
   expect(kept.storage["https://bank.co.uk"]).toEqual([["token", "tok"]])
   // As it is sealed it fits into one row.
   expect((Buffer.byteLength(JSON.stringify(kept)) * 4) / 3).toBeLessThan(2_000_000)
+})
+
+const attachment = (sessionId: string, waitingForDebugger = true) => ({
+  method: "Target.attachedToTarget",
+  params: {
+    sessionId,
+    waitingForDebugger,
+    targetInfo: { targetId: "shared", type: "shared_worker" },
+  },
+})
+
+test("both worker sessions wait for the same network rules before either can resume", async () => {
+  const gate = Promise.withResolvers<void>()
+  const it = far(({ method }) => (method === "Fetch.enable" ? gate.promise : undefined))
+  await it.browser.go("a", "https://shop.example.org/")
+  it.emit(attachment("one"))
+  it.emit(attachment("two"))
+  const running = () => it.sent.filter((one) => one.method === "Runtime.runIfWaitingForDebugger")
+  await comes(() => it.sent.some((one) => one.method === "Fetch.enable"))
+  expect(running()).toHaveLength(0)
+  gate.resolve()
+  await comes(() => running().length === 2)
+  expect(running().map((one) => one.sessionId)).toEqual(["one", "two"])
+  const first = it.sent.indexOf(running()[0]!)
+  expect(
+    it.sent
+      .slice(0, first)
+      .filter((one) => one.sessionId === "one")
+      .map((one) => one.method),
+  ).toEqual(["Network.enable", "Fetch.enable", "Network.setBlockedURLs", "Target.setAutoAttach"])
+})
+
+test("a worker which did not pause or cannot be protected closes the browser without a resume", async () => {
+  for (const failure of [
+    "unpaused",
+    "Network.enable",
+    "Fetch.enable",
+    "Network.setBlockedURLs",
+    "Target.setAutoAttach",
+  ]) {
+    const it = far(({ method, sessionId }) =>
+      method === failure && sessionId === "worker"
+        ? { error: { message: "unavailable" } }
+        : undefined,
+    )
+    await it.browser.go("a", "https://shop.example.org/")
+    it.emit(attachment("worker", failure !== "unpaused"))
+    await comes(() => it.run.closeSession.mock.calls.length > 0)
+    expect(it.run.closeSession).toHaveBeenCalledTimes(1)
+    expect(it.sent.some((one) => one.method === "Runtime.runIfWaitingForDebugger")).toBe(false)
+  }
+})
+
+test("a service worker needs browser interception before its renderer can answer Network", async () => {
+  const interception = Promise.withResolvers<void>()
+  const renderer = Promise.withResolvers<unknown>()
+  const it = far(({ method }) => {
+    if (method === "Fetch.enable") return interception.promise
+    if (method === "Network.enable") return renderer.promise
+  })
+  await it.browser.go("a", "https://shop.example.org/")
+  const service = attachment("service")
+  service.params.targetInfo.type = "service_worker"
+  it.emit(service)
+  const running = () => it.sent.some((one) => one.method === "Runtime.runIfWaitingForDebugger")
+  await comes(() => it.sent.some((one) => one.method === "Fetch.enable"))
+  expect(running()).toBe(false)
+  interception.resolve()
+  await comes(running)
+  expect(running()).toBe(true)
+  renderer.resolve({ error: { message: "network unavailable" } })
+  await comes(() => it.run.closeSession.mock.calls.length > 0)
+  expect(it.run.closeSession).toHaveBeenCalledTimes(1)
+})
+
+test("a press reads the new window even when Chrome takes longer to protect it than the old page takes to settle", async () => {
+  const renderer = Promise.withResolvers<void>()
+  const it = far(async ({ method, params, sessionId }) => {
+    if (method === "Runtime.evaluate" && params.expression.includes("__throneHands.what("))
+      return { result: { result: { value: { at: "https://shop.example/", x: 20, y: 30 } } } }
+    if (method === "Input.dispatchMouseEvent" && params.type === "mouseReleased") {
+      it.pages.set("popup", { url: "https://shop.example/hidden", session: "inside" })
+      const targetInfo = { type: "page", targetId: "popup" }
+      it.emit({ method: "Target.targetCreated", params: { targetInfo } })
+      it.emit({
+        method: "Target.attachedToTarget",
+        params: { targetInfo, sessionId: "protection", waitingForDebugger: true },
+      })
+    }
+    if (sessionId !== "protection") return
+    if (method === "Fetch.enable") await Bun.sleep(1000)
+    // A paused popup has no renderer to answer these commands until the browser releases it.
+    if (method.startsWith("Network.")) await renderer.promise
+    if (method === "Runtime.runIfWaitingForDebugger") renderer.resolve()
+  })
+  await it.browser.go("a", "https://shop.example/")
+  expect(await it.browser.press("a", 1)).toEqual({ page: "PAGE https://shop.example/hidden" })
+  expect(it.sent.some((one) => one.method === "Runtime.runIfWaitingForDebugger")).toBe(true)
+})
+
+test("a shutdown during a network stop leaves only one closure to retry", async () => {
+  const it = far()
+  await it.browser.go("a", "https://shop.example/")
+  it.run.closeSession.mockImplementation(async () => {
+    throw new Error("offline")
+  })
+  it.emit({ method: "Network.webSocketCreated", params: { url: "wss://throne.example/socket" } })
+  await it.browser.shut()
+  await comes(() => it.kv.has("left"))
+  expect(it.kv.get("left")).toHaveLength(1)
 })

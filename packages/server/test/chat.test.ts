@@ -4,6 +4,7 @@ import { tmpdir, userInfo } from "node:os"
 import { join } from "node:path"
 import { reach, spawnChannel } from "../../chat/e2e/test/spawn.ts"
 import { AdminUnknown, Chat } from "../src/chat.ts"
+import { fromDoor } from "../src/people.ts"
 import type { Db } from "@throne/chat-server/pg"
 import { memoryStore } from "../src/store.ts"
 import { until } from "./until.ts"
@@ -192,4 +193,69 @@ test("a bot deleted from throne's database takes its grants with it, as chat's c
   expect(await db.get("SELECT 1 FROM chat_grants")).toBeDefined()
   await chat.store.deleteBot("jess")
   expect(await db.get("SELECT 1 FROM chat_grants")).toBeUndefined()
+})
+
+test("somebody removed talks to no bot from now on, and a bot's open question to them becomes the owner's", async () => {
+  const { db, chat } = await throne()
+  await chat.inbox("jess")
+  const ann = { id: "a".repeat(20), name: "Ann", owner: false }
+  const sent = await fromDoor(ann, () =>
+    call(chat, "POST", "/bots/jess/messages", { text: "tide?", client_id: "one" }),
+  )
+  expect(sent.status).toBe(202)
+  const hers = await chat.personFor(ann)
+  const bot = await chat.store.botByName("jess")
+  // Asked of her as of an owner: of anybody else a bot asks only with their message's token.
+  await chat.store.grant(hers, "jess", true)
+  const asked = await chat.store.ask(bot.id, {
+    question: "Ship it?",
+    options: [{ id: "yes", label: "Yes" }],
+    to: hers,
+  })
+  await chat.store.grant(hers, "jess", false)
+  expect(asked.to.person_id).toBe(hers)
+  const owner = await chat.adminPersonId()
+  expect(await chat.store.listAsks(owner, "open")).toEqual([])
+
+  await chat.removePerson(ann.id)
+  await chat.removePerson(ann.id)
+  expect((await chat.store.listAsks(owner, "open")).map((one) => one.id)).toEqual([asked.ask_id])
+  expect(await db.all("SELECT 1 FROM chat_grants WHERE person_id = ?", hers)).toEqual([])
+  expect(
+    await db.all(
+      "SELECT 1 FROM chat_bot_events WHERE person_id = ? AND state IN ('queued', 'claimed')",
+      hers,
+    ),
+  ).toEqual([])
+  // The bot hears the answer of whoever gives it now.
+  expect((await call(chat, "POST", `/asks/${asked.ask_id}/answer`, { choice: "yes" })).status).toBe(
+    200,
+  )
+})
+
+test("a bot is told that somebody let in may direct it, under their own name and never as its owner", async () => {
+  const { chat } = await throne()
+  await chat.inbox("jess")
+  const ann = { id: "a".repeat(20), name: "Ann", owner: false }
+  const say = (text: string) => call(chat, "POST", "/bots/jess/messages", { text, client_id: text })
+  const next = async () => {
+    const bot = await chat.store.botByName("jess")
+    const event = (await chat.store.claim(bot.id, "one"))!
+    await chat.store.ack(bot.id, [event.id])
+    return event.meta
+  }
+  await say("mine")
+  const owners = await next()
+  expect([owners.is_owner, owners.may_direct]).toEqual(["true", undefined])
+  await fromDoor(ann, () => say("hers"))
+  expect(await next()).toMatchObject({ person: "Ann", is_owner: "false", may_direct: "true" })
+  // Somebody the bot's owner merely lets talk to it has no such mark, and none is kept once removed.
+  const other = await chat.store.addPerson("Bo")
+  await chat.store.grant(other.id, "jess", false)
+  const device = await chat.store.addDevice(other.id, "his")
+  await chat.store.sendMessage({ personId: other.id, deviceId: device.id }, "jess", "his", "his")
+  expect((await next()).may_direct).toBeUndefined()
+  const hers = await chat.personFor(ann)
+  await chat.removePerson(ann.id)
+  expect(await chat.store.setting(`direct:${hers}`)).toBe("")
 })

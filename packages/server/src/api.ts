@@ -1,3 +1,4 @@
+import { agentMachine, isAgentMachine } from "./agent-machine.ts"
 import type { EventLog } from "./log/log.ts"
 import { ownerIdentity } from "./page-owner.ts"
 // Throne's own actions: agents and their terminals, parked agents, bots and
@@ -227,6 +228,8 @@ export interface ApiDeps {
   readonly channelConfirm?: { tries?: number; every?: number }
   /** Starts a program in a new terminal, from the person's login shell. */
   readonly runProgram: (params: Record<string, unknown>) => Promise<{ address?: string }>
+  /** Runs what goes on with an agent as whom that works for (people.ts): it is no other's for being started again. */
+  readonly asAgent?: <A>(address: string, work: () => A) => A
   /** The bundled mod as seen by Claude Code on its machine, or null to omit it. */
   readonly agentMod?: SessionMod
   /**
@@ -1152,7 +1155,11 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
 
   /** The gateway a session on this machine is pointed at now: `throne llm` while it answers, else throne's own. */
   const gatewayNow = (): string | undefined =>
-    sessionGateway(deps.gatewayUrl, deps.llmService?.current())
+    agentMachine
+      ? deps.llmService
+        ? `${deps.llmService.url}/llm`
+        : undefined
+      : sessionGateway(deps.gatewayUrl, deps.llmService?.current())
   /**
    * Every address of the gateway a session on `machine` may have been given:
    * none elsewhere (a loopback address there is that machine's own), and here
@@ -1160,7 +1167,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
    * a session's environment and choosing its mode does not change the mode.
    */
   const gatewayUrls = (machine: string | null): ReadonlyArray<string> =>
-    machine !== null || deps.gatewayUrl === undefined
+    (machine !== null && !isAgentMachine(machine)) || deps.gatewayUrl === undefined
       ? []
       : [deps.gatewayUrl, ...(deps.llmService ? [`${deps.llmService.url}/llm`] : [])]
 
@@ -1187,7 +1194,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     model: string,
     machine: string | null,
   ): Promise<Record<string, string>> => {
-    if (machine !== null) {
+    if (machine !== null && !isAgentMachine(machine)) {
       throw new ActionError(
         `${model} runs on throne's model gateway, which another machine does not reach. Start it here or choose a Claude model.`,
       )
@@ -1223,7 +1230,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     if (profile) {
       try {
         return await profileEnv(profile, {
-          gateway: machine === null ? gatewayNow() : undefined,
+          gateway: machine === null || isAgentMachine(machine) ? gatewayNow() : undefined,
           db: deps.store,
           resolve: deps.resolve ?? resolveRef,
         })
@@ -1268,7 +1275,15 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
   ) => {
     for (const label of ["throne.tap", maskedLabel, unmaskedLabel]) delete labels[label]
     const unmasked = (why: UnmaskedWhy) => void (labels[unmaskedLabel] = why)
-    if (machine !== null) return unmasked("machine")
+    if (
+      machine !== null &&
+      !(
+        isAgentMachine(machine) &&
+        env.ANTHROPIC_BASE_URL &&
+        gatewayUrls(machine).includes(env.ANTHROPIC_BASE_URL)
+      )
+    )
+      return unmasked("machine")
     if (harness === "claude-sdk") return unmasked("sdk")
     if (harness === "omp") {
       // A provider connected in the setup is reached through throne's gateway, which masks.
@@ -1565,7 +1580,11 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
    * machine, labels, model and flags. The old terminal is removed once the new
    * one is there. Answers its address.
    */
-  const relaunch = async (
+  const relaunch: typeof relaunched = (found, ...how) =>
+    deps.asAgent
+      ? deps.asAgent(found.address, () => relaunched(found, ...how))
+      : relaunched(found, ...how)
+  const relaunched = async (
     found: Terminal,
     session: Awaited<ReturnType<typeof sessionOfAgent>>,
     /** Run once everything is ready, just before the launch: what fails earlier changes nothing. */
@@ -1955,7 +1974,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         }
         if (isMasked(given.extraArgs)) throw new ActionError(maskRefusal)
         // This machine by any of its names is no other machine.
-        const named = machineArg(given.machine)
+        const named = machineArg(given.machine) ?? agentMachine
         const onDefault =
           given.machine === undefined || given.machine === null || given.machine.trim() === ""
         // A fork continues another's session: that agent or bot, found first.
@@ -2034,7 +2053,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
               : named,
           scratch: given.scratch === true || given.type === "scratch",
         }
-        const prompt = (args.prompt ?? "").trim()
+        const typed = (args.prompt ?? "").trim()
+        const prompt = (await deps.terminals?.sign?.(typed)) ?? typed
         const harness = args.harness ?? "claude"
         const omp = harness === "omp"
         const sdk = harness === "claude-sdk"
@@ -2162,7 +2182,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
               env,
               await profileEnv(profile, {
                 // The gateway is on throne's own loopback: another machine does not reach it.
-                gateway: machine === null ? gatewayNow() : undefined,
+                gateway: machine === null || isAgentMachine(machine) ? gatewayNow() : undefined,
                 db: deps.store,
                 resolve: deps.resolve ?? resolveRef,
               }),
@@ -2885,7 +2905,9 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           throw new ActionError("wait_seconds requires an enabled reply inbox and expect_reply")
         const found = find(agent, machine)
         const entry = agentEntry(found)
-        const header = from?.trim() ? `Message from ${from.trim()}:\n` : ""
+        const sender = deps.terminals?.sender ? deps.terminals.sender(from?.trim()) : from?.trim()
+        const header = sender ? `Message from ${sender}:\n` : ""
+        const said = (await deps.terminals?.sign?.(message, found.address)) ?? message
         const opened =
           expect_reply !== false && deps.replies
             ? await deps.replies.open({
@@ -2898,8 +2920,9 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             : undefined
         const sent = await call<{ status?: string }>("terminal.send", {
           terminal: found.address,
-          text: `${header}${message}${opened ? `\n${replyFooter(opened.token, deps.here === undefined)}` : ""}`,
+          text: `${header}${said}${opened ? `\n${replyFooter(opened.token, deps.here === undefined)}` : ""}`,
         })
+        await deps.terminals?.wrote?.(found.address)
         deps.log?.later({
           kind: "message",
           source: "agents",
@@ -3338,7 +3361,6 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
               one.labels["throne.parent"] === found.address &&
               [undefined, "", String(found.createdMs)].includes(one.labels[parentMsLabel]),
           )
-          const pinned = await pins.all()
           const queue = deps.terminals.queue
           let queued: Awaited<ReturnType<NonNullable<typeof queue>["take"]>> = []
           let address: string
@@ -3364,7 +3386,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           }
           if (address !== found.address) {
             await deps.asks?.withdrawTerminal(found.address)
-            if (pinned.includes(found.address)) await pins.replace(found.address, address)
+            // Everybody's, whoever restarted it.
+            await pins.replace(found.address, address)
           }
           await adopt(under, address)
           await queue?.restore(address, queued)
@@ -3413,7 +3436,10 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         )
         if (waiting && waiting.machine === null && waiting.cwd)
           await deps.devServers?.settled(waiting.cwd)
-        const taken = await deps.parked.take(Number(id), message?.trim() || undefined)
+        const said = message?.trim()
+          ? ((await deps.terminals?.sign?.(message.trim())) ?? message.trim())
+          : undefined
+        const taken = await deps.parked.take(Number(id), said)
         if (!taken) throw new ActionError("not found", 404)
         try {
           const selected =
@@ -3921,6 +3947,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         if (!/^[A-Za-z0-9][A-Za-z0-9._@-]{0,252}$/.test(clean)) {
           throw new ActionError("a target is an ssh host or user@host")
         }
+        if (isAgentMachine(name ?? clean)) throw new ActionError("This machine runs your agents.")
         const params: Record<string, unknown> = { target: clean }
         if (name) params.name = name
         return { machine: await call("machine.add", params) }
@@ -3933,6 +3960,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       path: "machines/:name",
       input: S.Struct({ name: S.String }),
       run: async ({ name }) => {
+        if (isAgentMachine(name)) throw new ActionError("This machine runs your agents.")
         await call("machine.rm", { machine: name })
         return { ok: true }
       },

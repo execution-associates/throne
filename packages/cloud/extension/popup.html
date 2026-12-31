@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Throne</title>
+<link rel="stylesheet" href="look.css" />
+<main class="popup">
+  <h1>Throne</h1>
+  <p id="state"></p>
+  <button id="connect" class="main" hidden></button>
+  <button id="stop" class="stop" hidden>Stop agents in this browser</button>
+  <button id="start" class="main" hidden>Let agents use this browser</button>
+  <section id="here" hidden>
+    <h2>This tab</h2>
+    <p id="tab"></p>
+    <div class="row">
+      <button id="share">Give it to your agents</button>
+      <button id="add-read">Read only</button>
+      <button id="add-act">May act</button>
+    </div>
+  </section>
+  <section id="all" hidden>
+    <h2>Sites your agents may use</h2>
+    <label class="small">
+      <input id="limited" type="checkbox" />
+      <span id="limit-says"></span>
+    </label>
+    <ul id="sites"></ul>
+    <p class="small">
+      Without "May act" agents only read there. That still follows links as you: one that signs you
+      out does that. And what an agent has read it can pass on. At what a message, a mail, a job or
+      another agent began they only read, but where "Also without you" has its tick. What an agent
+      fetched by itself, such as a mail or a page, can mislead it in your own turn too.
+    </p>
+    <form id="add">
+      <input
+        id="name"
+        type="text"
+        aria-label="A site to add"
+        placeholder="Add a site, such as example.com"
+      />
+      <div class="row">
+        <button name="reach" value="read">Read only</button>
+        <button name="reach" value="act">May act</button>
+        <span id="wrong" class="wide small" role="alert"></span>
+      </div>
+    </form>
+    <h2>What they did here</h2>
+    <ul id="log" class="small"></ul>
+    <button id="leave" class="small">Disconnect this account</button>
+  </section>
+</main>
+<script type="module" src="popup.js"></script>
