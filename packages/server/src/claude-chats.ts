@@ -34,6 +34,8 @@ export interface ClaudeMessage {
   readonly note: string
   /** The thread this is about or was sent to, by the message it starts at; else empty. */
   readonly about: string
+  /** A passing word about what Claude just did: of no use inside a thread. */
+  readonly routine: boolean
   /** What the coordinator and a thread said to each other, in full. */
   readonly relay: string
   readonly replies: number
@@ -87,8 +89,14 @@ const text = (value: unknown) => (typeof value === "string" ? value : "")
 const rows = (value: unknown) => (Array.isArray(value) ? (value as ReadonlyArray<Row>) : [])
 
 /** What a body says: words, or for the app's own JSON records a short line, or nothing to show. */
-function said(body: string): { text: string; note: string; about: string; relay: string } {
-  const words = { text: body, note: "", about: "", relay: "" }
+function said(body: string): {
+  text: string
+  note: string
+  about: string
+  relay: string
+  routine: boolean
+} {
+  const words = { text: body, note: "", about: "", relay: "", routine: false }
   if (!body.startsWith("{")) return words
   try {
     const record = JSON.parse(body) as Row
@@ -104,6 +112,9 @@ function said(body: string): { text: string; note: string; about: string; relay:
       note: line,
       about: routed ? text(record.thread_root_id) : "",
       relay: relayed ? text(record.content) : "",
+      // A checklist is `status`, a card a `widget`; these only say that something happened.
+      routine:
+        !relayed && (routed || record.kind === "activity" || record.kind === "thread_started"),
     }
   } catch {
     return words

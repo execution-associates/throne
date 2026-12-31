@@ -21,6 +21,7 @@ export const Said = Schema.Struct({
   text: Schema.String,
   note: Schema.String,
   about: Schema.String,
+  routine: Schema.Boolean,
   relay: Schema.String,
   replies: Schema.Number,
   files: Schema.Array(Schema.Struct({ name: Schema.String, url: Schema.String })),

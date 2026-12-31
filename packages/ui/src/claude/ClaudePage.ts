@@ -469,7 +469,11 @@ export const ClaudePage = Html.component({
           one.text === ""
             ? h.p
                 .class("text-12 whitespace-pre-line text-muted")
-                .children(one.note || "Claude is waiting for you")
+                .children(
+                  (inThread && one.note.includes("\n")
+                    ? one.note.slice(one.note.indexOf("\n")).trim()
+                    : one.note) || "Claude is waiting for you",
+                )
             : h.div
                 .class(
                   "max-w-full min-w-0 text-14 text-ink wrap-anywhere",
@@ -580,6 +584,7 @@ export const ClaudePage = Html.component({
       const out = []
       let run: Array<Said> = []
       for (const one of said) {
+        if (inThread && one.routine && one.files.length === 0 && one.ask === "") continue
         if (one.relay !== "") {
           run.push(one)
           continue
