@@ -21,6 +21,7 @@ import {
   settingsRoute,
 } from "../routes.ts"
 import { AgentSecretsPanel } from "../settings/AgentSecretsPanel.ts"
+import { OwnChromePanel } from "../settings/OwnChromePanel.ts"
 import { BrowserPanel } from "../settings/BrowserPanel.ts"
 import { CalendarPanel } from "../settings/CalendarPanel.ts"
 import { CloudflarePanel } from "../settings/CloudflarePanel.ts"
@@ -66,9 +67,11 @@ const Own = (h: Html.H<AppMessage>, model: AppModel, row: BuiltIn) =>
     ? Panel(h, { title: "Connections" }, Empty(h, "Not available on this throne."))
     : row === "browser"
       ? BrowserPanel(h, { props: {} })
-      : row === "calendar"
-        ? CalendarPanel(h, { props: { now: model.now }, onEmit })
-        : CloudflarePanel(h, { props: {}, onEmit })
+      : row === "own-chrome"
+        ? OwnChromePanel(h, { props: {} })
+        : row === "calendar"
+          ? CalendarPanel(h, { props: { now: model.now }, onEmit })
+          : CloudflarePanel(h, { props: {}, onEmit })
 
 const Body = (h: Html.H<AppMessage>, model: AppModel, at: At) => {
   const world = model.world

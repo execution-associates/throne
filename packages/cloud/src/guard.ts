@@ -11,6 +11,7 @@ import { Ledger } from "./agents/ledger.ts"
 import { netOf } from "./shell/relay.ts"
 import type { Browser } from "./browser/browser.ts"
 import { Hours } from "./browser/hours.ts"
+import { OwnLink, tag as ownTag } from "./browser/own.ts"
 import { askModel, type ModelCall, type ModelEnv } from "./agents/model.ts"
 import {
   type BoxTerms,
@@ -61,6 +62,8 @@ export interface Env extends ModelEnv, LimitsEnv {
    */
   readonly BROWSER?: BrowserRun
   readonly BROWSERS?: DurableObjectNamespace<Browser>
+  /** The id of the extension for a person's own Chrome (scripts/extension.ts). Without it there is none. */
+  readonly EXTENSION?: string
   /**
    * How often one caller may knock at one machine unknown, at a webhook or for a page's files.
    * Without them only the machine itself says when it is too much.
@@ -113,6 +116,7 @@ export class Guard extends DurableObject<Env> {
         )
     },
   )
+  private readonly own = new OwnLink(this.ctx, this.ctx.id.toString())
   private readonly hours = new Hours(this.ctx.storage, this.env, this.ctx.id.toString())
   /** The calls to models under way here, and what ends each. */
   private readonly calls = new Map<string, AbortController>()
@@ -134,8 +138,9 @@ export class Guard extends DurableObject<Env> {
       const netted = netOf(this.env)
       const boxes = this.env.BOXES !== undefined
       const browser = this.browser !== undefined
+      const extension = this.env.EXTENSION ?? ""
       const worker = this.env.LOADER.get(
-        `${id}:${version}:${site}:${pages}:${shell}:${netted}:${boxes}:${browser}`,
+        `${id}:${version}:${site}:${pages}:${shell}:${netted}:${boxes}:${browser}:${extension}`,
         () => ({
           ...runtime,
           mainModule: "throne.js",
@@ -149,6 +154,7 @@ export class Guard extends DurableObject<Env> {
             SHELL_NET: netted,
             BOXES: boxes,
             BROWSER: browser,
+            EXTENSION: extension,
             HOST: this.ctx.exports.Host({ props: { machine: id } }),
             AGENTS: this.ctx.exports.AgentHost({ props: { machine: id } }),
           },
@@ -164,6 +170,8 @@ export class Guard extends DurableObject<Env> {
     // Said here: a machine that is over, or rests, is not woken to say it.
     const no = this.no()
     if (no) return no
+    const own = this.env.EXTENSION ? this.own.join(request) : undefined
+    if (own) return own
     if (this.env.SHELL) {
       if (this.netOff() && new URL(request.url).pathname === "/ws/relay")
         return new Response("its way to the internet is switched off", { status: 403 })
@@ -393,11 +401,31 @@ export class Guard extends DurableObject<Env> {
   async endStreams(): Promise<void> {
     endLive(this.ctx)
     this.shell.end("shell", "relay")
+    this.own.end()
     // One that does nothing has no other, and is not begun for it.
     if (!this.no()) await this.machine().endStreams()
     // Last: should it fail, all else has ended, and the site asks again.
     await this.browser?.endViews()
   }
+  /**
+   * The first number that nothing has yet on any page that agents read, in the cloud's browser or in the
+   * person's own Chrome: one count for both, so that a number read in one presses nothing in the other.
+   */
+  pageNumber(): number {
+    return this.ctx.storage.kv.get<number>("page-number") ?? 1
+  }
+  /** Several may read at once: the highest stays. */
+  tookNumbers(next: number): void {
+    if (next > this.pageNumber()) this.ctx.storage.kv.put("page-number", next)
+  }
+  /** The page in the person's own Chrome that is asked, and a word to it (browser/own.ts). */
+  ownPage(wanted?: string): string | null {
+    return this.no() ? null : this.own.page(wanted)
+  }
+  tellOwn(page: string, text: string): boolean {
+    return !this.no() && this.own.say(page, text)
+  }
+
   // ---- its browser (browser/browser.ts) ---------------------------------------------------------
 
   private get browser() {
@@ -454,12 +482,19 @@ export class Guard extends DurableObject<Env> {
   /** A page says something on the shell's socket alone; on any other nobody listens. */
   async webSocketMessage(socket: WebSocket, said: string | ArrayBuffer): Promise<void> {
     if (this.no()) return
+    const page = this.own.heard(socket, said, this.ctx.getTags(socket))
+    if (page !== undefined) return this.machine().ownSaid(page, said as string)
     const offer = this.shell.heard(socket, said, this.ctx.getTags(socket))
     if (offer !== undefined) await this.machine().shellSaid(offer, said as string)
   }
   /** A page that left: only of the shell's is there more to do than to be told. */
   async webSocketClose(socket: WebSocket): Promise<void> {
-    if (!this.ctx.getTags(socket).includes("shell")) return
+    const tags = this.ctx.getTags(socket)
+    if (tags.includes(ownTag)) {
+      const left = this.own.left(socket)
+      if (left !== undefined && !this.no()) await this.machine().ownLeft(left)
+    }
+    if (!tags.includes("shell")) return
     const page = this.shell.left(socket)
     if (page !== undefined && !this.no()) await this.machine().shellLeft(page)
   }
@@ -511,6 +546,7 @@ export class Guard extends DurableObject<Env> {
     this.holding.clear()
     await step("the open pages", () => endLive(this.ctx))
     await step("the shell's lines", () => this.shell.end("shell", "relay"))
+    await step("the Chrome extension", () => this.own.end())
     for (const stop of this.calls.values()) stop.abort()
     // Beside the rest, which waits for no page.
     const shut = this.shutBrowser()

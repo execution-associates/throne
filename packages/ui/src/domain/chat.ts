@@ -10,6 +10,8 @@ export const AskOption = Schema.Struct({
   label: Schema.String,
   /** A link the option opens as it answers: sms:, tel:, mailto: or https:. */
   url: Schema.optionalKey(Schema.String),
+  /** In the cloud: pressing it may let the agent act in the person's own Chrome (now/OwnChromeLine.ts). */
+  grants: Schema.optionalKey(Schema.Boolean),
 })
 export type AskOption = typeof AskOption.Type
 

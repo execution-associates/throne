@@ -323,6 +323,76 @@ granted to each caller.
     - What is left open: a page can mislead the agent that reads it, and the agent then acts with the
       sign-ins of this browser. What holds that in is that these are only the ones the person made here,
       that it is seen as it happens, and that one press stops it.
+  - The person's own Chrome is for agents where they put Throne's extension in it (`extension/`, made by
+    `scripts/extension.ts`) and turned it on. An agent opens a page there with `browser_open` and `own`.
+    The guard hands what it asks to the page of Throne in that Chrome (`/ws/own-chrome`,
+    `src/browser/own.ts`), the page to the extension (`ui/src/browser/own.ts`), and neither decides
+    anything. What holds is the extension's own (`rules.ts`), looked at before each step:
+    - Only tabs of the group Throne, with a frame around the page while an agent is at it. Only sites of
+      the person's list, each Read only or May act. Chrome itself lets it have no other: each site is
+      asked for with Chrome's own question as it comes on the list, and given back as it goes. Chrome
+      remembers a yes: a site that comes back on the list it lets in again, as a rule without a word.
+    - A site that is wanted and not listed is asked for in a window of the extension's, one at a time;
+      after a no that agent asks for none for five minutes. Known places for sign-ins, mail and money
+      come on the list only as they are typed in; there are more than are known (`careful`).
+    - At what neither the person nor their answer began (a message to a bot, a mail, a job, another
+      agent) an agent only reads, on listed sites, and asks for none. The machine says whose word it is
+      (`Turns.byPerson`), and what isn't said counts as nobody's. A site can say "Also without you".
+    - An answer of the person's counts as their word where they pressed an option that the machine marked
+      as granting (`grants`, kept with the option), and the page says so on the button while the tick is
+      on ("also acts in my Chrome"), whatever its words or language. One that the agent marks with
+      `declines` never grants; the usual words for no, lookalike letters too, are only a second net. An
+      answer in their own words lets nothing where there were options. Once somebody else has said
+      something to the agent (`cloud_sessions.clean`), the person's word is not enough by itself, as it
+      may stand on what that one said: the page then says that their message or answer also lets the
+      agent act there, with a tick, and sends along what the tick says (`?own_chrome=2` for yes; anything else there, such as an older
+      page's `1`, is a no). A no holds in any turn; what says nothing then lets it only read. Under a
+      question the tick starts on; above a chat's box it starts off and is for the one message sent, and
+      a setting beside it, kept in the browser for that account and bot or agent, has it on for every
+      one. Nothing of it
+      is kept beforehand, and what isn't written down is a no (`browser/own-asks.ts`,
+      `ui/src/now/OwnChromeLine.ts`, `Turns.say`).
+    - Press and type go to the page of Throne that answered this agent's last look, as the numbers are of
+      that Chrome alone. The numbers go on over all pages and Chromes (`cloud:own-next`), so one from a page
+      before is nowhere on the next. What a page hears after it slept it first asks about (`/api/own-chrome/waits`).
+    - The list can be turned off, by a press in the extension's window and Chrome's question after it:
+      nothing that Throne, an agent or a page says does it. It opens any site at the person's word alone.
+    - Never: addresses at home or at work, by what Chrome connected to and not by their name (`atHome`).
+      The request itself has gone by then. A site that was at home once is refused by its name until Chrome
+      closes. A page from Chrome's cache, or from what the site keeps in the browser, comes without an
+      address: one of a site seen on the net before is let through; else it is had anew right after an open
+      or a followed link, and otherwise refused and left as it is. **Behind a proxy this can't be relied
+      on**: Chrome may name the proxy's address, and then every site can look like one at home, or none
+      does. A router's own public IPv6 address isn't told from any other.
+    - Chrome lets go of a `webRequest` listener while no site is allowed, and doesn't take it up again as
+      one is. So `listen()` takes both off and adds them anew with each permission.
+    - Never either: pages of Throne's own or the browser's, the hosts that the folder was made with
+      (`--never`), and typing a password, code or card number. No picture is made there, as what the person
+      typed would be on it.
+    - Only a page whose origin is Throne's may ask. A page that an agent made and that is kept at
+      Throne's address is shut off from the site (`sandbox`), and has the origin "null".
+    - Stop agents in this browser ends it at once, and takes the tabs out of the group. What an agent has read it can pass on, as from any page. What was done
+      there is listed in the window, and kept in that browser alone. Disconnect leaves nothing.
+    - What is left open: with Read only, links are still followed as the person, so one that signs them
+      out does that; and a site can offer a download.
+    - `test/own-chrome.test.ts` does this in a whole Chrome with the sites let in from the start.
+      `test/own-chrome-person.test.ts` begins as a person does, with none: it has a screen of its own
+      (Xvfb), and answers Chrome's question with real keys (xdotool). `test/own-line.test.ts` is the way
+      from the agent to it. Connections › Apps tells how it stands (`OwnChromePanel.ts`).
+  - What the site does for the extension:
+    - `bun packages/cloud/scripts/extension.ts <folder> <the site's origin>` makes the folder, and says
+      its id, which is made of the `key` in its manifest. Only pages of that origin may speak to it.
+      `--never sign-in=<host>`, `frames=` and `shares=` name the site's other hosts, which no agent gets
+      to; without one of them it makes nothing. `made-for.json` in the folder says what it was made for.
+      `--store` leaves out the `key`, which the store
+      doesn't take. What the store asks for is drafted in `docs/own-chrome-store.md`.
+    - Before it is in the store, a person loads it from a folder: `docs/own-chrome-by-hand.md` says how,
+      and what to try. `version` in the manifest has to rise with every upload to the store.
+    - The store gives a new item a key of its own: that one's public half then goes into the manifest,
+      or the id is another than the one here.
+    - `EXTENSION` is the id, as a variable of the Worker. Without it nothing of this is offered. The site
+      serves installation instructions at `/extension`, hands on `/ws/own-chrome` as it does the page's other sockets, and `/api/me` names the account
+      (`user.email`) in the extension's window.
   - What the site does for the browser:
     - the binding `BROWSER` to Browser Run, `BROWSERS` to the class `Browser`, and a migration that
       adds it under `new_sqlite_classes`; it hands on `/ws/browser` as it does the page's other sockets;

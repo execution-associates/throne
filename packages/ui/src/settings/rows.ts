@@ -163,6 +163,10 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     ...page("connections", "browser", "Your agents' browser", ["Forget sign-ins"]),
     needs: "GET browser",
   },
+  {
+    ...page("connections", "own-chrome", "Your own Chrome", ["Extension"]),
+    needs: "GET own-chrome",
+  },
   page("connections", "calendar", "Calendar", ["CalDAV address", "Login"]),
   page("connections", "cloudflare", "Cloudflare", [
     "Sharing token",

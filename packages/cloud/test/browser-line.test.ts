@@ -34,6 +34,10 @@ function far(hook: (message: Message) => unknown = () => undefined) {
     browses: async (): Promise<string | null> => null,
     browsed: async (id: string, ms: number, over: boolean) => (counted.push([id, ms, over]), null),
     browserBack: async () => {},
+    /** The count of the numbers on pages, which is the guard's. */
+    count: 1,
+    pageNumber: async () => guard.count,
+    tookNumbers: async (next: number) => void (guard.count = Math.max(guard.count, next)),
     /** As guard.ts answers of the day's requests; `spent` is why there are no more. */
     browserAsked: async (
       requests: number,
@@ -79,7 +83,12 @@ function far(hook: (message: Message) => unknown = () => undefined) {
         const [, hand] = /__throneHands\.(\w+)\(/.exec(params.expression) ?? []
         const url = page?.url ?? ""
         const value = {
-          read: { at: url, text: `PAGE ${url}` },
+          // Seven things on each page, which are given numbers from where it was told to.
+          read: {
+            at: url,
+            text: `PAGE ${url}`,
+            next: Number(/\.read\(\w+,(\d+)\)/.exec(params.expression)?.[1]) + 7,
+          },
           kept: { origin: new URL(url || "about:blank").origin, items: [] },
           fields: [],
         }[hand ?? ""]
@@ -221,6 +230,17 @@ test("what the person began is not finished once they gave it back", async () =>
   view.say({ done: true })
   await Bun.sleep(300)
   expect(at(it)).toEqual(["https://shop.example/"])
+})
+
+test("the numbers on its pages are of the one count that the person's own Chrome takes them from", async () => {
+  const it = far()
+  // Pages were read in their Chrome before.
+  it.guard.count = 500
+  await it.browser.go("a", "https://a.example")
+  expect(it.sent.map((one) => String(one.params?.expression))).toContain(
+    "__throneHands.read(false,500)",
+  )
+  expect(it.guard.count).toBe(507)
 })
 
 test("the next agent has a page of its own in the browser that is open", async () => {
@@ -524,6 +544,10 @@ test("a wall is told as one, and a page that only speaks of robots is not", () =
     "Robot or human?\nPress & Hold to confirm you are a human",
   ])
     expect(wall("https://shop.example/", text)).toContain("press its check themselves")
+  // Where their own Chrome can be had, that is said too, and only there.
+  const blocks = "You've been blocked by network security."
+  expect(wall("https://www.reddit.com/", blocks, true)).toContain("browser_open with own true")
+  expect(wall("https://www.reddit.com/", blocks)).not.toContain("own true")
   const blocked = wall("https://www.reddit.com/", "You've been blocked by network security.")
   expect(blocked).toContain("turns this browser away")
   expect(blocked).not.toContain("Take over")
