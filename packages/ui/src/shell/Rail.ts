@@ -1244,6 +1244,10 @@ const ChatGroup = (
             .class("grid place-items-center text-muted")
             .children(Icon(h, "folder", { small: true })),
           h.span.class("min-w-0 truncate-1").children(name),
+          h.span
+            .class("grid flex-none place-items-center transition-transform", open && "rotate-90")
+            .attr("aria-hidden", "true")
+            .children(Icon(h, "chevron", { small: true })),
           // Closed, it still says something inside is unread.
           !open && chats.some((one) => one.unread) && unreadDot(h),
         ),
