@@ -192,6 +192,8 @@ export class Guard extends DurableObject<Env> {
     if (no) return no
     const stop = new AbortController()
     this.calls.set(call.id, stop)
+    let revision = 0
+    let retry: string | undefined
     return askModel(this.env, call, {
       machine: this.ctx.id.toString(),
       ledger: this.ledger,
@@ -199,7 +201,24 @@ export class Guard extends DurableObject<Env> {
         fetch(request: Request): Promise<Response>
       },
       stop,
-      over: () => this.calls.delete(call.id),
+      // A retry has its own hold. Its first id still stops it, and both are live to the ledger.
+      attempt: (id) => {
+        if (retry) this.calls.delete(retry)
+        retry = id === call.id ? undefined : id
+        if (retry) this.calls.set(retry, stop)
+      },
+      waiting: (queued) => {
+        if (stop.signal.aborted || this.no()) return
+        this.ctx.waitUntil(
+          this.machine()
+            .modelWaiting(call.id, queued, ++revision)
+            .catch(() => undefined),
+        )
+      },
+      over: () => {
+        this.calls.delete(call.id)
+        if (retry) this.calls.delete(retry)
+      },
     })
   }
   /** Nobody waits for this call, or for any: each is ended, and counted by whoever has it. */

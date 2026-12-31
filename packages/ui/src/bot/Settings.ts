@@ -13,6 +13,9 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { JobsFace } from "../chat/JobsFace.ts"
 import { botRoute, href } from "../routes.ts"
+import { Harness } from "../client.ts"
+import { effortsFor, modelName } from "../domain/effort.ts"
+import { EffortSelect } from "../ui/EffortSelect.ts"
 import { Switch } from "../ui.ts"
 import { Button, ButtonLink } from "../ui/Button.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
@@ -290,7 +293,7 @@ const BotSettingsProps = Schema.Struct({
   reach: Schema.NullOr(Schema.String),
   profiles: Schema.Array(Schema.String),
   /** The models of throne's own agents, where a bot is one. */
-  models: Schema.optionalKey(Schema.Array(Schema.String)),
+  own: Schema.optionalKey(Schema.NullOr(Harness)),
   now: Schema.Number,
   /** Its link to throne's chat: whether throne has a chat, and the bot an inbox in it. */
   chat: Schema.Literals(["unknown", "absent", "present"]),
@@ -346,7 +349,11 @@ export const BotSettings = Html.component({
         draft: (draft) =>
           field === "harness"
             ? { ...draft, harness: value === "omp" ? "omp" : "claude" }
-            : { ...draft, [field]: value },
+            : field === "model" &&
+                $.props.own &&
+                !effortsFor($.props.own, value).includes(draft.effort)
+              ? { ...draft, model: value, effort: "" }
+              : { ...draft, [field]: value },
       }),
     ToggledOwnMcp: ($) =>
       $.evolve({ draft: (draft) => ({ ...draft, ownMcpOnly: !draft.ownMcpOnly }) }),
@@ -501,22 +508,32 @@ export const BotSettings = Html.component({
       message: M.ToggledAutostart(),
     })
     // An agent of throne's own has a model, and nothing of a program's.
+    const own = h.props.own
+    const levels = own ? effortsFor(own, draft.model) : []
     const agent = () =>
-      h.div
-        .class("flex flex-col gap-4")
-        .children(
-          picture,
-          field(
-            "model",
-            "Model",
-            select("model", "model", "Throne's default", h.props.models ?? []),
-            Hint(
-              h,
-              `What ${name} is told is in ${bot.folder}/CLAUDE.md: ask it, or any agent, to change that.`,
-            ),
+      h.div.class("flex flex-col gap-4").children(
+        picture,
+        field(
+          "model",
+          "Model",
+          select("model", "model", "Throne's default", own?.models ?? [], (one) =>
+            own ? modelName(own, one) : one,
           ),
-          h.div.class("border-t border-line pt-4").children(kept),
-        )
+          Hint(
+            h,
+            `What ${name} is told is in ${bot.folder}/CLAUDE.md: ask it, or any agent, to change that.`,
+          ),
+        ),
+        levels.length > 0 &&
+          field(
+            "effort",
+            "Thinking effort",
+            EffortSelect(h, levels, draft.effort, (value) =>
+              M.Edited({ field: "effort", value }),
+            ).id(h.id("effort")),
+          ),
+        h.div.class("border-t border-line pt-4").children(kept),
+      )
     const general = () =>
       h.div.class("flex flex-col gap-4").children(
         picture,

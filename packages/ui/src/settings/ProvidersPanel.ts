@@ -1,5 +1,6 @@
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { effortName } from "../domain/effort.ts"
 import { Provider } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import { request } from "../api.ts"
@@ -241,15 +242,13 @@ const isKept = ({ key }: Provider): boolean => /^secret:KEPT(-|$)/.test(key)
 
 /** Where a provider's models come from, in words. */
 const sourceOf = (provider: Provider): string =>
-  isIncluded(provider)
-    ? "part of your plan"
-    : provider.api === "subscription"
-      ? "this machine's Claude Code sign-in"
-      : provider.api === "codex"
-        ? "the ChatGPT login in ~/.codex/auth.json"
-        : isKept(provider)
-          ? provider.baseUrl
-          : `${provider.baseUrl} · ${provider.key}`
+  provider.api === "subscription"
+    ? "this machine's Claude Code sign-in"
+    : provider.api === "codex"
+      ? "the ChatGPT login in ~/.codex/auth.json"
+      : isKept(provider)
+        ? provider.baseUrl
+        : `${provider.baseUrl} · ${provider.key}`
 
 /**
  * Settings › Models › Providers: where models come from. The Claude Code
@@ -494,7 +493,8 @@ export const ProvidersPanel = Html.component({
       ),
   },
   view: (h, model) => {
-    const providers = h.props.providers
+    const included = h.props.providers.find(isIncluded)
+    const providers = h.props.providers.filter((one) => !isIncluded(one))
     // Only for "new" and "read 5m ago": a stale minute in a render is harmless.
     const now = Date.now()
     const open = providers.find((one) => one.name === model.open)
@@ -527,14 +527,15 @@ export const ProvidersPanel = Html.component({
         section: "models",
         row: "providers",
         open: h.props.open,
-        summary:
-          h.props.loaded === false && providers.length === 0
+        summary: included
+          ? included.models.map((one) => one.name ?? one.id).join(", ")
+          : h.props.loaded === false && providers.length === 0
             ? null
             : `${count(providers.length, "provider")}, ${count(poolOf(providers).length, "model")} on`,
         title: "Providers",
         hook: "providers",
         description: noMachine()
-          ? "Where models come from: those that come with Throne, and accounts of your own that you add. What runs on your own account is not counted against your plan."
+          ? "You can also add your own accounts. Their usage does not count against your plan."
           : "Where models come from: sign-ins found on this machine, and endpoints you add. Every model but the subscription's is served through throne's gateway.",
         actions:
           model.editing === null
@@ -542,113 +543,127 @@ export const ProvidersPanel = Html.component({
             : [],
       },
       model.error !== null && ErrorLine(h, model.error),
-      h.props.loaded === false && providers.length === 0
+      included !== undefined &&
+        h.div.class("flex flex-col gap-2").children(
+          h.h3.class("text-13 font-medium text-strong").children("Comes with Throne"),
+          included.models.map((one) =>
+            h.div
+              .key(one.id)
+              .class("flex flex-wrap items-baseline gap-x-3 gap-y-1")
+              .children(
+                h.span.class("text-13").children(one.name ?? one.id),
+                one.reasoningEfforts?.length
+                  ? h.span
+                      .class("text-12 text-muted")
+                      .children(
+                        `Thinking effort · ${one.reasoningEfforts.map(effortName).join(" · ")}`,
+                      )
+                  : false,
+              ),
+          ),
+        ),
+      h.props.loaded === false && h.props.providers.length === 0
         ? Skeleton(h, { label: "Loading the providers…", rows: 3 })
-        : Table(h, {
-            hook: "providers-table",
-            label: "Providers",
-            stack: true,
-            rowHeader: true,
-            columns: [
-              { label: "Provider" },
-              { label: "Source" },
-              { label: "Models" },
-              { label: "Actions", hidden: true },
-            ],
-            rows: providers.map((provider) => {
-              const on = provider.models.filter((one) => one.available !== false).length
-              const found = provider.api === "subscription" || provider.api === "codex"
-              const error = found ? undefined : provider.refreshed?.error
-              return {
-                key: provider.name,
-                ...(error && {
-                  under: h.div
-                    .class("provider-trouble flex flex-col gap-1 text-12")
-                    .children(
-                      h.p.class("text-bad").children(troubleOf(error)),
-                      h.details.children(
-                        h.summary
-                          .class("w-fit cursor-pointer text-muted hover:text-strong")
-                          .attr("aria-label", `Details of ${provider.name}'s error`)
-                          .children("Details"),
-                        h.p.class("pt-1 font-mono wrap-anywhere text-muted").children(error),
+        : (!included || providers.length > 0) &&
+            Table(h, {
+              hook: "providers-table",
+              label: "Providers",
+              stack: true,
+              rowHeader: true,
+              columns: [
+                { label: "Provider" },
+                { label: "Source" },
+                { label: "Models" },
+                { label: "Actions", hidden: true },
+              ],
+              rows: providers.map((provider) => {
+                const on = provider.models.filter((one) => one.available !== false).length
+                const found = provider.api === "subscription" || provider.api === "codex"
+                const error = found ? undefined : provider.refreshed?.error
+                return {
+                  key: provider.name,
+                  ...(error && {
+                    under: h.div
+                      .class("provider-trouble flex flex-col gap-1 text-12")
+                      .children(
+                        h.p.class("text-bad").children(troubleOf(error)),
+                        h.details.children(
+                          h.summary
+                            .class("w-fit cursor-pointer text-muted hover:text-strong")
+                            .attr("aria-label", `Details of ${provider.name}'s error`)
+                            .children("Details"),
+                          h.p.class("pt-1 font-mono wrap-anywhere text-muted").children(error),
+                        ),
                       ),
-                    ),
-                }),
-                cells: [
-                  h.span
-                    .class("text-13 font-medium text-strong")
-                    .children(
-                      isIncluded(provider)
-                        ? "Comes with Throne"
-                        : provider.api === "subscription"
+                  }),
+                  cells: [
+                    h.span
+                      .class("text-13 font-medium text-strong")
+                      .children(
+                        provider.api === "subscription"
                           ? "Claude Code subscription"
                           : provider.api === "codex"
                             ? "ChatGPT / Codex"
                             : provider.name,
-                    ),
-                  h.span
-                    .class("flex min-w-0 flex-col")
-                    .children(
-                      h.span
-                        .class("text-13")
-                        .children(
-                          isIncluded(provider)
-                            ? "Included"
-                            : found
-                              ? "Detected on this machine"
-                              : "Added",
-                        ),
-                      Trunc(h, sourceOf(provider), "font-mono text-12 text-muted"),
-                      !found &&
-                        refreshedText(provider, now) !== undefined &&
-                        h.span.class("text-12 text-muted").children(refreshedText(provider, now)!),
-                    ),
-                  h.span
-                    .class("text-13 whitespace-nowrap")
-                    .children(`${on} of ${provider.models.length} on`),
-                  model.confirming === provider.name
-                    ? Confirm(h, {
-                        question: `Remove ${provider.name}? Its models leave every chain and picker.`,
-                        yes: "Remove",
-                        confirm: M.ClickedConfirmRemove({ name: provider.name }),
-                        no: "Keep",
-                        cancel: M.ClickedKeep(),
-                      })
-                    : h.span.class("flex items-center gap-3 whitespace-nowrap").children(
-                        Button(h, {
-                          kind: "link",
-                          label: model.open === provider.name ? "Hide models" : "Models",
-                          ariaLabel: `${model.open === provider.name ? "Hide" : "Show"} ${provider.name}'s models`,
-                        }).on("click", M.ToggledModels({ name: provider.name })),
-                        !found &&
-                          Button(h, {
-                            kind: "link",
-                            label: model.refreshing.includes(provider.name)
-                              ? "Refreshing…"
-                              : "Refresh models",
-                            ariaLabel: `Read ${provider.name}'s models from its endpoint again`,
-                            pending: model.refreshing.includes(provider.name),
-                          })
-                            .attr("title", "Ask the endpoint which models it serves now")
-                            .on("click", M.ClickedRefresh({ name: provider.name })),
-                        !found &&
-                          Button(h, {
-                            kind: "link",
-                            label: "Edit",
-                            ariaLabel: `Edit ${provider.name}`,
-                          }).on("click", M.ClickedEdit({ name: provider.name })),
-                        !found &&
-                          Button(h, {
-                            kind: "link",
-                            label: "Remove",
-                            ariaLabel: `Remove ${provider.name}`,
-                          }).on("click", M.ClickedRemove({ name: provider.name })),
                       ),
-                ],
-              }
+                    h.span
+                      .class("flex min-w-0 flex-col")
+                      .children(
+                        h.span
+                          .class("text-13")
+                          .children(found ? "Detected on this machine" : "Added"),
+                        Trunc(h, sourceOf(provider), "font-mono text-12 text-muted"),
+                        !found &&
+                          refreshedText(provider, now) !== undefined &&
+                          h.span
+                            .class("text-12 text-muted")
+                            .children(refreshedText(provider, now)!),
+                      ),
+                    h.span
+                      .class("text-13 whitespace-nowrap")
+                      .children(`${on} of ${provider.models.length} on`),
+                    model.confirming === provider.name
+                      ? Confirm(h, {
+                          question: `Remove ${provider.name}? Its models leave every chain and picker.`,
+                          yes: "Remove",
+                          confirm: M.ClickedConfirmRemove({ name: provider.name }),
+                          no: "Keep",
+                          cancel: M.ClickedKeep(),
+                        })
+                      : h.span.class("flex items-center gap-3 whitespace-nowrap").children(
+                          Button(h, {
+                            kind: "link",
+                            label: model.open === provider.name ? "Hide models" : "Models",
+                            ariaLabel: `${model.open === provider.name ? "Hide" : "Show"} ${provider.name}'s models`,
+                          }).on("click", M.ToggledModels({ name: provider.name })),
+                          !found &&
+                            Button(h, {
+                              kind: "link",
+                              label: model.refreshing.includes(provider.name)
+                                ? "Refreshing…"
+                                : "Refresh models",
+                              ariaLabel: `Read ${provider.name}'s models from its endpoint again`,
+                              pending: model.refreshing.includes(provider.name),
+                            })
+                              .attr("title", "Ask the endpoint which models it serves now")
+                              .on("click", M.ClickedRefresh({ name: provider.name })),
+                          !found &&
+                            Button(h, {
+                              kind: "link",
+                              label: "Edit",
+                              ariaLabel: `Edit ${provider.name}`,
+                            }).on("click", M.ClickedEdit({ name: provider.name })),
+                          !found &&
+                            Button(h, {
+                              kind: "link",
+                              label: "Remove",
+                              ariaLabel: `Remove ${provider.name}`,
+                            }).on("click", M.ClickedRemove({ name: provider.name })),
+                        ),
+                  ],
+                }
+              }),
             }),
-          }),
       open !== undefined &&
         h.div.class("provider-models flex flex-col gap-2 border-t border-line pt-3").children(
           h.h3.class("text-13 font-medium text-strong").children(`${open.name}'s models`),
@@ -672,7 +687,7 @@ export const ProvidersPanel = Html.component({
                         ? Tag(h, "not offered anymore", { hook: "model-gone" })
                         : isNew(one, now) && Tag(h, "new", { tone: "accent", hook: "model-new" }),
                     ),
-                  h.span.class("font-mono text-12").children(isIncluded(open) ? one.id : id),
+                  h.span.class("font-mono text-12").children(id),
                   h.input
                     .attr("type", "checkbox")
                     .attr("aria-label", `${id} available`)

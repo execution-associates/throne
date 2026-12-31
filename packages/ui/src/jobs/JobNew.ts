@@ -3,6 +3,10 @@ import { Command, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AppRoute, href, JobStarter, jobNewRoute, jobRoute, jobsRoute } from "../routes.ts"
+import { loadAgentDefaults, loadHarnesses } from "../client.ts"
+import { effortsFor } from "../domain/effort.ts"
+import { inCloud } from "../linked/marker.ts"
+import { EffortSelect } from "../ui/EffortSelect.ts"
 import { Bar } from "../ui.ts"
 import { Button } from "../ui/Button.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
@@ -10,11 +14,13 @@ import { Panel } from "../ui/Panel.ts"
 import { cx } from "../ui/cx.ts"
 import { createJob, listJobs } from "./client.ts"
 import { bodyClass, pageClass, Problem } from "./parts.ts"
-import { freshName, starters } from "./spec.ts"
+import { agentScript, freshName, starters } from "./spec.ts"
 
 export const JobNewMessage = UiSchema.TaggedEnum({
   LoadedNames: { names: Schema.Array(Schema.String) },
   Typed: { field: Schema.Literals(["name", "description"]), value: Schema.String },
+  LoadedEfforts: { levels: Schema.Array(Schema.String), effort: Schema.String },
+  PickedEffort: { effort: Schema.String },
   Submitted: {},
   Made: { name: Schema.String },
   Failed: { reason: Schema.String },
@@ -28,16 +34,36 @@ const LoadNames = Command.make("jobNew/LoadNames", {}, () =>
   }),
 )
 
+const LoadEfforts = Command.make("jobNew/LoadEfforts", {}, () =>
+  Effect.promise(async () => {
+    const [read, defaults] = await Promise.all([loadHarnesses(""), loadAgentDefaults()])
+    const own = read.ok ? read.value.find((one) => one.id === "claude-sdk") : undefined
+    const levels = own ? effortsFor(own, defaults.ok ? (defaults.value.claudeModel ?? "") : "") : []
+    const effort = defaults.ok ? (defaults.value.claudeEffort ?? "") : ""
+    return JobNewMessage.LoadedEfforts({ levels, effort: levels.includes(effort) ? effort : "" })
+  }),
+)
+
+const codeOf = (starter: JobStarter, effort: string) =>
+  starter === "agent" && inCloud() ? agentScript(effort) : starters[starter].spec.code
+
 const Create = Command.make(
   "jobNew/Create",
-  { args: { name: Schema.String, description: Schema.String, starter: JobStarter } },
-  ({ name, description, starter }) =>
+  {
+    args: {
+      name: Schema.String,
+      description: Schema.String,
+      starter: JobStarter,
+      effort: Schema.String,
+    },
+  },
+  ({ name, description, starter, effort }) =>
     Effect.promise(async () => {
       const spec = starters[starter].spec
       const got = await createJob({
         name,
         ...(description.trim() === "" ? {} : { description }),
-        code: spec.code,
+        code: codeOf(starter, effort),
         ...(spec.dependencies === undefined ? {} : { dependencies: spec.dependencies }),
         ...(spec.settings === undefined ? {} : { settings: spec.settings }),
       })
@@ -56,6 +82,8 @@ export const JobNew = Html.component({
     name: Schema.String,
     /** Whether the name is still the one made up from the starter. */
     named: Schema.Boolean,
+    levels: Schema.Array(Schema.String),
+    effort: Schema.String,
     description: Schema.String,
     error: Schema.NullOr(Schema.String),
     saving: Schema.Boolean,
@@ -67,11 +95,17 @@ export const JobNew = Html.component({
     $.set({
       name: starters[$.props.starter].name,
       named: false,
+      levels: [],
+      effort: "",
       description: "",
       error: null,
       saving: false,
-    }).run(LoadNames.make()),
+    })
+      .run(LoadNames.make())
+      .run(...($.props.starter === "agent" && inCloud() ? [LoadEfforts.make()] : [])),
   update: {
+    LoadedEfforts: ($, { levels, effort }) => $.evolve({ levels, effort }),
+    PickedEffort: ($, { effort }) => $.evolve({ effort }),
     LoadedNames: ($, { names }) =>
       $.model.named ? $ : $.evolve({ name: freshName(starters[$.props.starter].name, names) }),
     Typed: ($, { field, value }) =>
@@ -84,6 +118,7 @@ export const JobNew = Html.component({
               name: $.model.name.trim(),
               description: $.model.description,
               starter: $.props.starter,
+              effort: $.model.effort,
             }),
           ),
     Made: ($, { name }) => $.evolve({ saving: false }).run(go(jobRoute(name, "code"))),
@@ -118,11 +153,19 @@ export const JobNew = Html.component({
                 ),
             ),
           ),
+          starter === "agent" &&
+            model.levels.length > 0 &&
+            h.label.class("flex flex-col gap-1 text-12 text-muted").children(
+              "Thinking effort",
+              EffortSelect(h, model.levels, model.effort, (effort) =>
+                JobNewMessage.PickedEffort({ effort }),
+              ),
+            ),
           h.pre
             .class(
               "max-h-log overflow-auto whitespace-pre rounded-surface bg-surface-deep p-3 font-mono text-12 text-ink",
             )
-            .children(starters[starter].spec.code),
+            .children(codeOf(starter, model.effort)),
         ),
         h.form
           .class("flex max-w-prose flex-col gap-3")

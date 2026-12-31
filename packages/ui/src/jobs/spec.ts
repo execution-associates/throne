@@ -628,6 +628,23 @@ export interface Starter {
   readonly spec: JobSpec
 }
 
+export const agentScript = (effort?: string) => `import { Effect } from "effect"
+import { agent, Script } from "throne"
+
+export default Script.make("start-an-agent", {
+  run: Effect.fn(function* () {
+    const started = yield* agent({
+      repo: "scratch",
+      prompt: "Say hello, then stop.",
+      title: "Hello from a job",${effort !== undefined ? `\n      effort: ${JSON.stringify(effort)},` : ""}
+    })
+    yield* Effect.log("started", started.address)
+    yield* started.done({ timeout: "1 hour" })
+    return { agent: started.address }
+  }),
+})
+`
+
 /** The scripts a new job starts from (packages/server's sdk/index.ts is what they are written with). */
 export const starters: Record<JobStarter, Starter> = {
   blank: {
@@ -688,22 +705,7 @@ export default Script.make("message-a-bot", {
     blurb: "Starts an agent with a prompt and waits until it is done.",
     name: "start-an-agent",
     spec: {
-      code: `import { Effect } from "effect"
-import { agent, Script } from "throne"
-
-export default Script.make("start-an-agent", {
-  run: Effect.fn(function* () {
-    const started = yield* agent({
-      repo: "scratch",
-      prompt: "Say hello, then stop.",
-      title: "Hello from a job",
-    })
-    yield* Effect.log("started", started.address)
-    yield* started.done({ timeout: "1 hour" })
-    return { agent: started.address }
-  }),
-})
-`,
+      code: agentScript(),
     },
   },
 }

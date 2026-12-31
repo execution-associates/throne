@@ -27,8 +27,9 @@ import { FleetWatch } from "./pages.ts"
 import { isBusy } from "./line.ts"
 import { Accounts, wayOn } from "./own.ts"
 import { inOurWords } from "./named.ts"
-import { closedStatus } from "./model.ts"
+import { closedStatus, effortFor } from "./model.ts"
 import { askOnce, NoAnswer } from "./once.ts"
+import { AgentDefaultsStore } from "../../../server/src/agent-defaults.ts"
 import { AgentAsks } from "../../../server/src/agent-asks.ts"
 import type { Seal } from "../../../server/src/agent-secrets.ts"
 import { toolsFor } from "../../../server/src/api-server-settings.ts"
@@ -37,7 +38,6 @@ import { AskDelivery } from "../../../server/src/ask-delivery.ts"
 import { AskViews } from "../../../server/src/ask-views.ts"
 import { Bots } from "../../../server/src/bots.ts"
 import type { Target } from "../../../server/src/gateway/events/model.ts"
-import type { Harness } from "../../../server/src/harness.ts"
 import type { EventLog } from "../../../server/src/log/log.ts"
 import { type Mask, maskText } from "../../../server/src/mask.ts"
 import type { Tool } from "../../../server/src/mcp.ts"
@@ -173,7 +173,7 @@ class Archive extends ParkedAgents {
 /** What allows something, or says on whose key: the person does it, on throne's own page. No client, no tool. */
 const personal = new Set(
   `answer_permission press_dialog_key answer_question answer_questions
-  answer_bot set_allowed_tools
+  answer_bot set_allowed_tools set_agent_effort
   update_providers probe_provider_models refresh_provider_models set_model_available set_fallbacks`.split(
     /\s+/,
   ),
@@ -182,7 +182,7 @@ const onlyThem = "Only the person allows this, on throne's own page."
 /** An ask that ran out wakes its agent: soon after soon, and it would never sleep. */
 const leastMinutes = 5
 /** The actions that this file adds. */
-const own = /_allowed_tools$/
+const own = /_allowed_tools$|^set_agent_effort$/
 const allowedKey = "cloud_allowed_tools"
 const askKey = "cloud_asks_first"
 
@@ -238,6 +238,7 @@ const busyAgainMs = 120_000
 export class Agents {
   readonly asks: AgentAskDeps & { readonly asks: AgentAsks }
   readonly actions: ReadonlyArray<ThroneAction>
+  private readonly defaults: AgentDefaultsStore
   private readonly turns: Turns
   private readonly ownAsks: OwnAsks
   private readonly delivery: AskDelivery
@@ -256,9 +257,9 @@ export class Agents {
       hold: deps.hold,
       changed: () => agents.moved(),
     })
-    await accounts.begin()
-    // Before anything of it is read.
+    // Give old answers their original public model name before sessions take their new one.
     await inOurWords(deps.db)
+    await accounts.begin()
     const core = new Core({
       db: deps.db,
       ...(deps.shell ? { shell: deps.shell } : {}),
@@ -288,6 +289,7 @@ export class Agents {
     private readonly accounts: Accounts,
   ) {
     const { db } = deps
+    this.defaults = new AgentDefaultsStore(db)
     this.ownAsks = new OwnAsks(db)
     this.turns = core.turns = new Turns({
       db,
@@ -401,8 +403,8 @@ export class Agents {
     }
     const replies = new ReplyInbox(db, async () => ({ code: 0, stdout: "" }), Date.now, deps.log)
     const own = this.accounts
-    const harness: Harness & { readonly id: "claude-sdk" } = {
-      id: "claude-sdk",
+    const harness = {
+      id: "claude-sdk" as const,
       label: "Throne's own agent",
       // The person's own come and go while the machine is up.
       get effortLevels() {
@@ -410,6 +412,12 @@ export class Agents {
       },
       get models() {
         return own.models.map((one) => one.id)
+      },
+      get modelEfforts() {
+        return Object.fromEntries(own.models.map((one) => [one.id, one.efforts ?? []]))
+      },
+      get modelNames() {
+        return Object.fromEntries(own.models.map((one) => [one.id, one.name ?? one.id]))
       },
       aliases: {},
       planMode: false,
@@ -471,8 +479,35 @@ export class Agents {
       )
   }
 
+  /** Resolve an old selection before launch, including one from a job or another agent. */
+  choice(model: string, asked: string, fallback = "") {
+    const id = this.accounts.aliases.resolve(model.trim())
+    const selected = id ? this.accounts.find(id) : this.accounts.models[0]
+    if (id && !selected) throw new ActionError(`there is no model ${id} here`)
+    const effort = effortFor(selected, asked.trim())
+    if (effort === undefined) throw new ActionError("This model does not offer that effort.")
+    return { model: id, effort, inherited: effortFor(selected, fallback) ?? "" }
+  }
+
   private served(one: ThroneAction): ThroneAction {
     const run = one.run as (args: Record<string, unknown>) => unknown
+    if (one.name === "set_agent_defaults")
+      return {
+        ...one,
+        run: async (given: never) => {
+          const args: { claudeModel?: string | null; claudeEffort?: string | null } = given
+          if (args.claudeModel === undefined && args.claudeEffort === undefined) return run(args)
+          const saved = await this.defaults.read()
+          const model = args.claudeModel === undefined ? saved.claudeModel : args.claudeModel
+          const choice = this.choice(model ?? "", args.claudeEffort ?? "", saved.claudeEffort)
+          return run({
+            ...args,
+            ...(args.claudeModel === undefined ? {} : { claudeModel: choice.model || null }),
+            claudeEffort:
+              (args.claudeEffort === undefined ? choice.inherited : choice.effort) || null,
+          })
+        },
+      }
     if (one.name === "create_agent")
       return {
         ...one,
@@ -484,7 +519,15 @@ export class Agents {
               `There is no model here for an agent to run on yet. ${wayOn}`,
               503,
             )
-          return run(args)
+          const input: { model?: string; effort?: string } = args
+          const saved = await this.defaults.read()
+          const first = this.accounts.models[0]!.id
+          const usual = saved.claudeModel || first
+          const choice = this.choice(input.model ?? usual, input.effort ?? "", saved.claudeEffort)
+          const model = choice.model || first
+          const effort =
+            input.effort === undefined && model === usual ? choice.inherited : choice.effort
+          return run({ ...input, model, effort })
         },
       }
     if (one.name === "forget_archived")
@@ -511,6 +554,27 @@ export class Agents {
   private own(): ReadonlyArray<ThroneAction> {
     const { db } = this.deps
     return [
+      action({
+        name: "set_agent_effort",
+        description:
+          "Set how much this agent thinks from its next model call. Empty uses the model default.",
+        method: "POST",
+        path: "agents/effort",
+        input: Schema.Struct({ agent: Schema.String, effort: Schema.String }),
+        run: async ({ agent: address, effort: asked }) =>
+          db.tx(async () => {
+            const session = this.core.sessionAt(address)
+            const row = session && (await this.turns.session(session))
+            if (!row) throw new ActionError("no such agent", 404)
+            const { effort } = this.choice(row.model, asked)
+            await db.run("UPDATE cloud_sessions SET effort=? WHERE id=?", effort, row.id)
+            await this.core.call("terminal.label", {
+              terminal: address,
+              labels: { "throne.effort": effort },
+            })
+            return { address, effort }
+          }),
+      }),
       action({
         name: "get_allowed_tools",
         description:
@@ -740,6 +804,9 @@ export class Agents {
         terminal: address,
         labels: { [othersLabel]: others ? "1" : "" },
       })
+  }
+  modelWaiting(id: string, queued: boolean, revision: number): void {
+    this.turns.modelWaiting(id, queued, revision)
   }
   /** The person gave the browser back to an agent that waits for it. */
   async browserBack(address: string): Promise<void> {
