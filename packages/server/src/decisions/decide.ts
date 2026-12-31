@@ -2,6 +2,7 @@
 // Decision models): one row in `kv`, the keys references that are read when a
 // request needs them.
 import type { Db } from "@throne/chat-server/pg"
+import { envRefusal, serviceEnvRef } from "../secrets.ts"
 import { google } from "./google.ts"
 import {
   badQuestions,
@@ -36,6 +37,7 @@ export function validModel(given: DecisionModel): DecisionModel {
   if (!/^\S{1,200}$/.test(given.model)) throw wrong("its model is a name with no spaces")
   if (!keyRule.test(given.key))
     throw wrong("its key is a reference, op://vault/item/field, secret:NAME or env:NAME")
+  if (serviceEnvRef(given.key)) throw wrong(`${envRefusal} Use secret:NAME or an op:// reference.`)
   if (given.provider === "cloudflare" && !/^[a-f0-9]{32}$/i.test(given.account ?? ""))
     throw wrong("Cloudflare needs an account id")
   // What is in throne's own environment goes to the providers it knows, or stays on this machine.

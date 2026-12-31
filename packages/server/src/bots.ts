@@ -15,6 +15,7 @@ import { confirmDevChannels, devChannelArgs } from "./dev-channels.ts"
 import type { BotEnvironment } from "./fnox.ts"
 import { modArgs } from "./modplugin.ts"
 import { chatServer, InvalidMcpFile } from "./provision.ts"
+import { envRefusal, serviceEnvRef } from "./secrets.ts"
 import type { SessionMod } from "./session-mod.ts"
 import { tapEnvNames } from "./tap-client.ts"
 
@@ -75,6 +76,8 @@ export type Environment = Pick<
 
 /** What the supervisor needs from herdr-core, so tests can stand in for it. */
 export interface Core {
+  /** On a split install, try the directory as the agents user. A core outage rejects. */
+  readonly canEnter?: (folder: string) => Promise<boolean>
   /** One was made: it works for whoever made it (people.ts). */
   readonly made?: (name: string) => Promise<void>
   readonly connected: () => boolean
@@ -450,6 +453,28 @@ export class Bots {
     return env
   }
 
+  async setEnv(name: string, key: string, value: string, secret: boolean) {
+    if (serviceEnvRef(value)) throw new BotError(`${envRefusal} Enter the value directly.`, 400)
+    const entry = await (await this.environment(name)).set(key, value, secret)
+    // Replacing a legacy reference must also stop the next launch from importing it.
+    if (agentMachine)
+      await this.db.run(
+        "UPDATE bots SET env = (env::jsonb - ?::text)::text WHERE name = ? AND env <> '{}'",
+        key,
+        name,
+      )
+    return entry
+  }
+
+  private checkEnv(env: string) {
+    const pending = JSON.parse(env) as Record<string, string>
+    for (const [key, value] of Object.entries(pending)) {
+      if (serviceEnvRef(value))
+        throw new BotError(`${envRefusal} Set ${key} directly in the bot’s environment.`, 400)
+    }
+    return pending
+  }
+
   /** Creates a bot, or replaces the settings of the one with that name. */
   async save(input: Partial<BotSpec>): Promise<BotSpec> {
     const name = String(input.name ?? "")
@@ -481,6 +506,13 @@ export class Bots {
     const profile = input.profile ? String(input.profile) : null
     if (profile !== null && !/^[A-Za-z0-9._-]{1,64}$/.test(profile)) {
       throw new BotError("a profile is a profile's name, or none", 400)
+    }
+    if (agentMachine) {
+      const previous = await this.db.get<{ env: string }>(
+        "SELECT env FROM bots WHERE name = ?",
+        name,
+      )
+      if (previous) this.checkEnv(previous.env)
     }
     // A bot's environment is its fnox store, set through its own routes: a
     // settings save never touches it, nor the references a bot from before
@@ -774,7 +806,23 @@ export class Bots {
     this.attempts.set(row.name, attempt)
     const spec = specOf(row)
     const machine = spec.machine
-    await this.migrate(row, spec)
+    const pending = this.checkEnv(row.env)
+    if (isAgentMachine(machine)) {
+      if (!this.core.canEnter) throw new BotError("Could not check the bot’s folder.", 503)
+      if (!(await this.core.canEnter(row.folder))) {
+        await this.db.run(
+          "UPDATE bots SET held = 1 WHERE name = ? AND folder = ? AND machine IS NOT DISTINCT FROM ?",
+          row.name,
+          row.folder,
+          row.machine,
+        )
+        throw new BotError(
+          `The agents user can’t enter ${row.folder}. Give it access or change the bot’s folder, then start the bot.`,
+          409,
+        )
+      }
+    }
+    await this.migrate(row, spec, pending)
     // Its environment is its fnox store: the session runs under `fnox exec`.
     const environment = this.core.environment(spec)
     const store = await environment?.launch()
@@ -1009,8 +1057,7 @@ export class Bots {
    * value that was written as it is goes in as not secret. An `op://` value
    * is copied, so it no longer follows 1Password when it changes there.
    */
-  private async migrate(row: Row, spec: BotSpec): Promise<void> {
-    const pending = JSON.parse(row.env) as Record<string, string>
+  private async migrate(row: Row, spec: BotSpec, pending: Record<string, string>): Promise<void> {
     if (Object.keys(pending).length === 0) return
     const env = this.core.environment(spec)
     if (!env) {

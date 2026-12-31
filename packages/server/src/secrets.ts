@@ -16,6 +16,11 @@ import type { OnePasswordItem } from "./onepassword.ts"
 
 export class SecretError extends Error {}
 
+/** A split install keeps the service account's environment private. */
+export const serviceEnvRef = (value: string | undefined): boolean =>
+  !!agentMachine && value?.trimStart().startsWith("env:") === true
+export const envRefusal = "This machine can’t use env: references."
+
 let keptSecret: ((name: string) => Promise<string>) | undefined
 /** How `secret:NAME`, one of the secrets throne keeps for agents (agent-secrets.ts), is read here. */
 export const readKeptSecrets = (read: (name: string) => Promise<string>): void => {
@@ -44,8 +49,8 @@ export async function resolveRef(value: string): Promise<string> {
     return keptSecret(value.slice(7))
   }
   if (value.startsWith("env:")) {
-    if (agentMachine)
-      throw new SecretError("Service environment references are unavailable on this machine")
+    if (serviceEnvRef(value))
+      throw new SecretError(`${envRefusal} Replace the reference in Settings.`)
     const found = process.env[value.slice(4)]
     if (found === undefined) throw new SecretError(`${value} is not set`)
     return found

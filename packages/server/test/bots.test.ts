@@ -45,6 +45,7 @@ async function world(
   mod: Core["mod"] = async () => null,
   chat?: Core["chat"],
   tidyFolder?: Core["tidyFolder"],
+  canEnter?: Core["canEnter"],
 ) {
   let clock = 1_000_000
   let connected = true
@@ -99,6 +100,7 @@ async function world(
     ...(gatewayServers ? { gatewayServers } : {}),
     ...(chat ? { chat } : {}),
     ...(tidyFolder ? { tidyFolder } : {}),
+    ...(canEnter ? { canEnter } : {}),
     connected: () => connected,
     fleet: (): Fleet => ({ core: "test", connected, terminals }),
     run: async (params) => {
@@ -961,3 +963,54 @@ test("a launch whose throne-chat entry was written is labelled as hearing typed 
   await bots.tick()
   expect(written).toHaveLength(6)
 })
+
+test("split bot folder checks distinguish access denial from a core outage", async () => {
+  // The installation mode is fixed when the server modules load.
+  if (!process.env.THRONE_AGENT_MACHINE) {
+    const child = Bun.spawn(
+      [process.execPath, "test", import.meta.path, "-t", "split bot folder checks"],
+      {
+        env: { ...process.env, THRONE_AGENT_MACHINE: "home" },
+        stdout: "inherit",
+        stderr: "inherit",
+      },
+    )
+    expect(await child.exited).toBe(0)
+    return
+  }
+  let calls = 0
+  const { bots, db, advance, runs, stores } = await world(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    async (folder) => {
+      expect(folder).toBe(spec.folder)
+      calls++
+      if (calls === 1) throw new Error("core offline")
+      return calls > 2
+    },
+  )
+  await bots.save({ ...spec, autostart: true })
+  await bots.tick()
+  expect(await bots.get(spec.name)).toMatchObject({ held: false, error: "core offline" })
+  advance(65000)
+  await bots.tick()
+  const stopped = await bots.get(spec.name)
+  expect(stopped.held).toBe(true)
+  expect(stopped.error).toContain(spec.folder)
+  advance(65000)
+  await bots.tick()
+  expect(calls).toBe(2)
+  expect(runs).toHaveLength(0)
+  await db.run(
+    "UPDATE bots SET env=? WHERE name=?",
+    JSON.stringify({ TOKEN: "env:PRIVATE" }),
+    spec.name,
+  )
+  await bots.setEnv(spec.name, "TOKEN", "replacement", true)
+  await bots.start(spec.name)
+  expect(stores.get(spec.name)?.get("TOKEN")?.value).toBe("replacement")
+  expect(await bots.get(spec.name)).toMatchObject({ held: false, error: null })
+  expect(runs).toHaveLength(1)
+}, 20000)

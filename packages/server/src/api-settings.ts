@@ -22,7 +22,7 @@ import type { Usage, UsageProvider } from "./usage.ts"
 import { readHostStats } from "./host-stats.ts"
 import type { HostTop } from "./host-top.ts"
 import { keyReference } from "./naming.ts"
-import { resolveRef } from "./secrets.ts"
+import { envRefusal, serviceEnvRef, resolveRef } from "./secrets.ts"
 import { type Credits, readCredits } from "./sdk/credits.ts"
 import { readClaudeApi, writeClaudeApi } from "./sdk/settings.ts"
 
@@ -870,6 +870,8 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
           const made = keyReference(value)
           if (!made)
             throw new ActionError(`${what} is a reference: op://vault/item/field or env:NAME`)
+          if (serviceEnvRef(made))
+            throw new ActionError(`${what}. ${envRefusal} Use an op:// reference.`)
           return made
         }
         if (grantUsd !== undefined && !(grantUsd >= 0 && grantUsd <= 100_000))

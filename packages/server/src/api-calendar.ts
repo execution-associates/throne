@@ -8,7 +8,7 @@ import type { Meeting } from "@throne/protocol"
 import { Schema } from "effect"
 import { action, ActionError, type ThroneAction } from "./actions.ts"
 import { type CalendarSettings, calendarSet, calendarUrl, nextMeeting } from "./calendar.ts"
-import { SecretError } from "./secrets.ts"
+import { envRefusal, serviceEnvRef, SecretError } from "./secrets.ts"
 
 const S = Schema
 const optional = Schema.optionalKey
@@ -82,6 +82,8 @@ export function calendarActions(deps: CalendarDeps): ReadonlyArray<ThroneAction>
       }),
       run: async ({ url, user, password }) => {
         const current = await deps.settings()
+        if (serviceEnvRef(password))
+          throw new ActionError(`${envRefusal} Enter the calendar password directly.`)
         const address = url === undefined ? current.url : url.trim() === "" ? "" : calendarUrl(url)
         if (address === null) throw new ActionError("url is the calendar's https address")
         kept = undefined
