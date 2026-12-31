@@ -149,7 +149,8 @@ export const openCloud = (
   const signedOut = () => {
     if (over) return
     over = true
-    reached({ at: "locked" })
+    clearTimeout(again)
+    all.reached(id, { at: "locked", signedOut: true })
     draw()
   }
   /** What the site's no comes to. */

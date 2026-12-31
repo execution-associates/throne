@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Throne chat</title>
+    <link rel="stylesheet" href="panel.css" />
+    <script type="module" src="panel.js"></script>
+  </head>
+  <body>
+    <section id="blank">
+      <p id="notice" role="status"></p>
+      <button id="open" hidden>Open Throne</button>
+    </section>
+    <main hidden>
+      <header>
+        <div>
+          <h1></h1>
+          <div id="status" role="status"></div>
+        </div>
+        <button id="full">Open Throne</button>
+      </header>
+      <section
+        id="log"
+        role="log"
+        tabindex="0"
+        aria-label="Conversation"
+        aria-live="polite"
+      ></section>
+      <section id="asks" aria-label="Questions" aria-live="polite"></section>
+      <footer>
+        <div id="error" role="alert"></div>
+        <div id="ticks" hidden>
+          <label
+            ><input id="allow" type="checkbox" /> Let this message also allow actions in my Chrome.
+            Someone else wrote to this agent.</label
+          ><label
+            ><input type="checkbox" id="always" /> Always let my messages to this agent act in
+            Chrome</label
+          >
+        </div>
+        <form id="compose">
+          <textarea
+            rows="2"
+            aria-label="Message the agent"
+            autocomplete="off"
+            placeholder="Message the agent…"
+          ></textarea>
+          <div class="bar">
+            <button id="stop" type="button">Stop</button
+            ><button class="primary" type="submit">Send</button>
+          </div>
+        </form>
+        <button id="take">Take this tab back</button>
+        <button id="off">Stop agents in this browser</button>
+      </footer>
+    </main>
+  </body>
+</html>
