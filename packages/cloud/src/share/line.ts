@@ -39,6 +39,7 @@ export interface SharingMeter {
   }): Promise<{ readonly pages: number; readonly mb: number; readonly opened: number } | null>
 }
 export interface Begins extends Version {
+  readonly private?: boolean
   readonly title: string
   readonly files: ReadonlyArray<SharedFile>
   /**
@@ -65,6 +66,7 @@ export interface Refused {
 export type ShareState = "shown" | "held" | "stopped" | "resting"
 
 export interface Shared {
+  readonly private?: boolean
   readonly page: string
   readonly title: string
   readonly url: string

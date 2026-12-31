@@ -364,7 +364,9 @@ export class Machine extends DurableObject<Env> {
   private async actionsOver(db: Db): Promise<ReadonlyArray<ThroneAction>> {
     const sealer = new Sealer(() => Buffer.from(this.env.SEALING_KEY, "base64"))
     const here: Here = { machine: this.env.MACHINE, key: this.env.SEALING_KEY }
+    const docs = (this.docs = new DocStore(db, { writer: true, tight: () => this.tight() }))
     this.parts = await parts({
+      docs,
       db,
       sealer,
       here,
@@ -383,7 +385,6 @@ export class Machine extends DurableObject<Env> {
       actions: () => actions,
     })
     const { log, secrets } = this.parts
-    const docs = (this.docs = new DocStore(db, { writer: true, tight: () => this.tight() }))
     const jobs = (this.jobs = new Jobs({
       db,
       sealer,

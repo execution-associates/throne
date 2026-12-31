@@ -157,6 +157,7 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
       title: of.title,
       files: of.files,
       scripts: of.scripts,
+      private: of.private === true,
       machine: this.ctx.props.machine,
       most: await this.shareMost(),
     })

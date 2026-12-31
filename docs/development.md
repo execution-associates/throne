@@ -414,17 +414,21 @@ granted to each caller.
     was asked about, its title too (`sum`). Of another state it is another question, and the one before is
     taken back. The person shares one from its tab, where they see first which files go out and which stay
     (`GET /api/shared/page`), and nothing goes out that isn't what they saw (`POST`; nobody else may). They
-    end it there or in Settings › Connections (`ui/src/share/SharedPages.ts`).
+    end it there or in Connections (`ui/src/share/SharedPages.ts`).
     - What goes out are the files that a web page is made of and nothing beside them, no hidden file, key or
       program (`types`, `excluded`), never `/files` or `/files/pages` as a whole, and no file that has the
       value of a secret in it. A change goes out only as it is shared again, under the same link.
     - A page that has no script of its own can run none there; where it has some, the person can have it
       shown without them, which stays so when it is shared again.
-    - What shows it is a Worker of the site's own behind `line.ts`, and no visitor reaches the machine. Docs
-      aren't shared from a cloud machine.
+    - What shows it is a Worker of the site's own behind `line.ts`, and no visitor reaches the machine. The MCP
+      tools `share`, `list_shares` and `unshare` use the same publisher. The first upload, every
+      Doc and opening a private link to the public require Inbox approval. A Doc is a read-only
+      snapshot of its Markdown as text. A private link keeps its address and gives no visitor access.
+      Ask for `visibility: "public"` to let anyone with the link read it. Named guests and writing
+      require a host that supports them.
   - What the site does for sharing:
-    - the binding `SHARES` to an entrypoint that is `Shares` (`line.ts`); without it there is no such tool,
-      button or setting. `SharesOffice` there is what it does for the site alone;
+    - the binding `SHARES` to an entrypoint that is `Shares` (`line.ts`); without it the tools say sharing is not
+      configured and there is no button or setting. `SharesOffice` there is what it does for the site alone;
     - `METER` may have a method `sharing({machine})`: `{pages, mb, opened}`, how many pages at once, the
       size of one and how often all are opened in a day; null, or no such method, is none.
   - What the site does for the browser:

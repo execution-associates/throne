@@ -3,6 +3,7 @@
 import type { Begins, SharedFile } from "../src/share/line.ts"
 
 interface Kept {
+  readonly private: boolean
   readonly title: string
   readonly files: ReadonlyArray<SharedFile>
   readonly version: string
@@ -24,6 +25,7 @@ const view = (at: string) => {
   return {
     page: at.split("/")[1]!,
     title: of.title,
+    private: of.private,
     url: `https://${at.split("/")[1]!.slice(0, 12)}.shared.example/secret/`,
     state: "shown",
     scripts: of.scripts,
@@ -61,6 +63,7 @@ const server = Bun.serve({
       if (files.some(({ hash }) => !bytes.has(hash))) return new Response("lacks", { status: 500 })
       const has = files.some(({ hash }) => bytes.get(hash)!.includes("<script"))
       shown.set(at, {
+        private: begun.get(`${at}/${of.version}`)!.private === true,
         title,
         files,
         version,

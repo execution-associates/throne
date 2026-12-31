@@ -9,8 +9,11 @@ import { action, ActionError, type ThroneAction } from "../../../server/src/acti
 import type { AgentAsks, Asker } from "../../../server/src/agent-asks.ts"
 import { readUiState } from "../../../server/src/api-settings.ts"
 import { type Admitted, route } from "../../../server/src/http.ts"
+import type { DocStore } from "../../../server/src/docs.ts"
+import { docScope, needsShareApproval, type Config } from "../../../server/src/shares.ts"
 import type { PageOwner } from "../../../server/src/pages.ts"
 import { excluded } from "../../../server/src/share-publish.ts"
+import { client } from "../pages/pages.ts"
 import { askingAgent } from "../apps/secrets.ts"
 import { speaker } from "../agents/who.ts"
 import { type Mask, maskText } from "../../../server/src/mask.ts"
@@ -77,9 +80,9 @@ const elsewhere = (text: string): boolean =>
     text,
   )
 
-export const nowhere = "Pages of this throne can't be shared by a link."
+export const nowhere = "Sharing is not configured on this machine."
 const why = {
-  full: "As many pages are shared as may be at once. End one first, in Settings › Connections.",
+  full: "As many pages are shared as may be at once. End one first, in Connections.",
   large: "This page is larger than a shared one may be.",
   stopped: "This page was stopped by the people who run this site, and can't be shared.",
   held: "Somebody at this site has to look at this page first. Until then it can't be shared again.",
@@ -109,10 +112,17 @@ interface Which {
   readonly pane: string
   readonly id: string
 }
+interface Proposal extends Which {
+  readonly sum: string
+  readonly private?: boolean
+  readonly prior?: string | null
+}
 interface Ready extends Which {
   readonly key: string
   readonly title: string
-  readonly files: ReadonlyArray<SharedFile & { readonly row: FileRow }>
+  readonly files: ReadonlyArray<
+    SharedFile & ({ readonly row: FileRow } | { readonly bytes: Uint8Array })
+  >
   /** One sum for all of it, its title too: what somebody said yes to is what goes out. */
   readonly sum: string
   /** The folder that they are from, or the one file. */
@@ -131,6 +141,7 @@ export class CloudShares {
   constructor(
     private readonly deps: {
       readonly db: Db
+      readonly docs: DocStore
       readonly store: FileStore
       /** None: there is no place to share at. */
       readonly way: ShareWay | undefined
@@ -160,8 +171,44 @@ export class CloudShares {
     return { way, bytes: most.bytes }
   }
 
+  configured() {
+    if (!this.deps.way) throw new ActionError(nowhere, 409)
+  }
+
+  /** A Doc goes out as text. Neither raw HTML nor links in its Markdown run in a visitor's browser. */
+  private async document(id: string, most: number): Promise<Ready> {
+    const { title, text } = await this.deps.docs.read(id).catch(() => {
+      throw new ActionError("No such doc.", 404)
+    })
+    const secrets = this.deps.secrets()
+    if (!secrets)
+      throw new ActionError("Throne can't check this doc for secrets yet. Try again.", 409)
+    const source = `${title}\n${text}`
+    if (maskText(source, secrets) !== source)
+      throw new ActionError("This doc contains a secret. Take it out before sharing.", 409)
+    const escape = (value: string) =>
+      value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    const bytes = new TextEncoder().encode(
+      `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title><style>body{font:18px/1.6 system-ui;max-width:44rem;margin:3rem auto;padding:0 1rem;overflow-wrap:anywhere;white-space:pre-wrap}</style><h1>${escape(title)}</h1>${escape(text)}`,
+    )
+    if (bytes.length > Math.min(most, documentBytes)) throw new ActionError(why.large, 409)
+    const hash = sha(bytes)
+    const which = { pane: docScope, id }
+    return {
+      ...which,
+      key: this.key(which),
+      title,
+      files: [{ path: "index.html", hash, size: bytes.length, type: types.html!, bytes }],
+      sum: hash,
+      from: title,
+      left: [],
+      elsewhere: false,
+    }
+  }
+
   /** Reads what a page would be shared as; nothing goes out. */
   private async ready({ pane, id }: Which, most: number): Promise<Ready> {
+    if (pane === docScope) return this.document(id, most)
     const page = (await readUiState(this.deps.db)).panes?.[pane]?.pages?.[id]
     if (!page) throw new ActionError("there is no such page", 404)
     if (!("path" in page))
@@ -239,7 +286,12 @@ export class CloudShares {
   }
 
   /** `scripts`: whether its own may run; left out, as it was chosen before, and else they do. */
-  private async publish(which: Which, sum: string, scripts?: boolean): Promise<Shared> {
+  private async publish(
+    which: Which,
+    sum: string,
+    scripts?: boolean,
+    proposal?: Proposal,
+  ): Promise<Shared> {
     const { way, bytes } = await this.way()
     const ready = await this.ready(which, bytes)
     if (ready.sum !== sum)
@@ -248,18 +300,25 @@ export class CloudShares {
         409,
       )
     const of = { page: ready.key, version: crypto.randomUUID() }
-    const runs =
-      scripts ?? (await way.shareList()).find((one) => one.page === ready.key)?.scripts !== "off"
+    const old = (await way.shareList()).find((one) => one.page === ready.key)
+    if (proposal?.prior !== undefined && (old?.version ?? null) !== proposal.prior)
+      throw new ActionError("Sharing changed since the question was asked. Ask again.", 409)
+    const runs = scripts ?? old?.scripts !== "off"
     const begun = await way.shareBegin({
       ...of,
       title: ready.title,
       files: ready.files.map(({ path, hash, size, type }) => ({ path, hash, size, type })),
       scripts: runs,
+      private: proposal?.private ?? false,
     })
     if ("no" in begun) throw new ActionError(why[begun.no], 409)
     const wanted = new Set(begun.missing)
-    for (const { hash, row } of ready.files)
-      if (wanted.delete(hash)) await way.sharePut({ ...of, hash }, await this.deps.store.read(row))
+    for (const file of ready.files)
+      if (wanted.delete(file.hash))
+        await way.sharePut(
+          { ...of, hash: file.hash },
+          "bytes" in file ? file.bytes : await this.deps.store.read(file.row),
+        )
     const done = await way.shareFinish(of)
     if ("no" in done) throw new ActionError(why[done.no], 409)
     return done
@@ -292,14 +351,14 @@ export class CloudShares {
 
   // ---- an agent asks -------------------------------------------------------------------------
 
-  private async pending(): Promise<Record<string, Which & { sum: string }>> {
+  private async pending(): Promise<Record<string, Proposal>> {
     const row = await this.deps.db.get<{ value: string }>(
       "SELECT value FROM kv WHERE key=?",
       pendingKey,
     )
-    return row ? (JSON.parse(row.value) as Record<string, Which & { sum: string }>) : {}
+    return row ? (JSON.parse(row.value) as Record<string, Proposal>) : {}
   }
-  private async keep(id: string, of: (Which & { sum: string }) | undefined): Promise<void> {
+  private async keep(id: string, of: Proposal | undefined): Promise<void> {
     await this.deps.db.tx(async () => {
       const { [id]: _, ...others } = await this.pending()
       const next = { ...others, ...(of ? { [id]: of } : {}) }
@@ -311,53 +370,137 @@ export class CloudShares {
     })
   }
   private async ask(id: string): Promise<object> {
+    const who = askingAgent()
+    if (!who)
+      return this.requestLink(client.page, id.replace(/^p:/, ""), { visibility: "public" }, client)
     const { bytes } = await this.way()
-    const owner = this.deps.ownerAt(askingAgent() ?? "")
-    if (!owner)
-      throw new ActionError("only an agent asks for this: the person shares it themselves", 403)
+    const owner = this.deps.ownerAt(who)
+    if (!owner) throw new ActionError("No such agent.", 404)
     const ready = await this.ready({ pane: owner.page, id }, bytes)
-    const asker = this.deps.asker(owner.address)
+    return this.propose(ready, this.deps.asker(owner.address), {
+      pane: owner.page,
+      id,
+      sum: ready.sum,
+    })
+  }
+
+  async links(pane: string, doc?: string) {
+    const rows = await this.list()
+    return rows.flatMap((one) => {
+      const id = doc ?? one.id
+      if (!id || one.page !== this.key({ pane: doc ? docScope : pane, id })) return []
+      return [
+        {
+          id,
+          ...(doc ? { doc } : {}),
+          title: one.title,
+          url: one.url,
+          visibility: one.private ? "private" : "public",
+          status: one.state === "shown" ? "live" : one.state,
+          version: one.version,
+          opened: one.opened.all,
+          people: doc ? 0 : {},
+          viewers: doc ? 0 : [],
+        },
+      ]
+    })
+  }
+  async endLink(pane: string, id: string) {
+    return this.go(async () => {
+      const page = this.key({ pane, id })
+      if (!(await this.deps.way!.shareList()).some((one) => one.page === page)) return false
+      await this.deps.way!.shareEnd(page)
+      return true
+    })
+  }
+  async requestLink(pane: string, id: string, options: Partial<Config>, owner: PageOwner) {
+    const { way, bytes } = await this.way()
+    if (
+      options.visibility === "people" ||
+      Object.keys(options.people ?? {}).length ||
+      options.anonymousWrite ||
+      options.pushAnonymous ||
+      options.account ||
+      options.host
+    )
+      throw new ActionError(
+        "This machine supports private and public read-only links on its sharing host.",
+      )
+    const ready = await this.ready({ pane, id }, bytes)
+    const old = (await way.shareList()).find((one) => one.page === ready.key)
+    const before = old ? (old.private ? "private" : "public") : undefined
+    const after = options.visibility ?? before ?? "private"
+    const proposal = {
+      pane,
+      id,
+      sum: ready.sum,
+      private: after === "private",
+      prior: old?.version ?? null,
+    }
+    if (!needsShareApproval(pane === docScope, before, after))
+      return this.go(() => this.publish(proposal, ready.sum, undefined, proposal))
+    return this.propose(
+      ready,
+      owner.address
+        ? this.deps.asker(owner.address)
+        : { address: "", title: pane === docScope ? "Share Doc" : "Share Page" },
+      proposal,
+    )
+  }
+  private async propose(ready: Ready, asker: Asker, proposal: Proposal) {
+    const doc = ready.pane === docScope
     // A yes is to what was asked about. Of another state of the page it is another question.
     const open = Object.entries(await this.pending())
     if (open.length >= mostAsked)
       throw new ActionError("Too many questions about pages are open. Wait for an answer.", 429)
     for (const [old, of] of open)
-      if (this.key(of) === ready.key && of.sum !== ready.sum)
+      if (
+        this.key(of) === ready.key &&
+        (of.sum !== ready.sum || !!of.private !== !!proposal.private || of.prior !== proposal.prior)
+      )
         // One that can't be taken back stays, and its yes shares nothing but what it was about.
         await this.deps
           .asks()
           .withdraw(asker, old, "The page changed, and it is asked again.")
           .catch(() => undefined)
     const notes = [
-      "Anybody who has the link can see it, as it is now. A later change goes out only when it is shared again. End it at any time, in the page's tab or in Settings › Connections.",
-      ready.files.length > 1
-        ? `It is ${ready.files.length} files from the folder ${named([ready.from])}: ${named(ready.files.map(({ path }) => path))}.${
-            ready.files.length > shownNames
-              ? " All of their names are in the page's tab, under Share."
-              : ""
-          }`
-        : `It is the file ${named([ready.from])}.`,
+      proposal.private
+        ? "The link will be private. Visitors cannot open it."
+        : "Anybody who has the link can see it, as it is now. A later change goes out only when it is shared again. End it at any time, in the page's tab or in Connections.",
+      doc
+        ? "This is a read-only copy of the doc as it is now."
+        : ready.files.length > 1
+          ? `It is ${ready.files.length} files from the folder ${named([ready.from])}: ${named(ready.files.map(({ path }) => path))}.${
+              ready.files.length > shownNames
+                ? " All of their names are in the page's tab, under Share."
+                : ""
+            }`
+          : `It is the file ${named([ready.from])}.`,
       ready.left.length > 0
         ? `These beside it stay here, as they are no part of a web page or may hold a key: ${named(ready.left)}.`
         : "",
       ready.elsewhere ? "What it loads from other addresses won't show there." : "",
     ].filter(Boolean)
     const { ask, created } = await this.deps.asks().create(asker, {
-      question: `Share the page "${ready.title}" by a link?`,
+      question: `Share the ${doc ? "doc" : "page"} "${ready.title}" ${proposal.private ? "privately" : "by a link"}?`,
       why: notes.join(" "),
       options: [
         { id: "share", label: "Share it" },
         { id: "no", label: "Not now" },
       ],
       allow_other: false,
-      dedupe_key: `share:${ready.key}:${ready.sum.slice(0, 32)}`,
+      dedupe_key: `share:${ready.key}:${sha(JSON.stringify(proposal)).slice(0, 32)}`,
     })
-    await this.keep(ask.id, { pane: ready.pane, id: ready.id, sum: ready.sum })
+    await this.keep(ask.id, proposal)
+    // An answer may have arrived between filing the question and storing its proposal.
+    await this.settled(ask.id)
     if (created) this.deps.filed(ask.id)
     return {
       ask_id: ask.id,
       waiting:
-        "The person is asked. You hear their answer as a message; when it is yes, list_shared_pages has the link to give them.",
+        proposal.prior !== undefined
+          ? "Waiting for Inbox approval. Check list_shares for the result."
+          : "The person is asked. You hear their answer as a message; when it is yes, list_shared_pages has the link to give them.",
       ...(ready.elsewhere
         ? {
             note: "It loads something from another address. Shared, it can't: put that into the page first.",
@@ -380,7 +523,7 @@ export class CloudShares {
       if (state === "open" || (state !== "answered" && again !== undefined)) return
       let failed: string | undefined
       if (state === "answered" && answer?.choice === "share")
-        await this.go(() => this.publish(of, of.sum)).catch((error: unknown) => {
+        await this.go(() => this.publish(of, of.sum, undefined, of)).catch((error: unknown) => {
           console.error("a page was not shared:", String(error))
           failed = error instanceof ActionError ? error.message : "It could not be shared just now."
         })

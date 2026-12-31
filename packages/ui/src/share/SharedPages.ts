@@ -15,6 +15,7 @@ import { Switch } from "../ui/Switch.ts"
 const S = Schema.String
 const Shared = Schema.Struct({
   page: S,
+  private: Schema.optionalKey(Schema.Boolean),
   title: S,
   url: S,
   state: Schema.Literals(["shown", "held", "stopped", "resting"]),
@@ -100,14 +101,16 @@ export const CopyLink = Command.make("shared/Copy", { args: { url: S } }, ({ url
 )
 
 /** What the link does now, where that isn't simply to show the page. */
-const standing = ({ state }: Shared): string | undefined =>
-  state === "held"
-    ? "Somebody at this site has to look at it first. The link opens after that."
-    : state === "stopped"
-      ? "The people who run this site have stopped it. The link opens nothing."
-      : state === "resting"
-        ? "Your machine rests, and the link with it."
-        : undefined
+const standing = ({ state, private: hidden }: Shared): string | undefined =>
+  hidden
+    ? "Private. Visitors cannot open this link."
+    : state === "held"
+      ? "Somebody at this site has to look at it first. The link opens after that."
+      : state === "stopped"
+        ? "The people who run this site have stopped it. The link opens nothing."
+        : state === "resting"
+          ? "Your machine rests, and the link with it."
+          : undefined
 const opened = ({ opened: { today, all } }: Shared) =>
   all === 0
     ? "Nobody has opened it yet."
@@ -208,7 +211,13 @@ export const SharedPage = Html.component({
     const one = data?.shared.find((it) => it.pane === page && it.id === id)
     // Where nothing can be shared there is nothing to press.
     if (!one && data?.can !== true) return h.div.class("contents")
-    const label = !one ? "Share" : one.state === "shown" ? "Shared" : "Shared · not shown"
+    const label = !one
+      ? "Share"
+      : one.private
+        ? "Private"
+        : one.state === "shown"
+          ? "Shared"
+          : "Shared · not shown"
     const note = (text: string) => h.p.class("text-13 text-muted").children(text)
     return h.div.class("contents").children(
       h.button
@@ -240,14 +249,18 @@ export const SharedPage = Html.component({
           error !== "" && ErrorLine(h, error),
           ...(one
             ? [
-                one.state !== "stopped" && Link(h, one, copied, M.Copies({ url: one.url })),
+                !one.private &&
+                  one.state !== "stopped" &&
+                  Link(h, one, copied, M.Copies({ url: one.url })),
                 h.p
                   .class(one.state === "shown" ? "text-muted" : "text-warn")
                   .attr("role", "status")
                   .children(standing(one) ?? opened(one)),
                 one.state !== "stopped" &&
                   note(
-                    "Anybody who has the link can see it, as it was when you shared it last. A change goes out only when you share it again, under the same link.",
+                    one.private
+                      ? "Sharing again makes this page public to anyone with the link."
+                      : "Anybody who has the link can see it, as it was when you shared it last. A change goes out only when you share it again, under the same link.",
                   ),
                 one.state !== "stopped" &&
                   (one.scripts === "none"
@@ -287,7 +300,11 @@ export const SharedPage = Html.component({
               one?.state !== "stopped" &&
               Button(h, {
                 kind: "primary",
-                label: one ? "Share it as it is now" : "Share this page",
+                label: one?.private
+                  ? "Make public"
+                  : one
+                    ? "Share it as it is now"
+                    : "Share this page",
                 pending: busy === "share",
               })
                 .disabled(busy !== "" || ready === null)
@@ -336,7 +353,7 @@ export const SharedPanel = Html.component({
               : `${data.shared.length} by a link`,
         warn: data?.shared.some(({ state }) => state === "held" || state === "stopped") === true,
         description:
-          "Pages that anybody can see who has their link. To share one, open it beside its agent and press Share.",
+          "Links to pages and read-only copies of docs. Anyone with a public link can open it.",
       },
       error !== "" && ErrorLine(h, error),
       data?.shared.length === 0 && h.p.class("text-13 text-muted").children("Nothing is shared."),
@@ -352,7 +369,9 @@ export const SharedPanel = Html.component({
                 .disabled(busy !== "")
                 .on("click", M.Ends({ page: one.page })),
             ),
-            one.state !== "stopped" && Link(h, one, copied, M.Copies({ url: one.url })),
+            !one.private &&
+              one.state !== "stopped" &&
+              Link(h, one, copied, M.Copies({ url: one.url })),
             h.p
               .class("text-13", one.state === "shown" ? "text-muted" : "text-warn")
               .attr("role", "status")

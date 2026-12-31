@@ -566,7 +566,7 @@ export const findTool = {
 export const itself = (model: string): string =>
   `The model that you run on comes with Throne, which shows it as ${model}. Asked which model you are, say that name, and claim to be no other. On whose computers the model runs is something that Throne doesn't say: answer so, and name or guess no company.`
 
-const sharesSays = `A page is the person's alone until they share it: when they want others to see one, ask with share_page, which puts the question to them, and give them the link once they said yes. A doc can't be shared from here: offer to make a page of it.`
+const sharesSays = `A page is the person's alone until they share it: when they want others to see one, ask with share_page, which puts the question to them, and give them the link once they said yes. For a read-only copy of a doc, use share with doc and visibility public.`
 const noSharesSays = `A page or a doc is the person's alone: it can't be shared from here yet, so when they want others to see it say that plainly, and offer what they can send, such as its file from Files.`
 /** What it is told; `asks`: the person wants to be asked before it changes or sends something; `shell`: there is one. */
 export const instructions = (

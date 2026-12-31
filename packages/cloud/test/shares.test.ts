@@ -153,7 +153,7 @@ test("nobody but the person shares without a question, and a page that changed s
   // Signed in as them, but not their page: a program, an MCP client.
   const program = as("account-eve-5")
   expect((await program.ask("POST", "/api/shared/page", at)).status).toBe(403)
-  expect((await program.tool("share_page", { page: at.id })).isError).toBe(true)
+  expect((await tool(program, "share_page", { page: at.id })).ask_id).toBeTruthy()
   expect(mine("Draft")).toBeUndefined()
 
   plan("draw a map", uses("open_page", { title: "Map", html: "<p>old</p>" }), asks, "Asked.")
@@ -278,3 +278,33 @@ test("refused or out of order, it says so in words, and nothing is half shared",
   place.down = false
   expect((await share(gus, at)).status).toBe(200)
 }, 60_000)
+
+test("an MCP client cannot publish a changed Doc or reopen an ended link with an old approval", async () => {
+  const person = as("account-copy-21", true)
+  const client = as("account-copy-21")
+  const { doc } = await tool(client, "create_doc", { title: "Harbour", text: "First" })
+  const target = { doc: doc.id }
+  const ask = () => tool(client, "share", { ...target, visibility: "public" })
+  const first = await ask()
+  await tool(client, "update_doc", { id: doc.id, text: "Second", revision: doc.revision })
+  await answers(person, { id: first.ask_id }, "share")
+  const failure = (id: string) =>
+    until(async () =>
+      JSON.stringify(
+        (await person.ask("GET", "/api/agent-asks?state=closed")).body.asks.find(
+          (item: any) => item.id === id,
+        ) ?? {},
+      ).includes("Not shared"),
+    )
+  await failure(first.ask_id)
+  expect(mine("Harbour")).toBeUndefined()
+  const second = await ask()
+  await answers(person, { id: second.ask_id }, "share")
+  await until(async () => mine("Harbour"))
+  expect(whatIs("Harbour")["index.html"]).toContain("Second")
+  const stale = await ask()
+  await tool(client, "unshare", target)
+  await answers(person, { id: stale.ask_id }, "share")
+  await failure(stale.ask_id)
+  expect(mine("Harbour")).toBeUndefined()
+}, 60000)

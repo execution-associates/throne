@@ -273,7 +273,7 @@ document.querySelector("h1").textContent = "Seen " + n
   await page.close()
 }, 60_000)
 
-test("the person shares a page from its tab, and ends it in Settings", async () => {
+test("the person shares a page from its tab, and ends it in Connections", async () => {
   const ann = as("account-ann-1", true)
   const { body } = await ann.ask("POST", "/api/agents", { prompt: "another one", scratch: true })
   const agent = String(body.address)
@@ -323,8 +323,7 @@ test("the person shares a page from its tab, and ends it in Settings", async () 
   await Bun.sleep(700)
   await look("share-phone")
   await page.setViewport({ width: 1300, height: 850 })
-  await page.goto(`http://127.0.0.1:${site.port}/settings/connections/shared-pages`)
-  await shows(page, "1 by a link")
+  await page.goto(`http://127.0.0.1:${site.port}/connections/throne/shared-pages`)
   await shows(page, "Opened 12 times")
   await Bun.sleep(300)
   await look("share-settings")

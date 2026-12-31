@@ -328,10 +328,15 @@ test("a page that turns on throne is another site to it", async () => {
     (await ann.get("/api/docs", { headers: { origin: base, "sec-fetch-site": "same-origin" } }))
       .status,
   ).toBe(200)
-  // There is no link to share yet, and it says so.
-  const shared = await ann.ask("POST", "/api/shares", { page: "claude.ai", id: "x" })
-  expect(shared).toMatchObject({ status: 409 })
-  expect(shared.body.error).toContain("cannot be shared by a link yet")
+  for (const [name, args] of [
+    ["share", { page: "x" }],
+    ["list_shares", {}],
+    ["unshare", { doc: "x" }],
+  ] as const) {
+    const result = await ann.tool(name, args)
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain("Sharing is not configured on this machine.")
+  }
 })
 
 test("every doc is written out for the page and the machine’s MCP client", async () => {

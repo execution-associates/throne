@@ -33,6 +33,7 @@ import { cloudPages } from "./pages/pages.ts"
 import { CloudShares } from "./share/share.ts"
 
 export interface PartsDeps {
+  readonly docs: import("../../server/src/docs.ts").DocStore
   readonly db: Db
   readonly sealer: Sealer
   readonly here: Here
@@ -96,18 +97,9 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
   const show = (frame: string) => deps.net.tell("opened", frame)
   const came = () => heard.look()
   const files = cloudFiles(db, show, (address) => agents.ownerAt(address) !== undefined)
-  const pages = cloudPages({
-    db,
-    files,
-    here,
-    site,
-    pages: deps.pages,
-    show,
-    ownerAt: (address) => agents.ownerAt(address),
-    came,
-  })
   const shares = new CloudShares({
     db,
+    docs: deps.docs,
     store: files.store,
     way: deps.shares ? deps.net : undefined,
     asks: () => agents.asks.asks,
@@ -115,6 +107,17 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     ownerAt: (address) => agents.ownerAt(address),
     asker: (address) => agents.asker(address),
     secrets: secrets.known,
+  })
+  const pages = cloudPages({
+    db,
+    shares,
+    files,
+    here,
+    site,
+    pages: deps.pages,
+    show,
+    ownerAt: (address) => agents.ownerAt(address),
+    came,
   })
   /** Throne's own alerts, in the person's Inbox. */
   const tell: Telling = {
