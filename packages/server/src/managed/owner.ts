@@ -11,13 +11,15 @@ export const roster = (now: Identity) => ({
     browsers: now.devices.filter((d) => d.person === one.id && d.kind === "browser").length,
     assistants: now.devices.filter((d) => d.person === one.id && d.kind === "assistant").length,
   })),
-  waiting: (now.waiting ?? []).map(({ id, name, email, words, until }) => ({
-    id,
-    name,
-    email,
-    words,
-    until,
-  })),
+  waiting: (now.waiting ?? [])
+    .filter((one) => !one.until || one.until > Date.now())
+    .map(({ id, name, email, words, until }) => ({
+      id,
+      name,
+      email,
+      words,
+      until,
+    })),
   invitations: (now.invitations ?? [])
     .filter((one) => one.until > Date.now())
     .map(({ id, name, email, until }) => ({ id, name, email, until })),

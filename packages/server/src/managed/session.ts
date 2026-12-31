@@ -263,7 +263,7 @@ export class ManagedSession {
         passkeys: this.identity.passkeys,
       }))
     if (this.over) return
-    if (!yes) return this.end("unproved")
+    if (!yes || this.now() >= asked.until) return this.end("unproved")
     const appKey = this.secure!.remote
     try {
       this.trust.waits(asked.invitation!, {

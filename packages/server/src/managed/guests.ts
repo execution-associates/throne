@@ -109,7 +109,11 @@ export const wait = (
   sharingOn(identity)
   const found = standing(identity, now).find((one) => one.id === invitation)
   if (!found) throw new IdentityError("That invitation is gone.")
-  if (identity.devices.some((one) => one.key === asked.key))
+  if (
+    identity.appsOnly ||
+    identity.devices.some((one) => one.key === asked.key) ||
+    identity.waiting?.some((one) => one.key === asked.key && (!one.until || one.until > now))
+  )
     throw new IdentityError("That browser is known here already.")
   if (
     found.person &&
@@ -169,6 +173,7 @@ export const answer = (
   if (!yes) return rest
   sharingOn(identity)
   if (
+    identity.appsOnly ||
     (found.until && found.until <= now) ||
     identity.devices.some((one) => one.key === found.key) ||
     (found.person && !identity.people?.some((one) => one.id === found.person))

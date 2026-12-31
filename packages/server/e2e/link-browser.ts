@@ -682,8 +682,37 @@ export async function sharedMachine(s: System) {
     })
     await shows(guest, "This browser")
     assert.equal(await guest.$(button("People")), null)
-    for (const browser of [guest, page])
-      assert.equal(await browser.evaluate(async () => (await fetch("/api/docs")).status), 200)
+    // Writes travel over each browser's own channel. Each reads what the other wrote.
+    for (const [writer, reader, title] of [
+      [guest, page, "Guest notes"],
+      [page, guest, "Owner notes"],
+    ] as const) {
+      const status = await writer.evaluate(
+        async (title) =>
+          (
+            await fetch("/api/docs", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ title }),
+            })
+          ).status,
+        title,
+      )
+      assert.equal(status, 201)
+      assert.ok(
+        await reader.evaluate(
+          async (title) => (await (await fetch("/api/docs")).text()).includes(title),
+          title,
+        ),
+      )
+    }
+    assert.equal(
+      await guest.evaluate(
+        async () =>
+          (await fetch("/api/server-settings/access", { method: "PUT", body: "{}" })).status,
+      ),
+      403,
+    )
     await press(page, "Done")
     await page.click('[data-setting="server/admins"] .setting-head')
     const admins = await page.waitForFunction(
