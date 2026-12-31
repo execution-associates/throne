@@ -18,6 +18,41 @@ const groups = [
 const stepMark = (state: string) =>
   state === "completed" ? "✓" : state === "in_progress" || state === "paused" ? "◐" : "○"
 
+/** A task: what it is, where it stands, and its steps, the finished ones folded away. */
+export const TaskCard = <M>(h: Html.H<M>, task: Item) => {
+  const step = (one: Item["steps"][number], at: number) =>
+    h.li
+      .key(String(at))
+      .class("flex gap-2 text-13", one.state === "completed" && "text-muted")
+      .children(
+        h.span.class("flex-none").attr("aria-label", one.state).children(stepMark(one.state)),
+        h.span.class("min-w-0").children(one.text),
+      )
+  const done = task.steps.filter((one) => one.state === "completed")
+  const rest = task.steps.filter((one) => one.state !== "completed")
+  return h.div
+    .class("claude-task flex flex-col gap-3")
+    .children(
+      h.div
+        .class("flex flex-col gap-2 rounded-control bg-plate p-3")
+        .children(
+          h.h3.class("text-16 font-medium text-strong").children(task.title),
+          task.about !== "" && h.p.class("text-13 text-ink").children(task.about),
+          task.line !== "" && h.p.class("text-12 text-muted").children(task.line),
+        ),
+      done.length > 0 &&
+        h.details
+          .class("px-1 text-13 text-muted")
+          .children(
+            h.summary
+              .class("cursor-pointer")
+              .children(`${done.length} earlier ${done.length === 1 ? "step" : "steps"}`),
+            h.ol.class("flex flex-col gap-2 pt-2").children(...done.map(step)),
+          ),
+      rest.length > 0 && h.ol.class("flex flex-col gap-2 px-1").children(...rest.map(step)),
+    )
+}
+
 export const Panel = <M>(
   h: Html.H<M>,
   o: {
@@ -51,32 +86,8 @@ export const Panel = <M>(
         .children(`← ${o.name}`),
       h.div
         .key("task")
-        .class("claude-task flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3")
-        .children(
-          h.h3.class("text-16 font-medium text-strong").children(picked.title),
-          picked.about !== "" && h.p.class("text-13 text-ink").children(picked.about),
-          h.p.class("text-12 text-muted").children(picked.line),
-          picked.steps.length > 0 &&
-            h.ol.class("flex flex-col gap-2").children(
-              ...picked.steps.map((step, at) =>
-                h.li
-                  .key(String(at))
-                  .class("flex gap-2 text-13", step.state === "completed" && "text-muted")
-                  .children(
-                    h.span
-                      .class("flex-none")
-                      .attr("aria-label", step.state)
-                      .children(stepMark(step.state)),
-                    h.span.class("min-w-0").children(step.text),
-                  ),
-              ),
-            ),
-          picked.thread !== "" &&
-            h.a
-              .class("claude-task-chat text-13 text-accent")
-              .attr("href", href(claudeRoute(o.chat, picked.thread)))
-              .children("Open its chat"),
-        ),
+        .class("flex min-h-0 flex-1 flex-col overflow-auto p-3")
+        .children(TaskCard(h, picked)),
     ]
 
   const row = (one: Item) => {
@@ -95,8 +106,8 @@ export const Panel = <M>(
     ]
     const look =
       "claude-item flex w-full min-w-0 cursor-pointer flex-col rounded-control px-2 py-2 text-left text-ink no-underline hover:bg-hover"
-    // A thread opens beside its chat; a task opens here, with its steps.
-    return o.name === "Threads"
+    // Its thread opens beside the chat, to be read and answered; a task with none opens here.
+    return one.thread !== ""
       ? h.a
           .key(one.id)
           .class(look)

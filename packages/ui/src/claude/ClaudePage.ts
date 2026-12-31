@@ -12,7 +12,7 @@ import { Loading } from "../ui/Loading.ts"
 import { Prose } from "../ui/Prose.ts"
 import { chatMark, unreadDot } from "./mark.ts"
 import { Chat, Item, postMessage, readBeside, readChats, readMessages, Said } from "./client.ts"
-import { Panel } from "./panel.ts"
+import { Panel, TaskCard } from "./panel.ts"
 
 export const ClaudePageMessage = UiSchema.TaggedEnum({
   Ticked: {},
@@ -425,8 +425,18 @@ export const ClaudePage = Html.component({
                 h.textarea
                   .class(fieldClass("claude-input min-h-row flex-1 resize-none py-2"))
                   .attr("rows", "2")
-                  .attr("aria-label", thread === "" ? "Message" : "Reply")
-                  .attr("placeholder", thread === "" ? `Message ${open?.name ?? ""}` : "Reply…")
+                  .attr(
+                    "aria-label",
+                    thread === "" ? "Message" : task ? "Reply to task" : "Reply in thread",
+                  )
+                  .attr(
+                    "placeholder",
+                    thread === ""
+                      ? `Message ${open?.name ?? ""}`
+                      : task
+                        ? "Reply to task…"
+                        : "Reply in thread…",
+                  )
                   .value(model.draft)
                   .on("input", ({ value }) => M.Typed({ text: value }))
                   .on(
@@ -443,6 +453,21 @@ export const ClaudePage = Html.component({
                 }),
               ),
             )
+
+    /** The task the open thread is, when it is one. */
+    const task =
+      open?.kind === "duet" ? model.items?.find((one) => one.thread === thread) : undefined
+    const threadMessages = () =>
+      h.div
+        .class("flex flex-col gap-4")
+        .children(
+          model.threadError !== "" && Problem(h, model.threadError),
+          model.replies === null
+            ? model.threadError === "" && Loading(h, "Loading the thread…")
+            : h.div
+                .class("flex flex-col gap-4")
+                .children(...latest(model.replies).map((one) => message(one, true))),
+        )
 
     const conversation = () =>
       h.div
@@ -550,25 +575,21 @@ export const ClaudePage = Html.component({
                         h.span
                           .class("truncate-1 min-w-0 font-medium text-strong")
                           .children(
-                            model.items?.find((one) => one.thread === thread)?.title ?? "Thread",
+                            task
+                              ? "Task"
+                              : (model.items?.find((one) => one.thread === thread)?.title ??
+                                  "Thread"),
                           ),
                       ),
-                    h.div
-                      .key("replies")
-                      .class("flex min-h-0 flex-1 flex-col-reverse overflow-auto px-3 py-3")
-                      .children(
-                        h.div
-                          .class("flex flex-col gap-4")
-                          .children(
-                            model.replies === null
-                              ? Loading(h, "Loading the thread…")
-                              : h.div
-                                  .class("flex flex-col gap-4")
-                                  .children(
-                                    ...latest(model.replies).map((one) => message(one, true)),
-                                  ),
-                          ),
-                      ),
+                    task === undefined
+                      ? h.div
+                          .key("replies")
+                          .class("flex min-h-0 flex-1 flex-col-reverse overflow-auto px-3 py-3")
+                          .children(threadMessages())
+                      : h.div
+                          .key("task")
+                          .class("flex min-h-0 flex-1 flex-col gap-4 overflow-auto px-3 py-3")
+                          .children(TaskCard(h, task), threadMessages()),
                     composer(),
                   ],
             ),
