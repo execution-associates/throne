@@ -24,6 +24,8 @@ export const place = {
   refuseFinish: false,
   missing: false,
   lostReply: false,
+  /** A finish waits for this. */
+  held: undefined as Promise<void> | undefined,
   versions: [] as string[],
 }
 const view = (at: string) => {
@@ -75,6 +77,7 @@ const server = Bun.serve({
     }
     if (what === "finish") {
       place.versions.push(of.version)
+      await place.held
       if (place.refuseFinish) return new Response("not ready", { status: 503 })
       if (place.missing) return Response.json({ no: "missing" })
       if (shown.get(at)?.version === of.version) return Response.json(view(at))

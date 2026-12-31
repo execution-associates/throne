@@ -18,6 +18,7 @@ beforeEach(() => {
     no: undefined,
     down: false,
     loseFinish: false,
+    held: undefined,
   })
 })
 
@@ -562,6 +563,31 @@ test("a first publish that waits is listed with its title, and cancelled while t
   expect(await shared(who)).toMatchObject({ shared: [], waiting: [] })
   await Bun.sleep(5500)
   expect(mine("Slow")).toBeUndefined()
+}, 60000)
+
+const closedAsk = async (who: Who, id: string) =>
+  (await who.ask("GET", "/api/agent-asks?state=closed")).body.asks.find((one: any) => one.id === id)
+
+test("a yes that comes just as the link is ended says that nothing was shared", async () => {
+  const who = as("account-late-36", true)
+  const { id } = await page(who, "Late", "<p>Late</p>")
+  const { ask_id } = await tool(who, "share", { page: id, visibility: "public" })
+  const other = await page(who, "Busy", "<p>Busy</p>")
+  // Something else goes out just now, so that the end and the answer both wait for their turn.
+  let go = () => {}
+  place.held = new Promise<void>((done) => (go = done))
+  const busy = share(who, other)
+  await until(async () => place.calls.includes("finish"))
+  const ended = tool(who, "unshare", { page: id })
+  await Bun.sleep(500)
+  const answered = answers(who, { id: ask_id }, "share")
+  await Bun.sleep(500)
+  go()
+  await Promise.all([busy, ended, answered])
+  await until(async () => (await closedAsk(who, ask_id))?.answer.label.startsWith("Not shared"))
+  expect((await closedAsk(who, ask_id)).answer.label).toBe("Not shared: sharing was ended.")
+  expect((await tool(who, "get_ask", { ask_id })).text).toBe("Not shared: sharing was ended.")
+  expect(mine("Late")).toBeUndefined()
 }, 60000)
 
 test("a question that can't be read never keeps a link from being made private or ended", async () => {

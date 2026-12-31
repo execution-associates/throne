@@ -97,6 +97,7 @@ const why = {
 const sourceKey = "cloud:share-sources"
 const pendingKey = "cloud:share-asks"
 const direct = "upload:"
+const endedSince = "Not shared: sharing was ended."
 const checking = {
   pending: true,
   message:
@@ -555,6 +556,10 @@ export class CloudShares {
       const ask = await asks.get(id).catch(gone)
       if (ask && (ask.state === "open" || ask.state === "dropped"))
         await asks.withdraw(ask.agent, id, "Sharing was cancelled.")
+      // It may have been answered meanwhile.
+      const now = ask && (await asks.get(id))
+      if (now?.state === "answered" && now.answer?.choice === "share")
+        await asks.reportFailure(id, endedSince)
       await this.keep(id, undefined)
     } catch (error) {
       console.error("the question of an ended page was not seen to:", String(error))
