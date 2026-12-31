@@ -228,6 +228,9 @@
 /api/claude-api GET refused: secret
 /api/claude-api PUT refused: secret
 /api/claude-projects/send POST refused: setup
+/api/claude-sessions GET open
+/api/claude-sessions/read GET open
+/api/claude-sessions/send POST refused: setup
 /api/claude-updates GET refused: updates
 /api/claude-updates PATCH refused: updates
 /api/cloudflare DELETE refused: trust
