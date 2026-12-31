@@ -23,7 +23,7 @@ import {
   senderInput,
 } from "./claude-sessions.ts"
 import { gatewayContext } from "./gateway/http.ts"
-import { mayChangeAccess } from "./people.ts"
+import { atTheDoor, mayChangeAccess } from "./people.ts"
 
 const optional = S.optionalKey
 type Row = Readonly<Record<string, unknown>>
@@ -289,20 +289,24 @@ export function claudeOwnSessions(
     let older: ReadonlyArray<Row> = []
     let found = false
     let cursor = ""
-    for (let page = 0; page < 5 && !found; page++) {
+    const turn = (one: Row) =>
+      one.event_type === "user" || one.event_type === "assistant" || one.event_type === "result"
+    for (let page = 0; page < 5 && !(found && older.some(turn)); page++) {
       const { data, next } = await events(id, cursor)
-      const at = data.findIndex((one) => one.event_id === sent)
-      newer.push(...(at === -1 ? data : data.slice(0, at)))
-      found = at !== -1
-      if (found) older = data.slice(at + 1)
+      if (found) older = [...older, ...data]
+      else {
+        const at = data.findIndex((one) => one.event_id === sent)
+        newer.push(...(at === -1 ? data : data.slice(0, at)))
+        found = at !== -1
+        if (found) older = data.slice(at + 1)
+      }
       if (!next) break
       cursor = next
     }
     let after = found ? newer.toReversed() : []
-    const before = older.find(
-      (one) => one.event_type === "assistant" || one.event_type === "result",
-    )
-    if (before?.event_type === "assistant") {
+    // Ours came in the middle of a turn: what that turn says, and its end, are not its answer.
+    const before = older.find(turn)
+    if (before && before.event_type !== "result") {
       const end = after.findIndex((one) => one.event_type === "result")
       after = end === -1 ? [] : after.slice(end + 1)
     }
@@ -379,7 +383,7 @@ export function claudeOwnSessions(
 
     const notes = {
       accepted: session.connected
-        ? "Claude took the message; the session has not been seen to act on it. A session that skips permissions holds it until the person approves it."
+        ? "Claude took the message; the session has not been seen to answer it. A session that skips permissions holds it until the person approves it."
         : "Claude took the message, but nothing is running the session now, so it may not be read for a long time or at all.",
       seen: "The session is working and has not finished an answer.",
       answered: "What it said after the message.",
@@ -412,11 +416,14 @@ export function claudeOwnSessions(
 }
 
 /**
- * Refused to an agent or a bot, which says which it is, and on a shared machine to all but a proved
- * sign-in of the owner's. A program on this machine that says nothing passes for the owner, as ever.
+ * For the owner: not an agent or a bot, which says which it is, nor a caller this server could not place.
+ * On a shared machine it takes a proved sign-in or their own link. A program on this machine that says
+ * nothing passes for the owner, as ever.
  */
 const ownersOnly = () => {
-  if (gatewayContext.getStore()?.principal || !mayChangeAccess())
+  const caller = gatewayContext.getStore()
+  const theirLink = Boolean(caller?.link || caller?.assistant) && atTheDoor().owner
+  if (!caller || caller.principal || !(theirLink || mayChangeAccess()))
     throw new ActionError("The person's claude.ai sessions are theirs alone: no agent or bot.", 403)
 }
 

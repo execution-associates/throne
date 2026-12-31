@@ -79,8 +79,12 @@ const world = (
   })
   return {
     posts,
-    call: (name: string, args: object) =>
-      runAction(all.find((one) => one.name === name) as ThroneAction, args) as Promise<any>,
+    /** As the owner calls them, unless a context says otherwise. */
+    call: (name: string, args: object) => {
+      const run = () =>
+        runAction(all.find((one) => one.name === name) as ThroneAction, args) as Promise<any>
+      return gatewayContext.getStore() ? run() : gatewayContext.run({ user: "local-owner" }, run)
+    },
   }
 }
 
@@ -214,4 +218,14 @@ test("an answer is only what follows the message, not old history or the turn it
     ),
   )
   expect((await send(w)).answer).toBeUndefined()
+  // A turn that has only just begun has said nothing yet.
+  const begun = [...history, event(3, "user", "theirs")]
+  const early = world([row("cse_1", "One")], begun, (uuid) =>
+    begun.push(
+      { ...event(4, "user", "go"), event_id: uuid },
+      event(5, "assistant", [{ type: "text", text: "theirs, answered" }]),
+      event(6, "result", undefined),
+    ),
+  )
+  expect((await send(early)).answer).toBeUndefined()
 })
