@@ -1,6 +1,7 @@
 // Compiles the server into one binary:
 //
 //   bun scripts/compile-server.ts <outfile> [bun build options, e.g. --target=bun-linux-x64]
+import { createHash } from "node:crypto"
 import { resolve } from "node:path"
 
 const root = resolve(import.meta.dir, "..")
@@ -75,7 +76,13 @@ function compile(out: string, options: string[]) {
   const release: string[] = []
   if (process.env.GITHUB_ACTIONS === "true" && process.env.GITHUB_REF_TYPE === "tag") {
     const { host, schema } = releaseEpochs(root)
-    release.push("--define", `THRONE_RELEASE_INFO=${JSON.stringify(`${host}.${schema}`)}`)
+    // The same bundle that infra/deploy.ts writes to dist/llm-service.js.
+    const build = ["bun", "build", "packages/server/src/llm-service.ts", "--target", "bun"]
+    const bundle = Bun.spawnSync(build, { cwd: root, stdin: "ignore", stderr: "inherit" })
+    if (!bundle.success || !bundle.stdout.length) throw new Error("Cannot build the model gateway.")
+    const gateway = createHash("sha256").update(bundle.stdout).digest("hex")
+    const info = `${host}.${schema}.${gateway}`
+    release.push("--define", `THRONE_RELEASE_INFO=${JSON.stringify(info)}`)
   }
   const step = (argv: string[], cwd = root) => {
     const ran = Bun.spawnSync(argv, { cwd, stdin: "ignore", stdout: "inherit", stderr: "inherit" })

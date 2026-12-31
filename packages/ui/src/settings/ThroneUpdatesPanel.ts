@@ -375,7 +375,7 @@ export const ThroneUpdatesPanel = Html.component({
                 ? `Throne couldn’t verify who built ${latest}. Installing it could run malicious code on this machine. Only continue if you trust this release.`
                 : mode === "program"
                   ? `Verify and install Throne ${latest} for the next start?`
-                  : `Verify and install Throne ${latest}? Throne will be away for about a minute. Your agents will keep running.`,
+                  : `Verify and install Throne ${latest}? Throne will be away for about a minute. Your agents will keep running. A long reply may stop if the model gateway changes.`,
               yes: unverified ? `Install unverified ${latest}` : "Update now",
               confirm: M.Update({ version: latest, unverified }),
               no: "Cancel",
