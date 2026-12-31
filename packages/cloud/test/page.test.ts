@@ -360,7 +360,7 @@ test("the page offers what a machine in the cloud can do, and nothing of what it
       label,
     )
   await page.goto(`${at}/settings/models/providers`)
-  await shows(page, "accounts of your own")
+  await shows(page, "add your own accounts")
   expect(await page.evaluate(() => document.body.innerText)).not.toContain("Claude API")
   await press("Add a provider")
   for (const [field, text] of [
@@ -854,6 +854,8 @@ test("only the chosen agent can act in my Chrome, until I take it back", async (
     const stored = await storage()
     expect(stored).not.toContain("Still at the start.")
     expect(stored).not.toContain("what did you find")
+    // Whatever an earlier test let through unasked is asked about here.
+    await ann.ask("PUT", "/api/agents/allowed-tools", { tools: [] })
     await askFirst(ann, true)
     script("keep the score", [
       uses("create_doc", { title: "Scorecard", text: "Starting score: 0" }),
