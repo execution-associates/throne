@@ -1,4 +1,4 @@
-// `throne join`, `throne leave` and `throne devices`: who may open this machine from an app, as
+// `throne join`, `enrol`, `leave` and `devices`: who may open this machine from an app, as
 // decided at this machine's own shell. The only way in there is.
 import { readFileSync } from "node:fs"
 import { hostname } from "node:os"
@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { defaultTimes, inFours, readTimes } from "@throne/link"
 import { stateDir } from "../store.ts"
+import { runEnrol } from "./enrol.ts"
 import {
   type Device,
   type Identity,
@@ -66,6 +67,7 @@ const answers = () => {
 }
 
 const usage = `throne join [<site>]              let a browser or the app open this machine (again for another)
+throne enrol <file>               connect the first browser at setup
 throne devices                    what may, and what is open now
 throne devices remove <id>        take one away: what it has open closes at once
 throne devices apps-only on|off   refuse browsers and assistants, or take them again
@@ -82,6 +84,7 @@ export async function runLinkCli(args: ReadonlyArray<string>, dir = join(stateDi
     say(usage)
     return 0
   }
+  if (command === "enrol") return runEnrol(file, rest)
   if (command === "join") return joinSite(file, rest)
   if (command === "leave") return leave(file)
   return devices(file, dir, rest)
@@ -316,6 +319,7 @@ function devices(file: IdentityFile, dir: string, rest: ReadonlyArray<string>) {
   }
   const { state, sessions } = linkNow(dir)
   say(`${kept.name} on ${kept.site}: ${state}`)
+  if (kept.setUpBy === "us") say("Throne set up this machine.")
   for (const one of kept.devices) {
     const now = sessions.filter((session) => session.device === one.id).length
     say(

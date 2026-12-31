@@ -2,7 +2,7 @@
 // that is open here already, with its person's passkey (session.ts). The code on the screen is
 // this machine's word on its key and a secret only the app is told, by the person; the relay
 // sees neither (packages/link/src/code.ts). What decides is at both screens: the same six words,
-// and a yes at each. Until then nothing is kept, so one that is abandoned changes nothing.
+// and a yes at each. First boot (enrol.ts) instead pins a browser and passkeys before pairing.
 import {
   codeMs,
   codeParts,
@@ -27,7 +27,7 @@ import {
   toJson,
 } from "@throne/link"
 import { randomBytes } from "node:crypto"
-import type { Identity, IdentityFile } from "./identity.ts"
+import type { Device, Identity, IdentityFile } from "./identity.ts"
 import { provesPasskey } from "./passkey.ts"
 import { RelayLink } from "./relay.ts"
 
@@ -50,6 +50,14 @@ export interface PairingScreen {
   readonly wrong: () => void
   /** Whether the person says that both screens say the same. */
   readonly ask: (meeting: Meeting) => Promise<boolean>
+}
+
+/** First boot has the ordering browser and account keys in place of a person at the shell. */
+export interface Enrolment {
+  readonly secret: string
+  readonly browserKey: string
+  readonly passkeys: ReadonlyArray<Passkey>
+  readonly expiresAt: number
 }
 
 export interface Paired {
@@ -78,7 +86,7 @@ const showMs = 5000
 export const pair = (
   identity: Identity,
   keys: KeyPair,
-  screen: PairingScreen,
+  screen: PairingScreen | Enrolment,
   /** Keeps the app, after the last word was said and before the app hears so. */
   keep: (paired: Paired) => void,
   {
@@ -91,9 +99,10 @@ export const pair = (
   } = {},
 ): Promise<Paired> =>
   new Promise((resolve, reject) => {
-    const { code, opening } = newCode(keys.public)
+    const { code, opening } =
+      "secret" in screen ? { code: screen.secret, opening: new Uint8Array() } : newCode(keys.public)
     const { room, key } = codeParts(code)
-    const until = now() + codeMs
+    const until = "secret" in screen ? screen.expiresAt : now() + codeMs
     let tries = 0
     let settled = false
     let current: { channel: number; handshake?: Responder; secure?: Secure } | undefined
@@ -169,6 +178,12 @@ export const pair = (
             "A browser has the code, and this machine takes apps only. Nothing was changed.",
             "apps-only",
           )
+        if ("secret" in screen) {
+          if (kind !== "browser" || appKey !== screen.browserKey)
+            return refuse("This is not the browser that requested setup.")
+          here = true
+          return
+        }
         const words = sixWords({
           machineKey: keys.public,
           appKey: secure.remote,
@@ -197,6 +212,11 @@ export const pair = (
       if (said.t === "passkey" && challenge && !agreed && !paired!.passkey) {
         const { id, publicKey } = said.passkey
         const passkey = { id: String(id), publicKey: String(publicKey) }
+        if (
+          "secret" in screen &&
+          !screen.passkeys.some((one) => one.id === id && one.publicKey === publicKey)
+        )
+          return refuse("Unknown setup passkey.", "passkey")
         const asked = challenge
         // Once: a second answer finds no challenge.
         challenge = undefined
@@ -239,7 +259,7 @@ export const pair = (
       if (shown || settled) return
       shown = true
       clearTimeout(unheard)
-      screen.code(code)
+      if ("code" in screen) screen.code(code)
     }
     // A relay that is not to be had is said by nobody else: the code then stands as it did.
     const unheard = setTimeout(show, showMs)
@@ -250,6 +270,7 @@ export const pair = (
         current = { channel }
       },
       data: (channel, payload) => {
+        if (settled) return
         try {
           take(channel, payload)
         } catch {
@@ -264,7 +285,7 @@ export const pair = (
             return finish(
               new PairingError("Too many tries with a wrong code. Run throne join again."),
             )
-          screen.wrong()
+          if ("wrong" in screen) screen.wrong()
         }
       },
       close: (channel) => {
@@ -289,14 +310,15 @@ export const admit = (
   file: IdentityFile,
   started: Identity | undefined,
   joining: Identity,
-  { key, name, kind, passkey, first }: Paired,
-): void =>
-  file.admit(started, joining, {
-    id: `d_${toBase64url(randomBytes(6))}`,
-    name,
-    key,
-    addedAt: Date.now(),
-    ...(kind ? { kind } : {}),
-    ...(passkey ? { passkey } : {}),
-    ...(first ? { first } : {}),
-  })
+  paired: Paired,
+): void => file.admit(started, joining, deviceOf(paired))
+
+export const deviceOf = ({ key, name, kind, passkey, first }: Paired): Device => ({
+  id: `d_${toBase64url(randomBytes(6))}`,
+  name,
+  key,
+  addedAt: Date.now(),
+  ...(kind ? { kind } : {}),
+  ...(passkey ? { passkey } : {}),
+  ...(first ? { first } : {}),
+})

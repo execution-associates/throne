@@ -78,7 +78,9 @@ export async function pairWith(
     compare = () => true,
     app = newKeyPair(),
     browser,
+    enrol = false,
   }: {
+    enrol?: boolean
     name?: string
     compare?: (words: ReadonlyArray<string>) => boolean | Promise<boolean>
     app?: KeyPair
@@ -101,7 +103,7 @@ export async function pairWith(
     if (!reply) throw new Error("no machine with that code")
     const { message, remote } = handshake.read(reply)
     const offer = fromJson<PairingOffer>(message)
-    if (!commits(code, remote, fromBase64url(offer.opening)))
+    if (enrol ? offer.opening !== "" : !commits(code, remote, fromBase64url(offer.opening)))
       throw new Error("not the code's machine")
     const { secure, last } = handshake.finish(
       toJson({ name, ...(browser ? { kind: "browser" } : {}) }),
