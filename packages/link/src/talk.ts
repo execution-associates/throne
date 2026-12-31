@@ -104,15 +104,14 @@ export interface SessionProve {
 /** Read and Act remain valid for connections made by earlier clients. */
 export type AssistantLevel = "read" | "act" | "full"
 
-/** For Full, only tool discovery is available until this browser confirms site consent. */
+/** For Full, only tool discovery is available until the site confirms consent. */
 export interface AssistantIn {
-  readonly t: "assistant-in" | "assistant-kept"
+  readonly t: "assistant-in"
   readonly id: string
 }
 
 /** What the browser answers. */
 export type SessionShown =
-  | { readonly t: "assistant-keep"; readonly id: string }
   /**
    * Instead of opening the machine: lets an assistant in, whose key somebody else holds. The
    * machine asks for the passkey anew, over a challenge that names all of this.

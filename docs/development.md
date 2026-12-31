@@ -745,7 +745,9 @@ granted to each caller.
     under Codex's `auth.lock`. A session with no throne on its machine (Claude
     Code in the cloud) reaches the gateway as the admin through `/mcp`:
     `model_gateway` (`llm/relay.ts`) carries one request of the mod's, waited
-    for in short calls so a tunnel never cuts a slow model, and answers it whole.
+    for in short calls so a tunnel never cuts a slow model, and answers it whole. Each poll
+    may use a fresh channel. The model request ends on completion, explicit cancellation,
+    expiry or revocation of the grant.
     An Anthropic-format provider gets auto mode's server-side check as Claude
     Code sends it (`anthropic-beta`, `safeguards`) and returns
     `safeguard_results` untouched. A translated model cannot carry that
@@ -2385,8 +2387,9 @@ on` leaves only that one.
   the key, name and access level. The machine advertises `fullAssistant` when it
   supports full access. A client the owner connects has the local MCP tools,
   including files, terminals and secrets. Only an owner can connect a client. A new key
-  can list tools while the site checks it. The browser confirms the grant after the site
-  accepts it. If that fails, closing the channel discards the key.
+  can list tools for two minutes after the machine accepts the passkey. Before returning the
+  redirect, the site confirms over that key while the browser is still present. If confirmation
+  fails, the site ends the grant and removes its row. Closing the browser drops the pending key.
   Existing `read` and `act` connections keep their limits until reconnected.
   The machine uses the level stored with the key on each call. The site can read
   requests and replies as they pass through and neither stores nor logs them.

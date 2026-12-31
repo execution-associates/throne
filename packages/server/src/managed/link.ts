@@ -386,6 +386,11 @@ export class ManagedLink {
         },
       }
     },
+    confirm: (device) => {
+      for (const session of this.sessions.values())
+        if (session.pendingAssistant === device) return session.confirmAssistant(device)
+      return false
+    },
     pending: (key) => {
       for (const session of this.sessions.values()) {
         const device = session.pendingAssistant

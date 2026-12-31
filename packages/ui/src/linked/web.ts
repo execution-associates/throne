@@ -465,7 +465,6 @@ const letIn = async (
   let session: Session | undefined
   const end = Promise.withResolvers<string>()
   let grant: string | undefined
-  let next: string | undefined
   let first = true
   const early: Uint8Array[] = []
   let mux: Mux | undefined
@@ -480,10 +479,7 @@ const letIn = async (
       if (message.t === "assistant-in" && grant === undefined) {
         grant = String(message.id)
         void approve()
-          .then((url) => {
-            next = url
-            mux!.control({ t: "assistant-keep", id: grant! })
-          })
+          .then(end.resolve)
           .catch(() =>
             end.reject(
               new Error("The site could not connect this assistant. Try connecting again."),
@@ -491,7 +487,6 @@ const letIn = async (
           )
         return
       }
-      if (message.t === "assistant-kept" && message.id === grant && next) return end.resolve(next)
       if (message.t === "ended")
         return end.reject(new Error(message.why === "unproved" ? "passkey" : String(message.why)))
       if (message.t !== "prove") return

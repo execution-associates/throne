@@ -338,9 +338,8 @@ test("an assistant is let in by one tap for exactly it, and gets the tools of it
       machine.file.change((now) => ({ ...now!, name: "Renamed during consent" }))
       expect((await probe.request("GET", "/tools")).status).toBe(200)
       expect((await probe.request("POST", "/call", { name: "list_agents" })).status).toBe(403)
+      expect((await probe.request("POST", "/confirm")).json()).toEqual({ confirmed: true })
       probe.close()
-      app!.control({ t: "assistant-keep", id: added.id })
-      await until(() => app!.said.find((one) => one.t === "assistant-kept" && one.id === added.id))
     }
     // It asked for this, so nothing of the machine is open to it.
     expect(app!.said.some((one) => one.t === "opened")).toBe(false)
@@ -507,6 +506,36 @@ test("an assistant is let in by one tap for exactly it, and gets the tools of it
   await acts.closed
   expect(await why(TestApp.open(relay.site, actor.as))).toBe("refused: apps-only")
 }, 25_000)
+
+test("the confirmation deadline starts after the passkey and an expired key cannot be kept", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const { pinned, browser } = await letIn(machine, relay.site)
+  for (const expired of [false, true]) {
+    const key = newKeyPair()
+    let first = true
+    let channel: TestApp | undefined
+    const opening = TestApp.open(relay.site, pinned, {
+      prove: (request, one) => {
+        channel = one
+        if (first) {
+          first = false
+          return { t: "assistant", key: toBase64url(key.public), name: "Delayed", level: "full" }
+        }
+        machine.pass(100_000)
+        return { t: "proof", proof: browser.signs(request) }
+      },
+    })
+    opening.catch(() => undefined)
+    const added = await until(() => channel?.said.find((one) => one.t === "assistant-in"))
+    const probe = await TestApp.open(relay.site, { ...pinned, app: key })
+    machine.pass(expired ? 121_000 : 40_000)
+    expect((await probe.request("POST", "/confirm")).status).toBe(expired ? 403 : 200)
+    expect(machine.file.read()!.devices.some((one) => one.id === added.id)).toBe(!expired)
+    probe.close()
+    channel!.close()
+  }
+}, 20_000)
 
 test("model requests survive a new channel per poll and stop when the grant is revoked", async () => {
   const relay = relayFor()

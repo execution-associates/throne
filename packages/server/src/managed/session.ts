@@ -136,6 +136,7 @@ export interface Trust {
   readonly assistant: (device: Device) => void
   readonly grantSignal: (key: string) => AbortSignal
   readonly pending: (key: string) => Device | undefined
+  readonly confirm: (device: Device) => boolean
   /** Shared by every assistant channel on this machine, from request through reply. */
   readonly reserveAssistant: () =>
     | {
@@ -391,21 +392,28 @@ export class ManagedSession {
     this.opened(this)
   }
 
+  /** The site returns over the key signed for here. The browser must still be present. */
+  confirmAssistant(device: Device): boolean {
+    const asked = this.proving
+    if (
+      device !== this.pendingAssistant ||
+      !asked ||
+      this.now() >= asked.until ||
+      !this.stands(asked.device) ||
+      this.over
+    )
+      return false
+    this.trust.assistant(device)
+    this.pendingAssistant = undefined
+    // Keep the consent channel alive until the browser receives the redirect, even
+    // if the initial handshake was minutes ago. Its challenge is already spent.
+    this.proving = { ...asked, until: this.now() + 20_000 }
+    return true
+  }
+
   /** What a browser shows before anything of this machine is its to ask for: one answer. */
   private async shown(message: Control) {
     const asked = this.proving
-    if (asked && this.pendingAssistant) {
-      const pending = this.pendingAssistant
-      if (message.t !== "assistant-keep" || message.id !== pending.id)
-        return this.close(closed.refused)
-      this.pendingAssistant = undefined
-      if (this.now() >= asked.until || !this.stands(asked.device) || this.over)
-        return this.end("revoked")
-      this.trust.assistant(pending)
-      this.proving = undefined
-      this.mux!.control({ t: "assistant-kept", id: pending.id } satisfies AssistantIn)
-      return
-    }
     if (!asked || asked.used) return this.close(closed.refused)
     if (message.t === "resume") {
       const ticket = String(message.ticket)
@@ -450,8 +458,11 @@ export class ManagedSession {
       try {
         const id = `d_${toBase64url(randomBytes(6))}`
         const device: Device = { ...asked.assistant, id, addedAt: this.now(), kind: "assistant" }
-        if (device.level === "full") this.pendingAssistant = device
-        else this.trust.assistant(device)
+        if (device.level === "full") {
+          this.pendingAssistant = device
+          // Time spent choosing the passkey does not count against the site's confirmation.
+          this.proving = { ...asked, until: device.addedAt + challengeMs }
+        } else this.trust.assistant(device)
         this.mux!.control({ t: "assistant-in", id } satisfies AssistantIn)
       } catch {
         return this.end("unproved")
@@ -881,6 +892,11 @@ export class ManagedSession {
       slot.release()
     }
     const serve = async (body: Message | undefined) => {
+      if (method === "POST /confirm") {
+        return this.trust.confirm(device)
+          ? { status: 200, answer: { confirmed: true } }
+          : { status: 403, answer: { error: "This grant expired." } }
+      }
       if (
         !this.stands(device) &&
         !(method === "GET /tools" && this.trust.pending(device.key) === device)
@@ -935,7 +951,13 @@ export class ManagedSession {
           ],
         })
       }
-      mux.control({ t: "answer", id, status, headers: [["content-type", "application/json"]] })
+      mux.control({
+        t: "answer",
+        id,
+        status,
+        bytes: Buffer.byteLength(json),
+        headers: [["content-type", "application/json"]],
+      })
       // Hold the slot while the receiver drains its window. Without this, a slow
       // receiver can leave any number of large answers queued on the machine.
       mux.send(id, json, () =>
