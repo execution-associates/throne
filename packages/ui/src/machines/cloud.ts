@@ -54,23 +54,29 @@ export const openCloud = (
   let shown = false
   let again: ReturnType<typeof setTimeout> | undefined
   let touched = 0
+  /** The site knows nobody here any more. */
+  let over = false
 
   const reach = () => all.get(id)?.reach
   const draw = () => {
     const now = reach()
     if (!ahead || aside || !now) return
     cover(
-      now.at === "open" || now.at === "opening" || now.at === "locked"
-        ? now.at === "open"
-          ? { at: "open", machine: id, version: "" }
-          : { at: now.at }
-        : { at: "lost", why: now.at === "refused" ? now.why : "unreachable" },
+      over
+        ? { at: "signed_out" }
+        : now.at === "open" || now.at === "opening" || now.at === "locked"
+          ? now.at === "open"
+            ? { at: "open", machine: id, version: "" }
+            : { at: now.at }
+          : { at: "lost", why: now.at === "refused" ? now.why : "unreachable" },
       machine,
       host,
       { opened: shown, unlock: site.unlock, leave: on.leave },
     )
   }
   const reached = (next: Reach) => {
+    // Nothing but signing in opens it again.
+    if (over && next.at !== "locked") return
     clearTimeout(again)
     if (next.at === "open") heard = Date.now()
     // Looked for until it is back; a locked one waits for its person.
@@ -106,6 +112,7 @@ export const openCloud = (
           headers: { [names]: id },
         })
         if (said.headers.get(siteSays) === "another_machine") return another()
+        if (said.headers.get(siteSays) === "signed_out") return signedOut()
         return reached({ at: "refused", why: "Switched off for now" })
       }
       times = now.times
@@ -122,10 +129,17 @@ export const openCloud = (
     reached({ at: "refused", why: "Another account is signed in" })
     startAnew()
   }
+  const signedOut = () => {
+    if (over) return
+    over = true
+    reached({ at: "locked" })
+    draw()
+  }
   /** What the site's no comes to. */
   const refused = (said: string) => {
     if (said === "another_machine") return another()
-    if (said === "locked" || said === "signed_out") return reached({ at: "locked" })
+    if (said === "signed_out") return signedOut()
+    if (said === "locked") return reached({ at: "locked" })
     if (said === "away") return reached({ at: "offline", since: heard })
     if (said === "not_found") void look()
   }
@@ -247,6 +261,7 @@ export const openCloud = (
     setLinkControls({
       name: "browser",
       cloud: true,
+      ...(host.feedback ? { feedback: (said) => host.feedback!(said, id) } : {}),
       lock: on.lock,
       times: () => times,
       setTimes: async (next) => {

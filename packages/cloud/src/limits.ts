@@ -15,6 +15,20 @@ export interface Most {
   readonly check_minutes: number
   /** What one part of a run may ask of the network and of throne. */
   readonly requests: number
+  /**
+   * New isolates in a day: each version of a job's script or check that is loaded, and each `run_code`
+   * and code mode's run. Cloudflare asks for each by the day; loading one again that day is free.
+   */
+  readonly isolates: number
+  /**
+   * Requests that leave the machine in a day, its browser's apart (guard.ts, `reaches`). The last of
+   * them are for word to its person alone (`forThePerson`).
+   */
+  readonly requests_day: number
+  /** What the pages in its browser ask for in a day (browser/browser.ts). */
+  readonly browser_requests_day: number
+  /** And of one host in a minute, past which the browser is closed. */
+  readonly browser_host_minute: number
   /** The shortest time between two firings of a schedule. */
   readonly schedule_seconds: number
   /** How long one part of a run may go on, computing or waiting for an answer, before it is ended. */
@@ -54,7 +68,11 @@ export const careful: Most = {
   runs_at_once: 10,
   cpu_minutes: 30,
   check_minutes: 5,
-  requests: 1000,
+  requests: 500,
+  isolates: 200,
+  requests_day: 20_000,
+  browser_requests_day: 30_000,
+  browser_host_minute: 3000,
   schedule_seconds: 60,
   part_minutes: 15,
   agents_at_once: 10,
@@ -167,6 +185,10 @@ const checkOf = (
 const many = (n: number) => n.toLocaleString("en-US")
 const some = (n: number, what: string) => `${many(n)} ${what}${n === 1 ? "" : "s"}`
 const dayMs = 86_400_000
+/** Of `requests_day`, what is kept for word to the person: a notice of a limit, a push to their devices. */
+const forThePerson = (most: number) => Math.min(500, Math.floor(most / 10))
+/** Of the day's isolates, so much `run_code` and code mode may take: the rest stays for jobs and webhooks. */
+const forCode = (most: number) => Math.floor((most * 3) / 4)
 /** Of the shell's megabytes and the browser's minutes: after so many of them its person hears that they come to an end. */
 const nearly = 0.8
 const dayOf = (at: number) => Math.floor(at / dayMs)
@@ -226,10 +248,12 @@ const tables = [
   "CREATE TABLE IF NOT EXISTS limits_checks (day INTEGER NOT NULL, job TEXT NOT NULL, known INTEGER NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY (day, job, known))",
   // What the meter said last (`asked`).
   "CREATE TABLE IF NOT EXISTS limits_terms (what TEXT PRIMARY KEY, at INTEGER NOT NULL, own TEXT NOT NULL)",
+  // The isolates that were loaded today, by their names.
+  "CREATE TABLE IF NOT EXISTS limits_loads (isolate TEXT NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (isolate, day))",
   "CREATE TABLE IF NOT EXISTS limits_told (name TEXT PRIMARY KEY, day INTEGER NOT NULL)",
 ]
 /** What a day counts beside: added to a table that may be from before it was. */
-const counts = ["bot_turns", "decisions", "browser_ms"]
+const counts = ["bot_turns", "decisions", "browser_ms", "isolates", "requests", "browser_requests"]
 interface ShellDay {
   readonly lines: number
   readonly ssh: number
@@ -296,7 +320,7 @@ export class Limits {
     if (row) return { day, ...row }
     // A new day: of those before only the browser's time is asked, which may count for good.
     sql.exec("DELETE FROM limits_days WHERE day<? AND browser_ms=0", day)
-    for (const table of ["limits_runs", "limits_uses", "limits_checks"])
+    for (const table of ["limits_runs", "limits_uses", "limits_checks", "limits_loads"])
       sql.exec(`DELETE FROM ${table} WHERE day<?`, day - 1)
     sql.exec("INSERT INTO limits_days(day) VALUES(?)", day)
     return { day, runs: 0, cpu_ms: 0 }
@@ -349,11 +373,14 @@ export class Limits {
   }
 
   /** Why a run may not begin (`begins`), or go on, now; null when it may, and one that begins is counted. */
-  run(run: string, begins: boolean): Refusal | null {
+  run(run: string, begins: boolean, isolate?: string): Refusal | null {
     const { storage } = this
     const known =
       storage.sql.exec("SELECT 1 FROM limits_runs WHERE run=?", run).toArray().length > 0
-    const no = this.why(begins && !known ? ["runs", "cpu_minutes"] : ["cpu_minutes"])
+    const no =
+      this.why(begins && !known ? ["runs", "cpu_minutes"] : ["cpu_minutes"]) ??
+      this.requestsSpent() ??
+      (isolate === undefined ? null : this.needs(isolate))
     if (no) return no
     if (begins && !known) {
       const { day } = this.today()
@@ -454,6 +481,111 @@ export class Limits {
     return this.why(kind === "run" ? ["runs", "cpu_minutes"] : ["cpu_minutes"])
   }
 
+  private loadsSpent(code: boolean): Reached {
+    const { isolates } = this.most
+    return {
+      limit: "isolates",
+      most: isolates,
+      why: code
+        ? `This throne has run as much new code today as run_code may, ${many(forCode(isolates))} of the ${many(isolates)} new scripts of a day. Jobs go on. It goes on at 00:00 UTC.`
+        : `This throne has loaded ${some(isolates, "new script")} today, which is as many as it may: each version of a job is one, and each run_code. What was loaded today runs on; a new one waits until 00:00 UTC.`,
+      until: (dayOf(this.now()) + 1) * dayMs,
+    }
+  }
+  private column(name: "isolates" | "requests" | "browser_requests"): number {
+    const { day } = this.today()
+    return this.storage.sql
+      .exec<{ n: number }>(`SELECT ${name} AS n FROM limits_days WHERE day=?`, day)
+      .toArray()[0]!.n
+  }
+  private loadedToday(isolate: string): boolean {
+    const { day } = this.today()
+    return (
+      this.storage.sql
+        .exec("SELECT 1 FROM limits_loads WHERE isolate=? AND day=?", isolate, day)
+        .toArray().length > 0
+    )
+  }
+  /** Why a run whose script is this isolate may not go on, or null. Nothing is counted. */
+  private needs(isolate: string): Refusal | null {
+    if (this.loadedToday(isolate) || this.column("isolates") < this.most.isolates) return null
+    return this.refused(this.loadsSpent(false))
+  }
+  /**
+   * Why this isolate may not be loaded; null when it may, and then it is counted, once a day however
+   * often it is loaded. `beyond`: how many more than the limit, for the parts of runs that were let go on
+   * before it was reached. Asked and counted in one, so loads at the same time can't pass it.
+   */
+  load(isolate: string, beyond = 0): Refusal | null {
+    if (this.loadedToday(isolate)) return null
+    const { day } = this.today()
+    const { sql } = this.storage
+    if (isolate.startsWith("code:")) {
+      const { n } = sql
+        .exec<{ n: number }>(
+          "SELECT count(*) AS n FROM limits_loads WHERE day=? AND isolate LIKE 'code:%'",
+          day,
+        )
+        .toArray()[0]!
+      if (n >= forCode(this.most.isolates)) return this.refused(this.loadsSpent(true))
+    }
+    if (this.column("isolates") >= this.most.isolates + beyond)
+      return this.refused(this.loadsSpent(false))
+    sql.exec("INSERT INTO limits_loads(isolate,day) VALUES(?,?)", isolate, day)
+    sql.exec("UPDATE limits_days SET isolates=isolates+1 WHERE day=?", day)
+    return null
+  }
+
+  private requestsNo(): Refusal {
+    const { requests_day: most } = this.most
+    return this.refused({
+      limit: "requests_day",
+      most,
+      why: `This throne has made ${some(most - forThePerson(most), "request")} to the internet today, which is as many as it may. It goes on at 00:00 UTC.`,
+      until: (dayOf(this.now()) + 1) * dayMs,
+    })
+  }
+  /** Why nothing that may ask the internet goes on, or null. Nothing is counted. */
+  requestsSpent(): Refusal | null {
+    const { requests_day: most } = this.most
+    return this.column("requests") < most - forThePerson(most) ? null : this.requestsNo()
+  }
+  /**
+   * Why no request may go out now; null when it may, and then it is counted. `person`: it is word to the
+   * person, who has a part of the day's to the end.
+   */
+  reach(person = false): Refusal | null {
+    const { requests_day: most } = this.most
+    if (this.column("requests") >= (person ? most : most - forThePerson(most)))
+      return this.requestsNo()
+    this.storage.sql.exec(
+      "UPDATE limits_days SET requests=requests+1 WHERE day=?",
+      this.today().day,
+    )
+    return null
+  }
+  /**
+   * The browser's pages asked for so many more. Answers how many they may still ask for today, and why
+   * none where that is none.
+   */
+  browsed(requests: number): { left: number; minute: number; why?: string } {
+    const { browser_requests_day: most, browser_host_minute: minute } = this.most
+    const { day } = this.today()
+    this.storage.sql.exec(
+      "UPDATE limits_days SET browser_requests=browser_requests+? WHERE day=?",
+      requests,
+      day,
+    )
+    const left = Math.max(0, most - this.column("browser_requests"))
+    if (left > 0) return { left, minute }
+    const { why } = this.refused({
+      limit: "browser_requests_day",
+      most,
+      why: `The pages in your agents' browser have asked for ${some(most, "thing")} today, which is as many as they may, so it was closed. It works again from 00:00 UTC.`,
+      until: (day + 1) * dayMs,
+    })
+    return { left, minute, why }
+  }
   /**
    * Something begins to compute, `most` ms at the most: all of that counts until it is over, so that
    * what is cut off and never heard of again is counted too.
@@ -842,6 +974,13 @@ export class Limits {
       sql.exec("DELETE FROM limits_told WHERE name=?", name)
       console.error("a limit was not told:", String(error))
     }
+  }
+  /** A browser would not close: the deployment hears it, once a day. */
+  async unclosed(): Promise<void> {
+    console.error(JSON.stringify({ throne: "a browser was not closed", machine: this.machine }))
+    await this.once("deployment:browser_close", () =>
+      this.report({ limit: "browser_close" as Limit, most: 0, why: "", until: null }),
+    )
   }
   private async report({ limit, most, until }: Reached): Promise<void> {
     const { machine } = this

@@ -10,7 +10,7 @@ import { join, resolve } from "node:path"
 import puppeteer, { type Page } from "puppeteer-core"
 import { edits } from "./scenes/edits.ts"
 import { grab } from "./scenes/grab.ts"
-import { assistant, chat, desk, type Frame, now, phone } from "./scenes/world.ts"
+import { assistant, chat, connections, desk, type Frame, now, phone } from "./scenes/world.ts"
 
 const ui = resolve(import.meta.dirname, "..")
 const out = resolve(ui, "../../.dev/scenes")
@@ -27,6 +27,7 @@ const scenes = {
   phone: { frames: phone, first: "ask", at: ["narrow"], root: ".app" },
   assistant: { frames: assistant, first: "leads", at: ["wide", "narrow"], root: ".app" },
   chat: { frames: chat, first: "claude", at: ["narrow"], root: ".chat-view" },
+  connections: { frames: connections, first: "signin", at: ["narrow", "wide"], root: ".app" },
 } as const satisfies Record<
   string,
   { frames: Record<string, Frame>; first: string; at: ReadonlyArray<Width>; root: string }
@@ -45,6 +46,7 @@ const answers: Record<string, () => unknown> = {
   "/api/seen": () => ({ seen: {} }),
   "/api/pins": () => ({ pins: [] }),
   "/api/projects": () => ({ projects: [] }),
+  "/api/gateway/servers": () => ({ servers: frame.apps ?? [] }),
   "/api/parked": () => ({ parked: [] }),
   "/api/machines": () => ({ machines: [] }),
   "/api/usage": () => ({ providers: [], host: { cpu: 31, ram: 42, disk: 18 } }),
@@ -110,10 +112,16 @@ const open = async (one: Frame, [width, height]: readonly [number, number], ligh
     Date.now = () => then + real() - from
   }, now)
   await page.goto(`http://127.0.0.1:${server.port}${one.route ?? "/now"}`)
-  await page.waitForSelector(one.transcript ? ".chat-text, .chat-turn, .prose" : ".list-panel", {
-    timeout: 10_000,
-  })
+  await page.waitForSelector(
+    one.ready ?? (one.transcript ? ".chat-text, .chat-turn, .prose" : ".list-panel"),
+    { timeout: 10_000 },
+  )
   await Bun.sleep(700)
+  if (one.without !== undefined)
+    await page.evaluate((heading) => {
+      for (const title of document.querySelectorAll("h3"))
+        if (title.textContent === heading) title.parentElement!.remove()
+    }, one.without)
   return page
 }
 const shoot = async (page: Page, name: string) => {

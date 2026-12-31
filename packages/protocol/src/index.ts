@@ -57,6 +57,72 @@ export const permissionCall = (msg: string | null | undefined): string | undefin
   return /^[A-Za-z][\w.-]*(?:(?::\s|\()[\s\S]*)?$/.test(call) ? call : undefined
 }
 
+/** How much of a command's line is shown. */
+const mostShown = 80
+
+/** A line that does nothing: blank, or only a comment. */
+const idle = (line: string): boolean =>
+  /^$|^(?:\/\/|#|\*)|^\/\*(?:(?!\*\/).)*(?:\*\/)?$/.test(line.trim())
+
+/**
+ * A command as one line that may be approved by: its first line that does something, and in words,
+ * first where a narrow place would not cut them off, whatever of it is not there. Nobody is to allow
+ * what they can't see is there.
+ */
+export const commandShown = (command: string, more: ReadonlyArray<string> = []): string => {
+  const lines = command.trim().split("\n")
+  const line = (lines.find((one) => !idle(one)) ?? lines[0] ?? "").trim()
+  const others = lines.length - 1
+  const cut = line.length > mostShown
+  const notes = [
+    ...more,
+    ...(others > 0 ? [`${others} more line${others === 1 ? "" : "s"}`] : []),
+    ...(cut ? ["cut short"] : []),
+  ]
+  const shown = cut ? `${line.slice(0, mostShown - 1)}…` : line
+  return notes.length > 0 ? `(${notes.join(", ")}) ${shown}` : shown
+}
+
+/** What a dialog's body gives under a name: on its line, or on the indented ones below it. */
+const givenIn = (tool: string, body: string): string | undefined => {
+  // Elsewhere a `text` is what somebody is told, not what is run.
+  const name = tool === "send_terminal" ? "text|line|command|code" : "line|command|code"
+  const found = new RegExp(`^(?:${name}):[ \\t]*(.*(?:\\n {4}.*)*)`, "m").exec(body)?.[1]
+  return found === undefined ? undefined : found.replace(/^\n/, "").replace(/^ {4}/gm, "")
+}
+
+/**
+ * What the call that a status names would do, in a line (`commandShown`). A status may name the call by
+ * a number alone (`approve send_terminal(#0fd3_0)`, a cloud machine's): then it is the command that the
+ * dialog shows, or the tool where that runs none.
+ */
+export const callShown = (
+  status:
+    | {
+        readonly msg?: string | null | undefined
+        readonly permission?: { readonly body: string } | undefined
+      }
+    | null
+    | undefined,
+): string | undefined => {
+  const call = permissionCall(status?.msg)
+  if (call === undefined) return undefined
+  const [, tool, numbered, inside, after] =
+    /^([\w.-]+)(?:\((#[\w-]+)\)|\(([\s\S]*)\)|:\s+([\s\S]*))?$/.exec(call) ?? []
+  if (numbered !== undefined) {
+    const body = status?.permission?.body ?? ""
+    const given = givenIn(tool!, body)
+    const net = /^network: true$/m.test(body) ? ["with network access"] : []
+    if (given !== undefined) return commandShown(given, net)
+    return net.length > 0 ? `${tool} (with network access)` : tool
+  }
+  const argument = inside ?? after
+  if (argument === undefined) return call
+  const shown = commandShown(argument)
+  if (shown === argument.trim()) return call
+  return inside === undefined ? `${tool}: ${shown}` : `${tool}(${shown})`
+}
+
 /** herdr-core reports idle before the first turn, or done after a turn ends. */
 export const idleStates: ReadonlySet<string> = new Set(["idle", "done"])
 

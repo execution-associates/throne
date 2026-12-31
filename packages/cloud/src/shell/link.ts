@@ -73,7 +73,7 @@ export class ShellLink {
     private readonly machine: string,
     private readonly limits: Pick<
       Limits,
-      "shellLine" | "shellHost" | "shellCarried" | "shellSpent"
+      "shellLine" | "shellHost" | "shellCarried" | "shellSpent" | "reach"
     >,
   ) {}
 
@@ -241,10 +241,14 @@ export class ShellLink {
       const { n, ssh } = asked
       let why: string | null
       if ("address" in asked)
-        why = this.limits.shellHost(
-          createHash("sha256").update(`${this.machine}\0${asked.address}`).digest("base64url"),
-          ssh,
-        )
+        why =
+          this.limits.shellHost(
+            createHash("sha256").update(`${this.machine}\0${asked.address}`).digest("base64url"),
+            ssh,
+          ) ??
+          // And one of the day's requests, as any way out is.
+          this.limits.reach()?.why ??
+          null
       else {
         const open = this.relays().reduce((sum, one) => sum + (pageOf(one)?.lines ?? 0), 0)
         why = this.limits.shellLine(ssh, open)

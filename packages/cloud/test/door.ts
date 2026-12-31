@@ -7,7 +7,14 @@ import { outside } from "../src/shell/relay.ts"
 import type { Asked, Spent } from "../src/agents/model.ts"
 import type { OwnTerms } from "../src/limits.ts"
 import { Net as Real } from "../src/jobs/host.ts"
-export { AgentHost, Browser, Door, Guard, Host, Measured } from "../src/worker.ts"
+import { Guard as RealGuard } from "../src/guard.ts"
+export { AgentHost, Browser, Door, Host, Measured } from "../src/worker.ts"
+/** A guard that a test can have begun anew, as a deploy does. */
+export class Guard extends RealGuard {
+  crash(): void {
+    this.ctx.abort("begun anew")
+  }
+}
 
 // The shell's internet: three names, and one server behind each public address, the test's own.
 outside.addresses = async (name) =>
@@ -58,7 +65,9 @@ interface Env {
     rest(account: string, on: boolean): Promise<void>
     everything(account: string): Promise<Response>
     forget(account: string): Promise<void>
+    network(account: string, on: boolean): Promise<void>
   }
+  readonly GUARDS: { getByName(name: string): { crash(): Promise<void> } }
   readonly HOSTS: string
   readonly SITE: string
   readonly PAGES?: string
@@ -77,6 +86,8 @@ const does: Record<string, (door: Env["DOOR"], whose: string) => Promise<Respons
   rest: async (door, whose) => (await door.rest(whose, true), new Response("rests")),
   go: async (door, whose) => (await door.rest(whose, false), new Response("goes on")),
   forget: async (door, whose) => (await door.forget(whose), new Response("forgotten")),
+  "net-off": async (door, whose) => (await door.network(whose, false), new Response("off")),
+  "net-on": async (door, whose) => (await door.network(whose, true), new Response("on")),
 }
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -88,6 +99,12 @@ export default {
     if (whose && request.headers.has("x-test-sign-out")) {
       await env.DOOR.endStreams(whose)
       return new Response("out")
+    }
+    if (whose && request.headers.get("x-test-does") === "crash") {
+      await env.GUARDS.getByName(whose)
+        .crash()
+        .catch(() => undefined)
+      return new Response("begun anew")
     }
     const what = does[request.headers.get("x-test-does") ?? ""]
     if (whose && what) return what(env.DOOR, whose)
@@ -155,7 +172,7 @@ export class TestBrowsers extends WorkerEntrypoint<Env> {
     return (await got.json()) as { sessionId: string }
   }
   async closeSession(id: string): Promise<void> {
-    await this.ask(`close/${id}`)
+    if (!(await this.ask(`close/${id}`)).ok) throw new Error("Browser Run did not close it")
   }
   override async fetch(request: Request): Promise<Response> {
     const got = await this.ask(`where/${new URL(request.url).pathname.split("/").at(-1)}`)

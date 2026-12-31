@@ -217,6 +217,8 @@ function learnt(words: string, quirks: Quirks, own: Own): boolean {
 /** Why it didn't answer, for the person whose account it is: in its own words, as they can do something about it. */
 function refused({ id, provider }: Own, answer: Response, words: string): Response {
   const { status } = answer
+  // Not the provider's answer but the cloud's own, which did not let the request out (jobs/host.ts).
+  if (answer.headers.has("x-throne-refused")) return refusal(words, 400)
   const said = words === "" ? "" : `: ${words}`
   const after = answer.headers.get("retry-after")
   if (status < 400)

@@ -1,6 +1,6 @@
 // What the site's landing page shows throne doing: a made-up afternoon of a few agents, frame by
 // frame. The data is made up; what draws it is throne itself (scripts/scenes.ts).
-import type { Fleet, Terminal } from "@throne/protocol"
+import type { Fleet, GatewayView, Terminal } from "@throne/protocol"
 import type { Ask } from "../../src/domain/chat.ts"
 
 /** The clock on the wall of every frame. */
@@ -13,6 +13,12 @@ export interface Frame {
   readonly asks?: ReadonlyArray<Ask>
   /** An agent's conversation, as Claude Code's transcript has it. */
   readonly transcript?: ReadonlyArray<unknown>
+  /** The apps behind throne's gateway, as Connections lists them. */
+  readonly apps?: ReadonlyArray<GatewayView>
+  /** What is on the page once it is drawn, where it is neither a list of rows nor a conversation. */
+  readonly ready?: string
+  /** A heading whose whole part of the page is left out. */
+  readonly without?: string
 }
 
 type State = "working" | "done" | "quiet"
@@ -356,4 +362,51 @@ export const chat: Record<string, Frame> = {
   claude: chatOn("claude-opus-5-6", "claude"),
   codex: chatOn("openai-codex/gpt-6.1-sol", "omp"),
   own: chatOn("example/qwen4-coder", "omp"),
+}
+
+// ---- connections: the apps that all of them reach ----
+const app = (
+  id: string,
+  name: string,
+  host: string,
+  toolCount: number,
+  synced: number,
+  status: GatewayView["status"] = "connected",
+): GatewayView => ({
+  id,
+  name,
+  description: "",
+  url: `https://${host}.example.com/mcp`,
+  enabled: true,
+  auth: "oauth",
+  mode: "shared",
+  createdAt: ago(9000),
+  updatedAt: ago(9000),
+  secretSet: status === "connected",
+  clientSecretSet: false,
+  status,
+  message: status === "needs_auth" ? "Credentials required" : status,
+  toolCount,
+  promptCount: 0,
+  lastSync: status === "connected" ? ago(synced) : null,
+})
+const appsWith = (bank: GatewayView): Frame => ({
+  route: "/connections",
+  fleet: fleet([checkout, login, docs, search]),
+  apps: [
+    app("email", "Email", "mail", 14, 3),
+    app("calendar", "Calendar", "calendar", 9, 6),
+    app("files", "Files", "files", 11, 12),
+    app("crm", "CRM", "crm", 18, 4),
+    app("accounting", "Accounting", "books", 22, 8),
+    bank,
+    app("website", "Website", "www", 7, 25),
+  ],
+  ready: ".gw-row",
+  // What throne connects to by itself goes by the names of the services themselves.
+  without: "Built into Throne",
+})
+export const connections: Record<string, Frame> = {
+  signin: appsWith(app("bank", "Bank feed", "bank", 0, 0, "needs_auth")),
+  in: appsWith(app("bank", "Bank feed", "bank", 6, 0)),
 }

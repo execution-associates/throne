@@ -395,6 +395,8 @@ import { arrivalOf, freshAsks, Toasts, toastFor, unmaskedToast } from "./shell/t
 import { agentOverflow, botOverflow } from "./shell/header.ts"
 import { EdgeBack } from "./ui/EdgeBack.ts"
 import { Modal } from "./ui/Modal.ts"
+import { Feedback } from "./shell/Feedback.ts"
+import { linkControls } from "./linked/marker.ts"
 import { Field } from "./spindrift/Field.ts"
 import { PaintWater } from "./spindrift/Tide.ts"
 import { MovingBackdrop } from "./ui/MovingBackdrop.ts"
@@ -1430,6 +1432,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   chatAway: {},
   promptOutOfView: {},
   chatImage: null,
+  feedback: false,
   diffsOpen: {},
   picks: {},
   answered: {},
@@ -4350,6 +4353,10 @@ export const App = Html.component({
         return $.set({ ...model, chatImage: message.src })
       case "ClosedChatImage":
         return $.set({ ...model, chatImage: null })
+      case "OpenedFeedback":
+        return $.set({ ...model, feedback: true })
+      case "ClosedFeedback":
+        return $.set({ ...model, feedback: false })
       case "ToggledChatItem":
         return $.set({
           ...model,
@@ -6677,6 +6684,12 @@ export const App = Html.component({
               Chose: ({ id }) => AppMessage.ChosePalette({ id }),
               Dismissed: () => AppMessage.DismissedPalette(),
             },
+          }),
+        linkControls()?.feedback !== undefined &&
+          Feedback(h, {
+            key: "feedback",
+            props: { open: model.feedback, page: placeOf(model.route).kind },
+            onEmit: { Closed: () => AppMessage.ClosedFeedback() },
           }),
         Modal(h, {
           key: "chat-image",

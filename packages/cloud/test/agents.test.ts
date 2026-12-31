@@ -1,5 +1,6 @@
 // Agents on the cloud machine, by the routes and tools that throne's page and an MCP client use, with
 // a scripted model behind them (outside.ts). All of it over HTTP, on Cloudflare's own runtime.
+import { agentNotice } from "@throne/protocol"
 import { beforeAll, expect, test } from "bun:test"
 import { as, cut, start as startAgain, useMachines } from "./running.ts"
 import { meter, pages, release, requests, script, textOf, vars } from "./outside.ts"
@@ -412,6 +413,29 @@ test("code runs in an isolate that holds nothing, and asks before it may reach t
   expect(results[3].content).toBe("41")
 }, 60_000)
 
+test("a secret in what it asks to run goes by its name, on the card and on a lock screen", async () => {
+  const value = "reef-0123456789abcdef"
+  const put = await ann.ask("PUT", "/api/secrets", { name: "LAGOON_KEY", value, note: "" })
+  expect(put.status).toBe(200)
+  script("open the lagoon", [
+    uses("run_code", {
+      code: `// open it\nreturn await fetch("https://data.example.org/${value}")`,
+      network: true,
+    }),
+    "Left it.",
+  ])
+  const address = await start(ann, "open the lagoon")
+  const asked = await stands(ann, address, "blocked")
+  const said = JSON.stringify([asked.status, agentNotice(asked)])
+  expect(said).not.toContain(value)
+  expect(said).toContain("⟨secret LAGOON_KEY⟩")
+  expect(agentNotice(asked)!.notice.body).toStartWith(
+    '(with network access, 1 more line) return await fetch("https://data.example.org/⟨secret',
+  )
+  await answer(ann, address, false)
+  await stands(ann, address, "done")
+}, 60_000)
+
 test("a tool it was not shown is found by what it does", async () => {
   script("what is pinned", [uses("find_tools", { words: "pins" }), uses("list_pins", {}), "None."])
   const address = await start(ann, "what is pinned")
@@ -432,7 +456,7 @@ test("a job starts an agent, waits for it, and one that stops working starts a j
     code: `import { Effect } from "effect"
 import { Script, agent } from "throne"
 export default Script.make("hands", { run: Effect.fn(function* () {
-  const swept = yield* agent({ repo: "scratch", prompt: "sweep the deck", title: "Sweeper" })
+  const swept = yield* agent({ repo: "scratch", prompt: "sweep the deck", title: "Sweeper", model: "model-small" })
   return { address: swept.address }
 }) })`,
   })
@@ -454,6 +478,10 @@ export default Script.make("after", { run: Effect.fn(function* (input: any) { re
   })
   expect(ended.run.error ?? "").toBe("")
   await until(async () => (await ann.ask("GET", "/api/runs?job=after")).body.runs.length === 1)
+  // On the model the job chose.
+  const { address } = ended.output
+  await until(async () => meter.spent.some((one) => one.agent === address))
+  expect(meter.spent.find((one) => one.agent === address)).toMatchObject({ model: "model-small" })
 }, 60_000)
 
 // ---- what is paid for ---------------------------------------------------------------------------

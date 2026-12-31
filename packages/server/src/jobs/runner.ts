@@ -80,6 +80,9 @@ export interface RunnerDeps {
     repo: string
     prompt: string
     title: string
+    model?: string
+    effort?: string
+    archiveWhenFinished?: boolean
     /** The run that asks for it. */
     run: string
   }) => Promise<{ address: string }>
@@ -1328,6 +1331,9 @@ export class JobRunner implements JobWorkService {
           repo: String(body.repo ?? "scratch"),
           prompt: String(body.prompt ?? ""),
           title: String(body.title ?? `${(await store.run(run))?.job ?? "job"}: ${key}`),
+          ...(typeof body.model === "string" ? { model: body.model } : {}),
+          ...(typeof body.effort === "string" ? { effort: body.effort } : {}),
+          ...(body.archiveWhenFinished === true ? { archiveWhenFinished: true } : {}),
         })
         return { address: made.address }
       }

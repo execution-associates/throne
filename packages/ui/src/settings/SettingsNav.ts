@@ -7,7 +7,10 @@ import { connectionsRoute, href, SettingsSection, settingsRoute } from "../route
 import { cx } from "../ui/cx.ts"
 import { hasConnections, shownSections } from "./rows.ts"
 
+export const SettingsNavEvents = UiSchema.TaggedEnum({ Feedback: {} })
+
 export const SettingsNavMessage = UiSchema.TaggedEnum({
+  ClickedFeedback: {},
   ClickedSignOut: {},
   Done: {},
 })
@@ -33,10 +36,12 @@ export const SettingsNav = Html.component({
   }),
   model: Schema.Struct({}),
   message: SettingsNavMessage,
+  events: SettingsNavEvents,
   restore: false,
 }).make({
   init: ($) => $.set({}),
   update: {
+    ClickedFeedback: ($) => $.emit(SettingsNavEvents.Feedback()),
     ClickedSignOut: ($) => $.run(SignOut.make()),
     Done: ($) => $,
   },
@@ -76,6 +81,14 @@ export const SettingsNav = Html.component({
             .attr("aria-current", on ? "page" : undefined)
             .children(one.label)
         }),
+        // A phone has no footer, so its way to say something to the site is here.
+        linkControls()?.feedback !== undefined &&
+          h.button
+            .key("feedback")
+            .class(itemClass, "settings-feedback cursor-pointer text-left text-strong md:hidden")
+            .attr("type", "button")
+            .on("click", N.ClickedFeedback())
+            .children("Send feedback"),
         // Only where somebody is signed in to a site: throne's own address has no such thing.
         linkControls() !== undefined &&
           h.button

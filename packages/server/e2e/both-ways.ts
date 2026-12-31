@@ -4,7 +4,7 @@
 // the other way round.
 import assert from "node:assert/strict"
 import type { Page } from "puppeteer-core"
-import { isOpen, openInBrowser, press, shows } from "./link-browser.ts"
+import { isOpen, openInBrowser, press, sayToSite, shows } from "./link-browser.ts"
 import { answer, asksOf, settled, start, tell } from "./machines.ts"
 import { installCli, installThrone, type System, until } from "./system.ts"
 
@@ -59,6 +59,7 @@ export async function run(s: System) {
     go,
     closed,
     out,
+    feedback,
   } = await openInBrowser(
     s,
     // The site as it is once it has taken the machine off.
@@ -114,6 +115,10 @@ export async function run(s: System) {
       assert.deepEqual(live.over, [], `ended after ${after}`)
     }
     await untouched("the link was opened")
+    // Only the hosted page offers feedback.
+    await sayToSite(linked, feedback)
+    await own.waitForSelector("footer.usage", { visible: true })
+    assert.equal(await own.$(".usage-feedback"), null)
 
     // Asked once, there on both, and answered on either it is gone from the other.
     for (const [question, on, other] of [
@@ -137,6 +142,10 @@ export async function run(s: System) {
     await beside.goto(`${s.base}/now`, { waitUntil: "domcontentloaded" })
     await shows(beside, "Survey the harbor")
     await beside.reload({ waitUntil: "domcontentloaded" })
+    await beside.setViewport({ width: 390, height: 844 })
+    await beside.goto(`${s.base}/settings`, { waitUntil: "domcontentloaded" })
+    await shows(beside, "Appearance")
+    assert.equal(await beside.$(".settings-feedback"), null)
     await second.close()
     await start(s, "Chart the reef")
     await shows(linked, "Chart the reef", 30_000)

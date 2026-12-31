@@ -3,7 +3,7 @@
 // a phone and a desk say the same thing about the same Inbox item, under the
 // same tag, and close it when it leaves the Inbox.
 import type { Terminal } from "./index.ts"
-import { parseQuestion, permissionCall } from "./index.ts"
+import { callShown, parseQuestion } from "./index.ts"
 import {
   type InboxAsk,
   type InboxBot,
@@ -106,7 +106,7 @@ export function agentNotice(terminal: Terminal): { kind: PushKind; notice: Notic
       }
     }
     // A status that names no tool says nothing to approve: the notice says only that it waits.
-    const what = permissionCall(status.msg)
+    const what = callShown(status)
     return {
       kind: "agent_permission",
       notice: what

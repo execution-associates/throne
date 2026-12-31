@@ -200,6 +200,8 @@ import { setupActions } from "./api-setup.ts"
 import { MachineSetup, usedBefore } from "./setup/machine.ts"
 import { AgentDefaultsStore } from "./agent-defaults.ts"
 import { databaseUrl, stateDir } from "./store.ts"
+import { hidden, hiddenMsg, hiddenTerminals } from "./shown.ts"
+import type { Fleet } from "@throne/protocol"
 import { MaskBook, maskFile, maskSealer, openMasks, sealMasks, unknownMasks } from "./mask-book.ts"
 import { maskText, maskedTerminal } from "./mask.ts"
 import { defaultLlmPort, llmSocket, LlmService, sessionGateway } from "./llm-service.ts"
@@ -299,13 +301,19 @@ function themeStream(request: Request): Response {
   })
 }
 
+/** The fleet as a person's page and devices hear it: without what Throne keeps secret (shown.ts). */
+const shownFleet = <F extends Pick<Fleet, "terminals">>(value: F): F => ({
+  ...value,
+  terminals: hiddenTerminals(value.terminals, networkSecrets.known()),
+})
+
 function fleetStream(request: Request): Response {
   const encoder = new TextEncoder()
   let stop = () => {}
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
       const unwatch = fleet.watch((value) => {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`))
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(shownFleet(value))}\n\n`))
       })
       const beat = setInterval(() => controller.enqueue(encoder.encode(": beat\n\n")), 8000)
       stop = () => {
@@ -1067,11 +1075,11 @@ const jobRunner = new JobRunner({
   push: pushTo,
   pipelines: () => pipelines,
   decide: (input) => decisions.decide(input),
-  createAgent: async ({ repo, prompt, title }) => {
+  createAgent: async ({ run: _run, repo, ...asked }) => {
     if (!createAgentAction) throw new Error("agents cannot be started yet")
     const made = (await runAction(
       createAgentAction,
-      repo === "scratch" ? { scratch: true, prompt, title } : { project: repo, prompt, title },
+      repo === "scratch" ? { ...asked, scratch: true } : { ...asked, project: repo },
     )) as { address?: string }
     if (!made.address) throw new Error("create_agent answered no address")
     return { address: made.address }
@@ -1362,6 +1370,7 @@ permissionAsks = new PermissionAsks({
     return now.connected ? now.terminals : undefined
   },
   call,
+  hide: (text) => hidden(text, networkSecrets.known()),
   active: () => runner.held(),
   filed: (ask) =>
     void pushGate
@@ -1382,6 +1391,7 @@ const botPermissions = new BotPermissions({
     return now.connected ? now.terminals : undefined
   },
   call,
+  hide: (text) => hidden(text, networkSecrets.known()),
   active: () => runner.held(),
   log: (line) => console.log(line),
 })
@@ -1781,6 +1791,7 @@ const deps: ApiDeps = {
       await people.wrote(address)
     },
     transcripts,
+    shownMsg: (msg) => hiddenMsg(msg, networkSecrets.known()),
     annotate: (address, msg, questions) => fleet.annotate(address, msg, questions),
     queue: chatQueue,
     drafts,
@@ -2406,7 +2417,7 @@ pushGate = new PushGate({
 const agentNotices = new AgentNotices((kind, notice) => {
   if (runner.held()) void pushGate?.offer(kind, notice).catch(() => undefined)
 })
-fleet.watch((current) => agentNotices.observe(current))
+fleet.watch((current) => agentNotices.observe(shownFleet(current)))
 // What left the Inbox is closed on the devices: on a change of the fleet, at
 // most once a second, and on the supervisor's tick for asks and bots.
 let sweptAt = 0

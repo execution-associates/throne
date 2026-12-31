@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import type { Db } from "@throne/chat-server/pg"
-import type { PermissionDialog, Terminal } from "@throne/protocol"
+import { agentNotice, type PermissionDialog, type Terminal } from "@throne/protocol"
 import { AgentAsks, type AgentAskView } from "../src/agent-asks.ts"
 import {
   PermissionAsks,
@@ -9,6 +9,7 @@ import {
   promptOf,
   sameDialog,
 } from "../src/permission-asks.ts"
+import { hidden, hiddenTerminals } from "../src/shown.ts"
 import { memoryStore } from "../src/store.ts"
 import { until } from "./until.ts"
 
@@ -254,4 +255,43 @@ test("an agent's own ask under a permission-like key is never taken for one", as
   )
   await w.permission.pass()
   expect((await w.asks.get(own.ask.id)).state).toBe("open")
+})
+
+test("a command of several lines is not asked for by its first alone, and a kept secret goes by its name", () => {
+  const masks = [{ name: "DEPLOY_KEY", value: "sk-live-0123456789abcdef" }]
+  const hide = (text: string) => hidden(text, masks)
+  // The screen wraps a long value over two lines.
+  const bash = {
+    title: "Bash command",
+    body: "# deploy\ncurl -H 'key: sk-live-0123456\n789abcdef' https://example.org",
+    question: "Do you want to proceed?",
+  }
+  expect(permissionAsk(blocked({}, bash), bash, "k", hide).question).toStartWith(
+    "Allow (1 more line) curl -H 'key: ⟨secret DEPLOY_KEY⟩'",
+  )
+  const named = blocked(
+    {
+      status: {
+        state: "blocked",
+        kind: "permission",
+        msg: "Bash(echo sk-live-0123456789abcdef)",
+        permission: bash,
+      },
+    },
+    bash,
+  )
+  const [shown] = hiddenTerminals([named], masks)
+  for (const said of [
+    JSON.stringify(permissionAsk(named, bash, "k", hide)),
+    JSON.stringify(shown),
+    JSON.stringify(agentNotice(shown!)),
+  ]) {
+    expect(said).not.toContain("0123456")
+    expect(said).not.toContain("789abcdef")
+    expect(said).toContain("⟨secret DEPLOY_KEY⟩")
+  }
+  // While the values are not known, nothing of the command goes out.
+  const [unknown] = hiddenTerminals([named], undefined)
+  expect(unknown!.status!.msg).toBe("Bash")
+  expect(JSON.stringify(unknown)).not.toContain("sk-live")
 })

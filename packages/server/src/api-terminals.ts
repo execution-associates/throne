@@ -55,6 +55,8 @@ export interface TerminalDeps {
     msg: string,
     questions: ReadonlyArray<DialogQuestion>,
   ) => void
+  /** A status's message as the person's page has it, which may be what it says back (shown.ts). */
+  readonly shownMsg?: (msg: string) => string
   /** Pauses between keys; tests make it instant. */
   readonly sleep?: (ms: number) => Promise<void>
   /** Other mods' panes, mirrored by the throne mod (mod-panes.ts); one store per throne. */
@@ -209,7 +211,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
       !found?.live ||
       status?.state !== "blocked" ||
       status.kind !== kind ||
-      status.msg !== expect ||
+      (status.msg !== expect && deps.shownMsg?.(status.msg ?? "") !== expect) ||
       (kind === "permission" && status.msg === trustMessage)
     ) {
       throw new ActionError(

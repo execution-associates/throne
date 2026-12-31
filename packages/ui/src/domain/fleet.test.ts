@@ -145,6 +145,44 @@ describe("an agent's dialog", () => {
     expect(statusLine(bash)).toBe("Wants to run Bash(rm -rf build)")
   })
 
+  it("shows the command where the status names a call by a number alone, as a cloud machine's does", () => {
+    const asks = (tool: string, body: string) =>
+      terminal("t1", {
+        status: {
+          state: "blocked",
+          kind: "permission",
+          msg: `approve ${tool}(#0fd3_0)`,
+          permission: { title: `The agent wants to use ${tool}`, body, question: "Proceed?" },
+        },
+      })
+    expect(statusLine(asks("send_terminal", "terminal: t2\ntext: rm -rf build"))).toBe(
+      "Wants to run rm -rf build",
+    )
+    expect(statusLine(asks("run_code", "code:\n    return 6 * 7"))).toBe(
+      "Wants to run return 6 * 7",
+    )
+    // Whatever is left out is said, first, and a comment or a blank line is not what is shown.
+    expect(
+      statusLine(asks("run_code", "network: true\ncode:\n    // tidy up\n    \n    await wipe()")),
+    ).toBe("Wants to run (with network access, 2 more lines) await wipe()")
+    expect(statusLine(asks("send_terminal", "text:\n    ls\n    rm -rf /"))).toBe(
+      "Wants to run (1 more line) ls",
+    )
+    expect(statusLine(asks("send_terminal", `text: ${"x".repeat(200)}`))).toBe(
+      `Wants to run (cut short) ${"x".repeat(79)}…`,
+    )
+    expect(statusLine(asks("run_code", "network: true\nurl: a"))).toBe(
+      "Wants to run run_code (with network access)",
+    )
+    const own = terminal("t2", {
+      status: { state: "blocked", kind: "permission", msg: "Bash(# tidy\nrm -rf build\nls)" },
+    })
+    expect(statusLine(own)).toBe("Wants to run Bash((2 more lines) rm -rf build)")
+    expect(statusLine(asks("delete_file", "path: a.txt"))).toBe("Wants to run delete_file")
+    // What another tool's `text` says is not run.
+    expect(statusLine(asks("send_agent", "text: rm -rf build"))).toBe("Wants to run send_agent")
+  })
+
   it("says what a permission would allow: the dialog read off its screen, the call its status names, or that it knows nothing", () => {
     const permission = (msg: string, dialog?: { title: string; body: string; question: string }) =>
       terminal("t1", {

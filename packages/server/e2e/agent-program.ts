@@ -48,6 +48,10 @@ async function respond(input: string) {
     turn(input, `| Severity | Finding |\n| --- | --- |\n| **Medium** | ${finding}|`)
   } else if (input === "Which servers?") {
     turn(input, await givenServers(process.argv))
+  } else if (input === "Which flags?") {
+    const after = (flag: string) => process.argv[process.argv.indexOf(flag) + 1] ?? ""
+    const told = process.argv.some((one) => one.includes("# Archiving yourself when finished"))
+    turn(input, `Flags ${after("--model")} ${after("--effort")} ${told ? "archives" : "stays"}`)
   } else if (input === "Which mod?") {
     const mod = process.argv.find((one) => one.startsWith("--plugin-dir="))
     turn(input, `Mod ${mod ?? "missing"}`)

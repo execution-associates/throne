@@ -29,10 +29,19 @@ function far(hook: (message: Message) => unknown = () => undefined) {
   let made = 0
   const ears: Record<string, (event: any) => void> = {}
   const emit = (message: object) => ears.message?.({ data: JSON.stringify(message) })
+  const day = { left: 30_000, spent: "The day's requests are used up." }
   const guard = {
     browses: async (): Promise<string | null> => null,
     browsed: async (id: string, ms: number, over: boolean) => (counted.push([id, ms, over]), null),
     browserBack: async () => {},
+    /** As guard.ts answers of the day's requests; `spent` is why there are no more. */
+    browserAsked: async (
+      requests: number,
+    ): Promise<{ left: number; minute: number; why?: string }> => {
+      day.left = Math.max(0, day.left - requests)
+      return { left: day.left, minute: 3000, ...(day.left === 0 ? { why: day.spent } : {}) }
+    },
+    unclosed: async () => {},
   }
   const answer = async (message: Message) => {
     const { id, method, params, sessionId } = message
@@ -152,7 +161,7 @@ function far(hook: (message: Message) => unknown = () => undefined) {
     return view
   }
   const browser = new Browser(ctx as never, env as never)
-  return { browser, kv, sent, counted, alarm, pages, emit, goes, guard, run, looks }
+  return { browser, kv, sent, counted, alarm, pages, emit, goes, guard, run, looks, day }
 }
 const usual = { ...times }
 const failed = (work: Promise<unknown>) =>
@@ -166,6 +175,20 @@ const at = (of: ReturnType<typeof far>) => [...of.pages.values()].map((one) => o
 const comes = async (ok: () => boolean) => {
   for (const end = Date.now() + 10_000; !ok() && Date.now() < end;) await Bun.sleep(10)
 }
+
+test("with no request left of the day's it is closed, and its agent hears why", async () => {
+  const it = far()
+  it.day.left = 2
+  await it.browser.go("a1", "https://shop.example.org/")
+  for (const n of [1, 2])
+    it.emit({
+      method: "Network.requestWillBeSent",
+      params: { request: { url: `https://shop.example.org/${n}` } },
+    })
+  await comes(() => it.run.closeSession.mock.calls.length > 0)
+  expect(it.run.closeSession).toHaveBeenCalledTimes(1)
+  expect(await failed(it.browser.read("a1"))).toContain("The day's requests are used up.")
+})
 
 test("an address that failed is not tried by plain HTTP once the person has the browser", async () => {
   const it = far(async ({ method, params }) => {

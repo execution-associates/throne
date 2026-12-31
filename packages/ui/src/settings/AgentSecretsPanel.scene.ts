@@ -234,3 +234,17 @@ describe("Connections › Secrets", () => {
       }),
   )
 })
+
+it.effect("a cloud machine's page promises no hiding of what the person types", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(AgentSecretsPanel, { machine: false })
+    s.resolve(LoadAgentSecrets, M.Loaded({ loaded: none }))
+    const intro = Locator.make("intro", (root) =>
+      Locator.elements(root).filter((one) =>
+        (one.attrs?.class ?? "").split(" ").includes("section-intro"),
+      ),
+    )
+    s.expect(intro).toHaveText(/What you type into a message yourself stays as you typed it\./)
+    s.expect(intro).toHaveText(/^(?![^]*in a chat)/)
+  }),
+)

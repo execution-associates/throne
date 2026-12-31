@@ -173,6 +173,8 @@ export function openOf(address: string): Open | undefined {
 /** Whether this is a webhook of that machine's, whatever host is said to have it. */
 export const isHookOf = (machine: string, { pathname }: URL): boolean =>
   hook.exec(pathname)?.[2] === machine
+/** Whether it is a webhook of some machine's: for anybody to send to. */
+export const isAnyHook = ({ pathname }: URL): boolean => hook.test(pathname)
 /** Whether the machine that it names gave this address out. `from`: what every machine's key is made from. */
 export const marked = (from: string, { machine, path, mark }: Open): boolean =>
   timingSafeEqual(Buffer.from(mark), Buffer.from(markOf(sealingKey(from, machine), path)))
