@@ -82,7 +82,8 @@ export async function upgradeVoice(request: Request, server: Bun.Server<Voice>, 
       .split(",")
       .map((name) => name.trim()),
   )
-  for (const name of [...headers.keys()]) if (hop.has(name)) headers.delete(name)
+  const named = [...headers.keys()].filter((name) => hop.has(name))
+  for (const name of named) headers.delete(name)
   for (const name of [
     "host",
     "connection",

@@ -211,6 +211,12 @@ test("a login profile resetting PATH still gives the recorder to the agent, its 
   expect(installMic(home)).toBe(true)
   expect(installMic(join(bin, "claude"))).toBe(false)
   const env = { HOME: home, PATH: "/usr/bin:/bin", THRONE_MIC_URL: "http://127.0.0.1:9988/api/mic" }
+  // A file, not a pipe: a program that exits without reading it breaks no write.
+  const typed = join(home, "typed")
+  writeFileSync(
+    typed,
+    'printf "%s\\n" "$HOME" "$PATH"; shopt -q login_shell && echo login\nclaude -c\nexit\n',
+  )
   for (const [argv, stay] of [
     [["claude"], false],
     [["claude", "--settings", "{}"], true],
@@ -218,14 +224,10 @@ test("a login profile resetting PATH still gives the recorder to the agent, its 
   ] as const) {
     const child = Bun.spawn([...fromLoginShell(argv, { stay, env })], {
       env,
-      stdin: "pipe",
+      stdin: Bun.file(typed),
       stdout: "pipe",
       stderr: "ignore",
     })
-    child.stdin.write(
-      'printf "%s\\n" "$HOME" "$PATH"; shopt -q login_shell && echo login\nclaude -c\nexit\n',
-    )
-    child.stdin.end()
     expect(await new Response(child.stdout).text()).toBe(
       [
         ...(stay || argv[0] === "claude"

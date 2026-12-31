@@ -248,9 +248,9 @@ main(async () => {
       const dir = join(root, ".dev/tap")
       mkdirSync(dir, { recursive: true, mode: 0o700 })
       serverEnv.THRONE_TAP_DIR = dir
-      const tapEnv = { ...serverEnv, THRONE_TAP_PORT: String(tapPort) }
+      const tapEnv: Record<string, string> = { ...serverEnv, THRONE_TAP_PORT: String(tapPort) }
       // It is what others go out through: never through production's itself.
-      for (const name of ["HTTPS_PROXY", "https_proxy"]) delete tapEnv[name as keyof typeof tapEnv]
+      for (const name of ["HTTPS_PROXY", "https_proxy"]) delete tapEnv[name]
       child(["bun", "packages/server/src/cli.ts", "tap"], { env: tapEnv, prefix: "tap: " })
     }
     const server = child(["bun", "--watch", "packages/server/src/main.ts"], {
