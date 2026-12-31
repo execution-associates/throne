@@ -80,6 +80,8 @@ function siteFor(
       return Response.json({
         name: "Claude",
         host: "claude.example",
+        machineId: relay.rooms()[0],
+        machineName: "Desk",
         machines: request.headers.get("cookie")?.includes("guest=yes") ? [] : relay.rooms(),
       })
     if (url.pathname === "/api/assistant/allow") {
@@ -513,7 +515,7 @@ export async function run(s: System) {
     const reader = await connectReader(s, site)
     // An assistant is let in from here with one tap, and works on the machine by its own key.
     await page.goto(`${site}/open/connect?request=r1`)
-    await shows(page, "Let Claude into your machine?")
+    await shows(page, "Let Claude into Desk?")
     await shows(page, "You go back to claude.example")
     assert.equal(await page.$('input[name="level"]'), null)
     await press(page, "Allow with your passkey")

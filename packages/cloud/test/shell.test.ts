@@ -53,28 +53,33 @@ const site = Bun.serve<Peer>({
     const url = new URL(request.url)
     const { search } = url
     const who = signedIn(request)
-    // The page at /open has the machine below /m/cloud, and asks the site itself whose it is. It names
-    // the machine that it means each time, and gets to no other.
+    // The browser names its cloud machine even with another machine in front.
     const theirs = idOf(who["x-test-account"])
-    if (/^\/(m\/cloud|api\/cloud)\/./.test(url.pathname)) {
+    const slug = `${theirs.slice(2)}-abc123`
+    const traffic = /^\/[a-z0-9]+-abc123\/(api|ws)\//.test(url.pathname)
+    if (traffic || url.pathname.startsWith("/api/cloud/")) {
       const names = request.headers.get("throne-machine") ?? url.searchParams.get("throne-machine")
       if (names === null) unnamed.push(url.pathname)
-      if (names !== null && names !== theirs)
-        return url.pathname.startsWith("/m/")
+      if (names !== theirs || (traffic && !url.pathname.startsWith(`/${slug}/`)))
+        return traffic
           ? Response.json({}, { status: 409, headers: { "throne-site": "another_machine" } })
           : new Response(null, { status: 404 })
     }
-    const pathname = url.pathname.replace(/^\/m\/cloud(?=\/)/, "")
+    const pathname = traffic ? url.pathname.slice(slug.length + 1) : url.pathname
+    if (pathname === `/${slug}/`) return new Response(Bun.file(join(built, "open/index.html")))
+    if (pathname === "/api/link/addresses")
+      return Response.json({ addresses: [{ machineId: theirs, slug, cloud: true }] })
     if (pathname === "/api/me")
       return Response.json({
         user: { id: who["x-test-account"], email: `${who["x-test-account"]}@example.org` },
       })
-    if (locked && url.pathname.startsWith("/m/cloud/"))
+    if (locked && traffic)
       return Response.json({}, { status: 423, headers: { "throne-site": "locked" } })
     if (pathname === "/api/cloud")
       return Response.json({
         machine: {
           id: theirs,
+          slug,
           name: "Cloud",
           open: !locked,
           times: { idle: 1e9, longest: 1e10 },
@@ -1525,7 +1530,7 @@ test("another account in the same browser has another Linux, and a program with 
   expect(alone.status).toBe(409)
 }, 240_000)
 
-test("at /open it runs under that page's own policy, with the machine below /m/cloud", async () => {
+test("at /open it runs under that page's own policy, on its own machine address", async () => {
   const cy = as("account-cy-333", true)
   const page = await browser.newPage()
   const refused: string[] = []

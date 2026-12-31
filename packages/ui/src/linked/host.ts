@@ -59,9 +59,8 @@ export type SignIn =
 
 /** Who asks to be let in: what the sign-in says of it. */
 export interface Asking {
-  /** Present when the request was made at one particular machine's address. */
-  readonly machineId?: string
-  readonly machineName?: string
+  readonly machineId: string
+  readonly machineName: string
   /** The machines this account owns, when the site lists them. */
   readonly machines?: ReadonlyArray<string>
   /** What it calls itself. */
@@ -90,6 +89,7 @@ export interface CloudSite {
   /** The machine, when this account has one; fails where the site can't be reached. */
   readonly about: () => Promise<
     | (Machine & {
+        readonly slug: string
         /** Whether it is open to this browser; else it takes the passkey, at the sign-in. */
         readonly open: boolean
         readonly times: Times

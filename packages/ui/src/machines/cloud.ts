@@ -2,6 +2,7 @@
 // and it holds no key: the site runs it and lets the person in, by their sign-in there. So it is the
 // site that says whether it is open, and how long, and the page asks it straight.
 import type { Times } from "@throne/link/talk"
+import { machinePath } from "../linked/address.ts"
 import { cover } from "../linked/gate.ts"
 import { startAnew } from "./anew.ts"
 import type { CloudSite, Host } from "../linked/host.ts"
@@ -9,8 +10,6 @@ import { setLinkControls } from "../linked/marker.ts"
 import type { Machine, Machines, Reach, Way } from "./machines.ts"
 import { readOffers } from "./offers.ts"
 
-/** Where the site answers for it. */
-const prefix = "/m/cloud"
 /**
  * Every request and socket names the machine that this page was opened for, and the site refuses it,
  * before anything is done, where whoever is signed in by then has another: the cookie that goes along is
@@ -44,7 +43,11 @@ export const openCloud = (
     readonly lock: () => void
   },
 ) => {
-  const { id, name } = given
+  // This address belongs to the cloud machine even while another is in front.
+  const { id, name, slug } = given
+  const path = machinePath(slug)
+  if (!path) throw new Error("Invalid cloud machine address")
+  const prefix = path.slice(0, -1)
   const machine = { id, name }
   let times: Times = given.times
   let heard: number | null = null
@@ -105,7 +108,7 @@ export const openCloud = (
   const check = async () => {
     try {
       const now = await site.about()
-      if (now && now.id !== id) return another()
+      if (now && (now.id !== id || now.slug !== slug)) return another()
       if (reach()?.at === "locked") return
       if (!now) {
         // Theirs is gone or switched off, or whoever is signed in now has none: a request tells.

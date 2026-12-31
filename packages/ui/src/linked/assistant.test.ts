@@ -3,7 +3,13 @@ import { letAssistantIn } from "./gate.ts"
 import { web } from "./web.ts"
 
 const again = "Press Allow once more to connect it."
-const asked = { name: "Claude", host: "claude.ai", cloud: true }
+const asked = {
+  name: "Claude",
+  host: "claude.ai",
+  cloud: true,
+  machineId: "own",
+  machineName: "Mine",
+}
 /** What the site answers to Allow. web.ts keeps the fetch that was there as it loaded. */
 const site = vi.hoisted(() => {
   const site = { status: 403, body: "" }
@@ -78,7 +84,7 @@ test("a shared machine is never offered for an assistant connection", async () =
       "one",
     )
   await open(["own"])
-  expect(document.body.textContent).toContain("On Mine.")
+  expect(document.body.textContent).toContain("into Mine?")
   expect(document.body.textContent).not.toContain("Shared")
   await open([])
   expect(document.body.textContent).toContain(
@@ -118,10 +124,13 @@ test("a machine address fixes the consent to that machine even with another pair
     )
   await open("mine")
   expect(document.querySelector("select")).toBeNull()
-  expect(document.body.textContent).toContain("On Studio.")
+  expect(document.body.textContent).toContain("into Studio?")
   expect(document.body.textContent).not.toContain("Elsewhere")
   document.querySelector<HTMLButtonElement>("#gate button")!.click()
   expect(allow).toHaveBeenCalledWith("one", { id: "mine", name: "My desk" }, asked.name, "full")
+  await open("")
+  expect(document.body.textContent).toContain("Nothing was connected")
+  expect(document.querySelector("select")).toBeNull()
   await open("missing")
   expect(document.body.textContent).toContain("Nothing was connected")
   await open("sky", true)

@@ -1,7 +1,7 @@
 const pattern = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+)?-[a-z0-9]{6}$/
 
 export const machinePath = (slug: string) =>
-  slug.length <= 71 && pattern.test(slug) ? `/${slug}/` : undefined
+  typeof slug === "string" && slug.length <= 71 && pattern.test(slug) ? `/${slug}/` : undefined
 
 /** Only /open can start pairing or consent. An invalid address must never open the last machine. */
 export const hostedRoute = (pathname: string) => {

@@ -98,7 +98,9 @@ export const start = async (host: Host, enrolled?: Chosen) => {
   const target = addresses.find((one) => one.slug === route?.slug)
   const last = target?.machineId ?? sessionStorage.getItem(openKey)
   const given = await host.cloud?.about().catch(() => null)
-  if (route?.slug && (!target || (target.cloud && target.machineId !== given?.id)))
+  if (given && !machinePath(given.slug)) return missingMachine()
+  if (route?.slug && !target) return missingMachine()
+  if (target?.cloud && (!given || target.machineId !== given.id || target.slug !== given.slug))
     return missingMachine()
   const machine =
     enrolled ??
@@ -112,7 +114,8 @@ export const start = async (host: Host, enrolled?: Chosen) => {
   const first = machine?.id ?? given!.id
   sessionStorage.setItem(openKey, first)
   const path = (id: string) => {
-    const address = addresses.find((one) => one.machineId === id)
+    if (given && id === given.id) return machinePath(given.slug)!
+    const address = addresses.find((one) => !one.cloud && one.machineId === id)
     return (address && machinePath(address.slug)) ?? "/open/"
   }
   if (host.addresses) {

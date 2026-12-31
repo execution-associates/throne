@@ -1,3 +1,5 @@
+import { hostedRoute } from "../linked/address.ts"
+
 /** How long what still writes has, such as the shell's disk (linux/shell.ts). */
 const restMs = 1000
 let begun = false
@@ -20,6 +22,7 @@ export function startAnew(): void {
   } catch {
     // It keeps nothing.
   }
-  history.replaceState(null, "", location.pathname)
+  const path = location.pathname
+  history.replaceState(null, "", hostedRoute(path)?.slug ? "/open/" : path)
   setTimeout(() => location.reload(), restMs)
 }
