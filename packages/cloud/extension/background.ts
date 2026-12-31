@@ -51,6 +51,8 @@ let turn = 0
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local" || !changes.settings) return
   turn++
+  const now = changes.settings.newValue as Settings | undefined
+  if (asking && (!now?.on || now.machine !== asking.machine)) asking.said.resolve()
   void show()
 })
 /** How many are at something just now: the button says so in every tab, not only in the one they are at. */
@@ -64,6 +66,7 @@ const show = async () => {
 /** The tabs stay, and are the person's alone again. */
 async function letGo(): Promise<void> {
   const groups = await forNow<number[]>("groups", [])
+  await session.remove("given")
   await session.set({ groups: [], tabs: {} })
   for (const id of groups)
     for (const tab of await chrome.tabs.query({ groupId: id }).catch(() => []))
@@ -116,7 +119,10 @@ async function group(tab: chrome.Tab): Promise<void> {
 }
 const tabs = () => forNow<Record<string, number>>("tabs", {})
 /** The agent's own tab, or one that the person put into the group for whoever comes. */
-async function tabOf(agent: string, alone = false): Promise<chrome.Tab> {
+function tabOf(agent: string, alone = false): Promise<chrome.Tab> {
+  return navigator.locks.request("claim-tab", () => claim(agent, alone))
+}
+async function claim(agent: string, alone: boolean): Promise<chrome.Tab> {
   const mine = await ours((await tabs())[agent])
   if (mine) return mine
   // What the person gives is for whom they have at something, and not for whoever comes first.
@@ -188,11 +194,17 @@ declare const PLAYED: string
 
 /** The one that the person is asked for now. There is one window at a time, or one could press them to a yes. */
 let asking:
-  | { readonly site: string; readonly window?: number; readonly said: { resolve: () => void } }
+  | {
+      readonly site: string
+      readonly request: string
+      readonly machine: string
+      readonly window?: number
+      readonly said: { resolve: () => void }
+    }
   | undefined
 const pauseMs = 5 * 60_000
 /** The person is asked for a site that is on no list, in a window of this extension's own. */
-async function ask(site: string, agent: string, title: string): Promise<void> {
+async function ask(site: string, agent: string, title: string, machine: string): Promise<void> {
   if (careful(site))
     throw new No(
       `${site} is a place for sign-ins, mail or money: the person has to type it into the list of Throne's extension themselves. Tell them so in one sentence, or do without it.`,
@@ -208,9 +220,11 @@ async function ask(site: string, agent: string, title: string): Promise<void> {
       `The person is being asked for ${asking?.site ?? held?.site} just now. Do something else, or end your turn.`,
     )
   const said = Promise.withResolvers<void>()
-  asking = { site, said }
+  const request = crypto.randomUUID()
+  const expires = Date.now() + 90_000
+  asking = { site, said, machine, request }
   try {
-    const of = new URLSearchParams({ site, agent: title })
+    const of = new URLSearchParams({ site, agent: title, request })
     const { id } = await chrome.windows.create({
       url: `allow.html?${of}`,
       type: "popup",
@@ -218,15 +232,18 @@ async function ask(site: string, agent: string, title: string): Promise<void> {
       height: 330,
       focused: true,
     })
-    asking = { site, said, ...(id === undefined ? {} : { window: id }) }
-    if (id !== undefined) await session.set({ asking: { site, window: id } })
+    asking = { site, said, machine, request, ...(id === undefined ? {} : { window: id }) }
+    if (id !== undefined)
+      await session.set({ asking: { site, window: id, machine, request, expires } })
     await Promise.race([said.promise, new Promise((done) => setTimeout(done, 90_000))])
     listen()
     if (!Object.hasOwn((await settings()).sites, site))
       await session.set({ no: { ...(await forNow("no", {})), [agent]: Date.now() } })
   } finally {
-    asking = undefined
+    const window = asking.window
     await session.remove("asking")
+    if (window !== undefined) await chrome.windows.remove(window).catch(() => {})
+    asking = undefined
   }
 }
 chrome.windows.onRemoved.addListener((id) => {
@@ -235,8 +252,9 @@ chrome.windows.onRemoved.addListener((id) => {
 })
 // Only this extension's own window says it, and it has put the site on the list itself.
 chrome.runtime.onMessage.addListener((said, from) => {
-  const { answered } = said as { answered?: string }
-  if (from.id === chrome.runtime.id && answered === asking?.site) asking?.said.resolve()
+  const { answered, request } = said as { answered?: string; request?: string }
+  if (from.id === chrome.runtime.id && request === asking?.request && answered === asking?.site)
+    asking?.said.resolve()
 })
 
 // ---- one step ----------------------------------------------------------------------------------------
@@ -460,7 +478,7 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
           throw new No(
             `${site} is not on the person's list for their own Chrome, and what you are at was not begun by them, so they aren't asked for it now. Tell them with ask_user what you need it for.`,
           )
-        await ask(site, agent, title)
+        await ask(site, agent, title, asked.machine)
         // The person's yes is a change as well.
         turned = { ...of, number: turn }
         if (!reachOf(await still(turned), site, alone))

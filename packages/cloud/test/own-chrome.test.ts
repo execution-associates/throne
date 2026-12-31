@@ -579,6 +579,15 @@ test("at what the person didn't begin an agent only reads, on listed sites, unle
   const now = await says({ do: "read", alone: true })
   await says({ do: "press", ref: refOf(now, "Order"), alone: true })
   expect(shop.orders).toBe(before + 1)
+  // Adding the same site again goes through the same grant as the current-tab buttons.
+  for (const reach of ["read", "act"]) {
+    await popup(async (page) => {
+      await page.type("#name", "shop.example.org")
+      await page.click(`#add button[value=${reach}]`)
+    })
+    expect((await settings()).sites["shop.example.org"]).toBe(reach)
+    expect((await settings()).alone).toEqual({})
+  }
 }, 60_000)
 
 test("disconnected, nothing of it is left on: not the account, the list, the log or the tabs", async () => {
@@ -594,4 +603,16 @@ test("disconnected, nothing of it is left on: not the account, the list, the log
   })
   expect((await settings()).sites).toEqual({})
   expect(text(await says({ do: "read" }))).toContain("no tab for you")
+}, 60_000)
+
+test("a pending site request closes when another account takes over", async () => {
+  const waiting = says({ do: "open", url: "http://shop.example.org" }, "switch")
+  const target = await browser.waitForTarget((one) => one.url().includes("/allow.html"))
+  const prompt = (await target.page())!
+  await prompt.waitForSelector("#act:not([disabled])")
+  await says({ do: "hello", machine: "m2", account: "other@example.org" })
+  await popup((page) => page.click("#connect"))
+  expect(text(await waiting)).toContain("turned agents off")
+  expect(prompt.isClosed()).toBe(true)
+  expect(await settings()).toMatchObject({ machine: "m2", sites: {}, alone: {} })
 }, 60_000)

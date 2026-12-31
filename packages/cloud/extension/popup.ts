@@ -141,21 +141,27 @@ pressed("connect", async () => {
   const offer = await forNow<Offer | undefined>("offer", undefined)
   if (!offer || offer.machine !== shown?.machine) return
   // The list was made for the other account, and what that one did is nobody's to read.
-  await chrome.storage.local.set({ log: [] })
-  await change({
-    machine: offer.machine,
-    account: offer.account,
-    on: true,
-    limited: true,
-    sites: {},
-    alone: {},
+  await navigator.locks.request("chrome-consent", async () => {
+    await chrome.storage.session.remove(["wanted", "asking", "given", "tabs", "groups"])
+    await chrome.storage.local.set({ log: [] })
+    await change({
+      machine: offer.machine,
+      account: offer.account,
+      on: true,
+      limited: true,
+      sites: {},
+      alone: {},
+    })
+    await tidy()
   })
-  await tidy()
 })
 pressed("start", () => change({ on: true }))
 pressed("stop", () => change({ on: false }))
 pressed("leave", async () => {
-  await chrome.storage.local.remove(["log", "settings"])
+  await navigator.locks.request("chrome-consent", async () => {
+    await chrome.storage.session.remove(["wanted", "asking"])
+    await chrome.storage.local.remove(["log", "settings"])
+  })
   await tidy()
 })
 pressed("share", async () => {

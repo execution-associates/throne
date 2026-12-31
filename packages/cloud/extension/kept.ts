@@ -31,6 +31,7 @@ export const origins = (): ReadonlyArray<string> =>
  * the worker does it once they have said yes (background.ts).
  */
 export interface Wanted {
+  readonly request?: string
   readonly site?: string
   readonly reach?: Reach
   /** Any site: the limit is turned off. */
@@ -38,8 +39,34 @@ export interface Wanted {
 }
 /** How long a wish waits for Chrome's answer: sites given in Chrome's own settings later are none. */
 const wantedMs = 60_000
+interface Pending extends Wanted {
+  readonly machine: string
+  readonly at: number
+}
+interface Prompt {
+  readonly site: string
+  readonly request: string
+  readonly expires: number
+  readonly machine: string
+}
+async function current(wanted: Pending): Promise<boolean> {
+  const now = await settings()
+  if (!wanted.machine || wanted.machine !== now.machine) return false
+  if (wanted.request === undefined) return true
+  const prompt = await forNow<Prompt | undefined>("asking", undefined)
+  return (
+    now.on &&
+    prompt !== undefined &&
+    prompt.machine === wanted.machine &&
+    prompt.site === wanted.site &&
+    prompt.request === wanted.request &&
+    prompt.expires > Date.now()
+  )
+}
 export async function grant(wanted: Wanted): Promise<boolean> {
-  await chrome.storage.session.set({ wanted: { ...wanted, at: Date.now() } })
+  const pending = { ...wanted, at: Date.now(), machine: (await settings()).machine ?? "" }
+  if (!(await current(pending))) return false
+  await chrome.storage.session.set({ wanted: pending })
   const yes = await chrome.permissions.request({
     origins: wanted.site === undefined ? everywhere : hostsOf(wanted.site),
   })
@@ -48,16 +75,22 @@ export async function grant(wanted: Wanted): Promise<boolean> {
   return yes
 }
 /** Chrome lets the extension have what was asked for last: now it counts. */
-export async function granted(): Promise<void> {
-  const wanted = await forNow<(Wanted & { readonly at: number }) | undefined>("wanted", undefined)
+export function granted(): Promise<void> {
+  return navigator.locks.request("chrome-consent", applyGrant)
+}
+async function applyGrant(): Promise<void> {
+  const wanted = await forNow<Pending | undefined>("wanted", undefined)
   if (!wanted || Date.now() - wanted.at > wantedMs) return
   const { site, reach } = wanted
   const all = site === undefined ? everywhere : hostsOf(site)
   if (!(await chrome.permissions.contains({ origins: all }))) return
   await chrome.storage.session.remove("wanted")
-  if (site !== undefined && reach)
-    await change({ sites: { ...(await settings()).sites, [site]: reach } })
-  else if (wanted.any) await change({ limited: false })
+  if (!(await current(wanted))) return
+  if (site !== undefined && reach) {
+    const now = await settings()
+    const { [site]: _, ...alone } = now.alone
+    await change({ sites: { ...now.sites, [site]: reach }, alone })
+  } else if (wanted.any) await change({ limited: false })
 }
 /** What is on no list is Chrome's to refuse again. */
 export async function tidy(): Promise<void> {

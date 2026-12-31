@@ -247,7 +247,11 @@ test("a tab that the person gives keeps what they wrote, and goes to nobody's er
     await storage.session.remove(["nets", "came"])
   })
   expect(text(await says({ do: "read", alone: true }, "t7"))).toContain("no tab for you")
-  expect(text(await says({ do: "read" }, "t7"))).toContain("doesn't say which address")
+  const claims = (await Promise.all(["t7", "t8"].map((agent) => says({ do: "read" }, agent)))).map(
+    text,
+  )
+  expect(claims.filter((one) => one.includes("no tab for you"))).toHaveLength(1)
+  expect(claims.filter((one) => one.includes("doesn't say which address"))).toHaveLength(1)
   expect(await page.$eval("textarea", (one) => one.value)).toBe("half a letter")
   await page.close()
 }, 60_000)

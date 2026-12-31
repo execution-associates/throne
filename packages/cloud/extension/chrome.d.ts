@@ -105,6 +105,7 @@ declare namespace chrome {
       height: number
       focused: boolean
     }): Promise<{ id?: number }>
+    function remove(id: number): Promise<void>
     function get(id: number): Promise<{ id?: number }>
     const onRemoved: Event<(id: number) => void>
   }
