@@ -630,12 +630,20 @@ async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
       ["Good", "cmsg_1"],
     ],
   )
-  // His own groups of channels are kept with the UI's state, and taken out by null.
-  const grouped = async (claudeGroups: Record<string, string | null>) =>
-    (await s.api<{ claudeGroups?: Record<string, string> }>("ui-state", { claudeGroups }, "PATCH"))
-      .claudeGroups
-  assert.deepEqual(await grouped({ chan_doors: "Commercial" }), { chan_doors: "Commercial" })
-  assert.equal(await grouped({ chan_doors: null }), undefined)
+  // A channel into a group of its own, which is claude.ai's, and the group undone again.
+  const groups = async () =>
+    (await read<{ groups: Array<{ id: string; name: string; channels: string[] }> }>("")).groups
+  const change = (path: string, body: unknown) =>
+    fetch(`${at}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: s.base },
+      body: JSON.stringify(body),
+    })
+  assert.equal((await change("/chan_doors/group", { group: "Commercial" })).status, 200)
+  const [made] = await groups()
+  assert.deepEqual([made?.name, made?.channels], ["Commercial", ["chan_doors"]])
+  assert.equal((await change("/groups", { id: made!.id, name: "" })).status, 200)
+  assert.deepEqual(await groups(), [])
   // Neither an agent's terminal nor a tool speaks as the person.
   for (const header of ["x-throne-terminal", "authorization"])
     assert.equal((await say("/chan_doors", "me too", { [header]: "t1" })).status, 403)
@@ -757,6 +765,7 @@ export async function claudeStandIn(s: System) {
   const got: Array<{ session: string; text: string }> = []
   /** Each session's events by id, which it keeps once, as Claude's do. */
   const events = new Map<string, Set<string>>()
+  const grouped: Array<{ id: string; name: string; channel_ids: string[] }> = []
   /** What was posted in a chat, as the person. */
   const posted: Array<Record<string, string>> = []
   const state = {
@@ -860,6 +869,21 @@ export async function claudeStandIn(s: System) {
             },
           },
         })
+      if (pathname === "/v1/code/channel-groups") {
+        if (request.method === "GET") return Response.json({ data: grouped })
+        const { changes } = (await request.json()) as { changes: Array<Record<string, string>> }
+        for (const one of changes) {
+          if (one.type === "create") grouped.push({ id: one.id!, name: one.name!, channel_ids: [] })
+          if (one.type === "add_channel")
+            grouped.find((group) => group.id === one.group_id)!.channel_ids.push(one.channel_id!)
+          if (one.type === "delete")
+            grouped.splice(
+              grouped.findIndex((group) => group.id === one.id),
+              1,
+            )
+        }
+        return Response.json({ data: grouped })
+      }
       if (pathname === "/v1/code/channels/chan_doors/timeline")
         return Response.json({
           data: [

@@ -1189,24 +1189,19 @@ const ClaudeGroup = (
       ChatRows(
         h,
         model,
-        live.filter((one) => kind !== "duet" || model.claudeGroups[one.id] === undefined),
+        live.filter(
+          (one) => kind !== "duet" || !model.claudeGroups.some((g) => g.channels.includes(one.id)),
+        ),
         place,
       ),
     // His own groups of channels, after those in none, as claude.ai lists them.
     open &&
       kind === "duet" &&
       h.div.class("flex flex-col").children(
-        ...[...new Set(live.flatMap((one) => model.claudeGroups[one.id] ?? []))]
-          .toSorted((a, b) => a.localeCompare(b))
-          .map((group) =>
-            ChatGroup(
-              h,
-              model,
-              group,
-              live.filter((one) => model.claudeGroups[one.id] === group),
-              place,
-            ),
-          ),
+        ...model.claudeGroups.flatMap((group) => {
+          const of = live.filter((one) => group.channels.includes(one.id))
+          return of.length === 0 ? [] : [ChatGroup(h, model, group.name, of, place)]
+        }),
       ),
     open &&
       ArchivedChats(

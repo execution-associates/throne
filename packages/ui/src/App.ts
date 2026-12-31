@@ -332,6 +332,7 @@ import { JobNew } from "./jobs/JobNew.ts"
 import { JobPage } from "./jobs/JobPage.ts"
 import { JobsIndex, JobsTabs } from "./jobs/JobsIndex.ts"
 import { ClaudePage } from "./claude/ClaudePage.ts"
+import { ReadClaudeGroups, SaveClaudeGroups } from "./claude/groups.ts"
 import { watchClaudeChats } from "./claude/watch.ts"
 import { LogPage } from "./log/LogPage.ts"
 import { SetupPage } from "./setup/SetupPage.ts"
@@ -1157,18 +1158,18 @@ const menuItemsOf = (
           : { id: "pin", label: "Pin", danger: false },
         ...(chat.kind === "duet"
           ? [
-              ...[...new Set(Object.values(model.claudeGroups))]
-                .filter((group) => group !== model.claudeGroups[chat.id])
-                .toSorted((a, b) => a.localeCompare(b))
+              ...model.claudeGroups
+                .filter((group) => !group.channels.includes(chat.id))
+                .map((group) => group.name)
                 .map((group) => ({
                   id: `group:${group}`,
                   label: `Move to ${group}`,
                   danger: false,
                 })),
               { id: "newgroup", label: "New group…", danger: false },
-              ...(model.claudeGroups[chat.id] === undefined
-                ? []
-                : [{ id: "ungroup", label: "Remove from group", danger: false }]),
+              ...(model.claudeGroups.some((group) => group.channels.includes(chat.id))
+                ? [{ id: "ungroup", label: "Remove from group", danger: false }]
+                : []),
             ]
           : []),
       ],
@@ -1548,7 +1549,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   recordingShortcut: null,
   agentOrder: "priority",
   sectionOrder: [],
-  claudeGroups: {},
+  claudeGroups: [],
   uiStateRead: false,
   remote: {},
   sdkLive: {},
@@ -1879,17 +1880,14 @@ export const App = Html.component({
         ? $.set(base)
         : $.set({ ...base, renaming: { id: `machine:${id}`, draft: name } })
     }
-    /** The channels of a group, and putting channels in one or (null) out of theirs. */
-    const inGroup = (name: string) =>
-      Object.keys(model.claudeGroups).filter((chat) => model.claudeGroups[chat] === name)
-    const groupChats = (base: AppModel, chats: ReadonlyArray<string>, group: string | null) => {
-      const change = Object.fromEntries(chats.map((chat) => [chat, group]))
-      const next = Object.fromEntries(
-        Object.entries({ ...base.claudeGroups, ...change }).flatMap(([chat, one]) =>
-          one === null ? [] : [[chat, one]],
-        ),
-      )
-      return $.set({ ...base, claudeGroups: next }).run(SaveUiState.make({ claudeGroups: change }))
+    /** Channels into the group of a name, or ("") out of theirs; or a group renamed or undone. */
+    const groupChats = (base: AppModel, chats: ReadonlyArray<string>, name: string) =>
+      $.set(base).run(SaveClaudeGroups.make({ chats, id: "", name }))
+    const editGroup = (base: AppModel, group: string, name: string) => {
+      const id = model.claudeGroups.find((one) => one.name === group)?.id
+      return id === undefined
+        ? $.set(base)
+        : $.set(base).run(SaveClaudeGroups.make({ chats: [], id, name }))
     }
     /** The sidebar's sections in a new order, on screen at once and kept for every device. */
     const orderSections = (base: AppModel, shown: ReadonlyArray<string>) => {
@@ -3083,13 +3081,13 @@ export const App = Html.component({
         if (kind === "chat" && message.id.startsWith("group:"))
           return groupChats({ ...model, menu: null }, [id], message.id.slice("group:".length))
         if (kind === "chat" && message.id === "ungroup")
-          return groupChats({ ...model, menu: null }, [id], null)
+          return groupChats({ ...model, menu: null }, [id], "")
         if (kind === "chat" && message.id === "newgroup")
           return $.set({ ...model, menu: null, renaming: { id: `chatgroup-new:${id}`, draft: "" } })
         if (kind === "chatgroup")
           return message.id === "rename"
             ? $.set({ ...model, menu: null, renaming: { id: `chatgroup:${id}`, draft: id } })
-            : groupChats({ ...model, menu: null }, inGroup(id), null)
+            : editGroup({ ...model, menu: null }, id, "")
         if (kind === "chat")
           return message.id === "open"
             ? $.set({ ...model, menu: null }).run(go(claudeRoute(id)))
@@ -3198,7 +3196,9 @@ export const App = Html.component({
           const closed = { ...model, renaming: null }
           if (name === "") return $.set(closed)
           const [what, of = ""] = renaming.id.split(/:(.*)/s)
-          return groupChats(closed, what === "chatgroup-new" ? [of] : inGroup(of), name)
+          return what === "chatgroup-new"
+            ? groupChats(closed, [of], name)
+            : editGroup(closed, of, name)
         }
         if (renaming?.id.startsWith("machine:"))
           return $.set({ ...model, renaming: null }).run(
@@ -3477,9 +3477,15 @@ export const App = Html.component({
           : $.set({ ...model, appsWaiting: message.waiting })
       case "ListedClaudeChats":
         // The same list again changes nothing, so nothing is drawn again.
-        return JSON.stringify(message.chats) === JSON.stringify(model.claudeChats)
+        return JSON.stringify([message.chats, message.groups]) ===
+          JSON.stringify([model.claudeChats, model.claudeGroups])
           ? model
-          : $.set({ ...model, claudeChats: message.chats })
+          : $.set({ ...model, claudeChats: message.chats, claudeGroups: message.groups })
+      case "SavedClaudeGroups":
+        // Read what Claude has now, whether or not it took the change.
+        return $.set(
+          message.error === "" ? model : notice(model, message.error, { error: true }),
+        ).run(ReadClaudeGroups.make())
       case "TickedReads": {
         const rev = world.askRev + 1
         const next = withWorld({ askRev: rev })
@@ -3979,7 +3985,6 @@ export const App = Html.component({
             panes,
             uiStateRead: true,
             sectionOrder: message.sectionOrder ?? model.sectionOrder,
-            claudeGroups: message.claudeGroups ?? model.claudeGroups,
             agentOrder: kept,
           }).run(SaveUiState.make({ agentOrder: kept }))
         }
@@ -4000,7 +4005,6 @@ export const App = Html.component({
           ...model,
           uiStateRead: true,
           sectionOrder: message.sectionOrder ?? model.sectionOrder,
-          claudeGroups: message.claudeGroups ?? model.claudeGroups,
           minimizedAsks: { ...message.minimizedAsks, ...minimizing },
           folded: pressed ? { ...message.folded, ...pressed.folded } : message.folded,
           agentOrder: (pressed && pressed.order) || (message.agentOrder ?? "priority"),
@@ -6194,7 +6198,7 @@ export const App = Html.component({
     model.visible && watchLibraryPins,
     model.visible &&
       offers("GET claude-chats") &&
-      watchClaudeChats((chats) => AppMessage.ListedClaudeChats({ chats })),
+      watchClaudeChats((chats, groups) => AppMessage.ListedClaudeChats({ chats, groups })),
     // The mark on Connections: soon out after the sign-in that clears it, else now and then.
     model.visible &&
       hasConnections() &&

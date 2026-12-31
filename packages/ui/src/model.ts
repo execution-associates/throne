@@ -1,4 +1,4 @@
-import { Chat as ClaudeChat } from "./claude/client.ts"
+import { Chat as ClaudeChat, Group as ClaudeGroup } from "./claude/client.ts"
 import { LibraryPin } from "./docs/client.ts"
 import { agentsInTerminals } from "./machines/machines.ts"
 import { Schema } from "effect"
@@ -303,8 +303,8 @@ export const AppModel = Schema.Struct({
   agentOrder: Schema.Literals(["priority", "grouped"]),
   /** The sidebar's sections in the person's order, as kept; sectionOrderOf fills it out. */
   sectionOrder: Schema.Array(Schema.String),
-  /** The person's own groups of Duet channels, by channel. */
-  claudeGroups: Schema.Record(Schema.String, Schema.String),
+  /** The person's groups of Duet channels, as claude.ai keeps them. */
+  claudeGroups: Schema.Array(ClaudeGroup),
   /** Each bot's picture's revision, bumped when it is set or removed here. */
   pictureRev: Schema.Record(Schema.String, Schema.Number),
   /** A session's claude.ai page, by terminal address, when its remote control is on; null when off. */

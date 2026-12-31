@@ -64,7 +64,14 @@ export const readBeside = (chat: string) =>
     `${at(chat, "beside")}?today=${new Date().toLocaleDateString("sv")}`,
   )
 
-const Chats = Schema.Struct({ chats: Schema.Array(Chat) })
+export const Group = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  channels: Schema.Array(Schema.String),
+})
+export type Group = typeof Group.Type
+
+const Chats = Schema.Struct({ chats: Schema.Array(Chat), groups: Schema.Array(Group) })
 export const Card = Schema.Struct({
   request: Schema.String,
   session: Schema.String,
@@ -87,6 +94,13 @@ const at = (...parts: ReadonlyArray<string>) =>
 
 export const pinChat = (chat: string, pinned: boolean) =>
   send(() => undefined)("POST", at(chat, "pin"), { pinned })
+
+/** A channel into the group of that name, or ("") out of any. */
+export const moveToGroup = (chat: string, group: string) =>
+  send(() => undefined)("POST", at(chat, "group"), { group })
+/** A group renamed, or ("") undone. */
+export const saveGroup = (id: string, name: string) =>
+  send(() => undefined)("POST", at("groups"), { id, name })
 
 export const readChats = () => send(Schema.decodeUnknownSync(Chats))("GET", at())
 /** A chat's messages, or one thread's; `before` asks for the ones before those read. */

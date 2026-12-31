@@ -27,6 +27,13 @@ export interface ClaudeChat {
   readonly color: string
 }
 
+/** One of the person's groups of channels, as claude.ai keeps them. */
+export interface ClaudeGroup {
+  readonly id: string
+  readonly name: string
+  readonly channels: ReadonlyArray<string>
+}
+
 export interface ClaudeMessage {
   readonly id: string
   readonly at: string
@@ -530,8 +537,55 @@ export function claudeChats(deps: {
     return chats.map((one) => ({ ...one, busy: busy.get(coordinators.get(one.id) ?? "") ?? "" }))
   }
 
+  const groups = async (): Promise<ReadonlyArray<ClaudeGroup>> => {
+    const got = await read("Claude's channel groups", "/v1/code/channel-groups")
+    return rows(got.data).map((one) => ({
+      id: text(one.id),
+      name: text(one.name),
+      channels: Array.isArray(one.channel_ids) ? (one.channel_ids as Array<string>) : [],
+    }))
+  }
+  /** One save of them, as claude.ai makes it: a list of changes, taken together. */
+  const change = async (changes: ReadonlyArray<Record<string, string>>) => {
+    const answer = await call("/v1/code/channel-groups", {
+      method: "PATCH",
+      body: JSON.stringify({ changes }),
+    })
+    if (!answer.ok) throw await apiError("the groups were not saved", answer)
+  }
+  const groupName = (name: string) => {
+    const trimmed = name.trim().slice(0, 60)
+    if (trimmed === "") throw new ActionError("a group needs a name")
+    return trimmed
+  }
+
   return {
     list: listed,
+    groups,
+    /** Puts a channel in the group of that name, made if there is none; "" takes it out. */
+    async move(chat: string, name: string): Promise<void> {
+      const channel_id = channelId(chat)
+      const all = await groups()
+      const out = all.some((one) => one.channels.includes(channel_id))
+        ? [{ type: "remove_channel", channel_id }]
+        : []
+      if (name === "") return out.length > 0 ? change(out) : undefined
+      const wanted = groupName(name)
+      const had = all.find((one) => one.name === wanted)
+      const id = had?.id ?? randomUUID()
+      await change([
+        ...(had ? [] : [{ type: "create", id, name: wanted }]),
+        ...out,
+        { type: "add_channel", group_id: id, channel_id },
+      ])
+    },
+    /** Renames a group, or with no name undoes it, leaving its channels. */
+    async regroup(id: string, name: string): Promise<void> {
+      if (!/^[0-9a-f-]{36}$/.test(id)) throw new ActionError("not a group", 404)
+      await change([
+        name === "" ? { type: "delete", id } : { type: "rename", id, name: groupName(name) },
+      ])
+    },
     async timeline(chat: string, cursor: string, looked: boolean): Promise<ClaudePage> {
       const query = new URLSearchParams({ limit: "50", ...(cursor ? { cursor } : {}) })
       const got = await read("The chat", `/v1/code/channels/${channelId(chat)}/timeline?${query}`)
@@ -608,10 +662,14 @@ export async function claudeChatRoute(
     // Turned off in Settings: nothing of Claude's is read or written.
     if (process.env.THRONE_CLAUDE_CHATS === "0")
       return chat === undefined && request.method === "GET"
-        ? json({ chats: [] })
+        ? json({ chats: [], groups: [] })
         : json({ error: "Claude chats are turned off in Settings." }, 403)
     if (request.method === "GET") {
-      if (chat === undefined) return json({ chats: await chats.list() })
+      if (chat === undefined) {
+        // Groups that cannot be read leave the channels listed, in none.
+        const [all, groups] = await Promise.all([chats.list(), chats.groups().catch(() => [])])
+        return json({ chats: all, groups })
+      }
       if (root === "beside")
         return json({ items: await chats.beside(chat, url.searchParams.get("today") ?? "") })
       return json(
@@ -630,10 +688,20 @@ export async function claudeChatRoute(
     const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()
     if (type !== "application/json") return json({ error: "send the message as JSON" }, 415)
     const body = (await request.json().catch(() => null)) as {
+      group?: unknown
+      name?: unknown
+      id?: unknown
       pinned?: unknown
       text?: unknown
-      id?: unknown
     } | null
+    if (chat === "groups") {
+      await chats.regroup(text(body?.id), text(body?.name))
+      return json({ saved: true })
+    }
+    if (root === "group") {
+      await chats.move(chat, text(body?.group))
+      return json({ saved: true })
+    }
     if (root === "pin") {
       await pin(`chat:${channelId(chat)}`, body?.pinned === true)
       return json({ pinned: body?.pinned === true })
