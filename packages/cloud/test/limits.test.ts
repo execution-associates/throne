@@ -1409,3 +1409,41 @@ test("a guard that is begun anew ends nothing that is open, and the cut that com
   await until(async () => !wire.open, 3000)
   console.log(`the cut arrived after ${Date.now() - began} ms`)
 }, 60_000)
+
+test("simultaneous runs reserve each place only once, even without a meter", async () => {
+  for (const places of [1, 5]) {
+    const { limits } = counting({ containers_at_once: places, container_minutes: 600 })
+    const results = await Promise.all(
+      Array.from({ length: places + 1 }, (_, n) => limits.boxOpens(`job-${n}`)),
+    )
+    expect(results.filter((one) => "id" in one)).toHaveLength(places)
+    expect(results).toContainEqual(
+      expect.objectContaining({ limit: "containers_at_once", soon: true }),
+    )
+  }
+})
+
+test("a missing reservation method cannot admit a run that needs a reservation", async () => {
+  const { limits } = metered({ limits: { container_room: 1 }, since: 0, until: null })
+  expect(await limits.boxOpens("one")).toMatchObject({ limit: "container_minutes", soon: true })
+})
+
+test("a lifetime allowance stays spent when old container records expire", async () => {
+  const it = metered({ limits: { container_minutes: 60 }, since: 0, until: null })
+  for (const name of ["a", "b"]) {
+    const box = await it.limits.boxOpens(name)
+    if ("limit" in box) throw new Error(box.why)
+    it.clock.now += minutes(30)
+    it.limits.boxEnded(box.id)
+  }
+  it.clock.now += minutes(401 * 24 * 60)
+  await it.limits.tellBoxes()
+  expect(it.kept.sql.exec("SELECT id FROM limits_boxes").toArray()).toEqual([])
+  expect(await it.limits.mayBox()).toMatchObject({ limit: "container_minutes" })
+  it.meter.terms = {
+    limits: { container_minutes: 60 },
+    since: it.clock.now,
+    until: it.clock.now + minutes(30 * 24 * 60),
+  }
+  expect(await it.limits.mayBox()).toBeNull()
+})

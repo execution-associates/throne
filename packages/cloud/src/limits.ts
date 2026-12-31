@@ -338,6 +338,7 @@ const tables = [
 )`,
   "CREATE INDEX IF NOT EXISTS limits_boxes_run ON limits_boxes (run)",
   "CREATE INDEX IF NOT EXISTS limits_boxes_ended ON limits_boxes (ended, told)",
+  "CREATE TABLE IF NOT EXISTS limits_box_history (id INTEGER PRIMARY KEY, ms INTEGER NOT NULL)",
   // What jobs' own checks of who calls computed (`check`): of which job, and whether for a caller that was
   // let in lately.
   "CREATE TABLE IF NOT EXISTS limits_checks (day INTEGER NOT NULL, job TEXT NOT NULL, known INTEGER NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY (day, job, known))",
@@ -1063,8 +1064,7 @@ export class Limits {
   // ---- containers (box/box.ts) ----------------------------------------------------------------
 
   /** What containers may now, by the meter where it says so, and what they used of it. */
-  private async containers() {
-    const { may, terms } = await this.asked("containers")
+  private containers({ may, terms }: { may: Most; terms: OwnTerms }) {
     // One that goes on is counted for all that it may still take, or several at once would take it twice.
     const { ms } = this.storage.sql
       .exec<{ ms: number }>(
@@ -1082,11 +1082,17 @@ export class Limits {
       .toArray()[0]!
     // Said once in the time that it is for; that it is switched off, once a day.
     const period = may.container_minutes === 0 ? undefined : dayOf(terms.since)
-    return { may, terms, ms, over, open, period }
+    const history =
+      terms.since === 0
+        ? (this.storage.sql
+            .exec<{ ms: number }>("SELECT ms FROM limits_box_history WHERE id=1")
+            .toArray()[0]?.ms ?? 0)
+        : 0
+    return { may, terms, ms: ms + history, over: over + history, open, period }
   }
   /** Why no run may have a container now, for one that is due; null when it may. Nothing is counted. */
   async mayBox(): Promise<Refusal | null> {
-    const { may, terms, over, period } = await this.containers()
+    const { may, terms, over, period } = this.containers(await this.asked("containers"))
     return over >= may.container_minutes * 60_000 - leastMs
       ? this.refused(boxesSpent(may, terms.until), period)
       : null
@@ -1096,7 +1102,8 @@ export class Limits {
    * there, for as long as it may last, and until somebody says that it ended.
    */
   async boxOpens(run: string): Promise<BoxTerms | Refusal> {
-    const { may, terms, ms, over, open, period } = await this.containers()
+    // Read the reservations after the last await so simultaneous runs cannot take the same place.
+    const { may, terms, ms, over, open, period } = this.containers(await this.asked("containers"))
     const had = this.storage.sql
       .exec<{ id: string; until: number; size: number; ends: number }>(
         "SELECT id,until,size,ends FROM limits_boxes WHERE run=? AND ended IS NULL",
@@ -1158,7 +1165,7 @@ export class Limits {
       box.until,
       box.size,
     )
-    const no = await this.noRoomFor(box)
+    const no = await this.noRoomFor(box, terms)
     if (no === null) return { ...box, ...rest }
     this.boxEnded(box.id, 0)
     return { limit: "container_minutes", until: null, ...no }
@@ -1168,11 +1175,14 @@ export class Limits {
    * one whose terms say that the deployment holds room for them (`container_room`) does not begin, and is
    * asked for again as one that waits for a place (`soon`); any other begins.
    */
-  private async noRoomFor(box: {
-    id: string
-    until: number
-    size: number
-  }): Promise<{ why: string; soon?: true } | null> {
+  private async noRoomFor(
+    box: {
+      id: string
+      until: number
+      size: number
+    },
+    terms: OwnTerms,
+  ): Promise<{ why: string; soon?: true } | null> {
     const meter = this.env.METER as Reports | undefined
     if (!meter) return null
     const { id, size } = box
@@ -1185,17 +1195,8 @@ export class Limits {
       )
       return why === null ? null : { why }
     } catch (error) {
-      if (/does not implement|is not a function/.test(String(error))) return null
+      if ((terms.limits as { container_room?: number }).container_room !== 1) return null
       console.error("the meter did not say whether there is room for a container:", String(error))
-      const [had] = this.storage.sql
-        .exec<{ own: string }>("SELECT own FROM limits_terms WHERE what='containers'")
-        .toArray()
-      if (
-        !had ||
-        (JSON.parse(had.own) as { limits?: { container_room?: number } } | null)?.limits
-          ?.container_room !== 1
-      )
-        return null
       return {
         why: "Throne could not ask whether there is room for free programs right now. Try again in a few minutes.",
         soon: true,
@@ -1321,8 +1322,15 @@ export class Limits {
         }
       sql.exec("UPDATE limits_boxes SET told=1 WHERE id=?", id)
     }
-    // What a period counts is no older than a year, whoever says when it began.
-    sql.exec("DELETE FROM limits_boxes WHERE told=1 AND ended<?", this.now() - 400 * dayMs)
+    // Lifetime allowances still count the time after individual run records expire.
+    const before = this.now() - 400 * dayMs
+    sql.exec(
+      `INSERT INTO limits_box_history(id,ms)
+      SELECT 1, sum(ended-since) FROM limits_boxes WHERE told=1 AND ended<? HAVING count(*)>0
+      ON CONFLICT(id) DO UPDATE SET ms=ms+excluded.ms`,
+      before,
+    )
+    sql.exec("DELETE FROM limits_boxes WHERE told=1 AND ended<?", before)
   }
   /** When containers are looked at next: while one is there, or something of one is still to be done. */
   boxesOwe(): number | undefined {
