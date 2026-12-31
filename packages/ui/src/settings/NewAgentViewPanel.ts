@@ -37,7 +37,11 @@ export const NewAgentViewPanelMessage = UiSchema.TaggedEnum({
   ReceivedMachine: { machine: Schema.String },
   PickedMachine: { machine: Schema.String },
   MachineFailed: { reason: Schema.String },
-  ReceivedHarness: { harness: Harness, model: Schema.optionalKey(Schema.String), effort: Schema.optionalKey(Schema.String) },
+  ReceivedHarness: {
+    harness: Harness,
+    model: Schema.optionalKey(Schema.String),
+    effort: Schema.optionalKey(Schema.String),
+  },
   PickedEffort: { effort: Schema.String },
   SavedEffort: { effort: Schema.String },
   ReceivedOwnModel: { model: Schema.String, catalog: Schema.optionalKey(CloudHarness) },
@@ -88,7 +92,11 @@ export const SaveDefaultMachine = Command.make(
 
 const harnessResult = (answer: Awaited<ReturnType<typeof loadAgentDefaults>>) =>
   answer.ok
-    ? M.ReceivedHarness({ harness: answer.value.harness ?? "claude", model: answer.value.claudeModel ?? "", effort: answer.value.claudeEffort ?? "" })
+    ? M.ReceivedHarness({
+        harness: answer.value.harness ?? "claude",
+        model: answer.value.claudeModel ?? "",
+        effort: answer.value.claudeEffort ?? "",
+      })
     : M.HarnessFailed({ reason: answer.reason })
 
 export const LoadDefaultHarness = Command.make("settings/LoadDefaultHarness", {}, () =>
@@ -208,18 +216,27 @@ export const NewAgentViewPanel = Html.component({
           ),
     MachineFailed: ($, { reason }) => $.evolve({ saving: null, machineError: reason }),
     ReceivedHarness: ($, { harness, model, effort }) =>
-      $.evolve({ harness, defaultModel: model ?? "", effort: effort ?? "", savingEffort: null, savingHarness: null, harnessError: null }),
+      $.evolve({
+        harness,
+        defaultModel: model ?? "",
+        effort: effort ?? "",
+        savingEffort: null,
+        savingHarness: null,
+        harnessError: null,
+      }),
     SavedEffort: ($, { effort }) => $.evolve({ effort, savingEffort: null }),
     PickedEffort: ($, { effort }) =>
       $.evolve({ savingEffort: effort, harnessError: null }).run(SaveEffort.make({ effort })),
-    ReceivedOwnModel: ($, { model, catalog }) => $.evolve({ ownModel: model, catalog: catalog ?? null }),
+    ReceivedOwnModel: ($, { model, catalog }) =>
+      $.evolve({ ownModel: model, catalog: catalog ?? null }),
     PickedHarness: ($, { harness }) =>
       $.model.savingHarness !== null || harness === $.model.harness
         ? $.model
         : $.evolve({ savingHarness: harness, harnessError: null }).run(
             SaveDefaultHarness.make({ harness }),
           ),
-    HarnessFailed: ($, { reason }) => $.evolve({ savingHarness: null, savingEffort: null, harnessError: reason }),
+    HarnessFailed: ($, { reason }) =>
+      $.evolve({ savingHarness: null, savingEffort: null, harnessError: reason }),
     ReceivedServer: ($, { on }) => $.evolve({ server: on, savingServer: null, serverError: null }),
     PickedServer: ($, { on }) =>
       $.model.savingServer !== null || on === $.model.server
@@ -299,13 +316,21 @@ export const NewAgentViewPanel = Html.component({
             "What a new agent runs. Another one picked in the New agent form is for that launch only.",
           ),
         ),
-        own !== "" && levels.length > 0 && FormRow(
-          h,
-          { label: "Thinking effort", for: h.id("effort") },
-          EffortSelect(h, levels, model.savingEffort ?? model.effort, (effort) => M.PickedEffort({ effort }), fieldClass("max-w-field"))
-            .id(h.id("effort"))
-            .disabled(model.savingEffort !== null),
-        ),
+        own !== "" &&
+          levels.length > 0 &&
+          FormRow(
+            h,
+            { label: "Thinking effort", for: h.id("effort") },
+            EffortSelect(
+              h,
+              levels,
+              model.savingEffort ?? model.effort,
+              (effort) => M.PickedEffort({ effort }),
+              fieldClass("max-w-field"),
+            )
+              .id(h.id("effort"))
+              .disabled(model.savingEffort !== null),
+          ),
         FormRow(
           h,
           { label: "Default machine", for: h.id("machine") },

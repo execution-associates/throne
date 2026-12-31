@@ -16,6 +16,10 @@ export const EffortSelect = <M>(
     .on("change", ({ value }) => pick(value))
     .children(
       ["", ...levels].map((one) =>
-        h.option.key(one).attr("value", one).selected(one === current).children(effortName(one)),
+        h.option
+          .key(one)
+          .attr("value", one)
+          .selected(one === current)
+          .children(effortName(one)),
       ),
     )

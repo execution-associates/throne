@@ -349,7 +349,9 @@ export const BotSettings = Html.component({
         draft: (draft) =>
           field === "harness"
             ? { ...draft, harness: value === "omp" ? "omp" : "claude" }
-            : field === "model" && $.props.own && !effortsFor($.props.own, value).includes(draft.effort)
+            : field === "model" &&
+                $.props.own &&
+                !effortsFor($.props.own, value).includes(draft.effort)
               ? { ...draft, model: value, effort: "" }
               : { ...draft, [field]: value },
       }),
@@ -509,28 +511,29 @@ export const BotSettings = Html.component({
     const own = h.props.own
     const levels = own ? effortsFor(own, draft.model) : []
     const agent = () =>
-      h.div
-        .class("flex flex-col gap-4")
-        .children(
-          picture,
-          field(
-            "model",
-            "Model",
-            select("model", "model", "Throne's default", own?.models ?? [], (one) =>
-              own ? modelName(own, one) : one,
-            ),
-            Hint(
-              h,
-              `What ${name} is told is in ${bot.folder}/CLAUDE.md: ask it, or any agent, to change that.`,
-            ),
+      h.div.class("flex flex-col gap-4").children(
+        picture,
+        field(
+          "model",
+          "Model",
+          select("model", "model", "Throne's default", own?.models ?? [], (one) =>
+            own ? modelName(own, one) : one,
           ),
-          levels.length > 0 && field(
+          Hint(
+            h,
+            `What ${name} is told is in ${bot.folder}/CLAUDE.md: ask it, or any agent, to change that.`,
+          ),
+        ),
+        levels.length > 0 &&
+          field(
             "effort",
             "Thinking effort",
-            EffortSelect(h, levels, draft.effort, (value) => M.Edited({ field: "effort", value })).id(h.id("effort")),
+            EffortSelect(h, levels, draft.effort, (value) =>
+              M.Edited({ field: "effort", value }),
+            ).id(h.id("effort")),
           ),
-          h.div.class("border-t border-line pt-4").children(kept),
-        )
+        h.div.class("border-t border-line pt-4").children(kept),
+      )
     const general = () =>
       h.div.class("flex flex-col gap-4").children(
         picture,

@@ -150,8 +150,7 @@ export const LoadHarnesses = Command.make(
     Effect.promise(async () => {
       const read = await client.loadHarnesses(machine)
       const own = read.ok ? read.value.find((one) => one.id === "claude-sdk") : undefined
-      if (own)
-        return CreatorMessage.LoadedOwn({ own })
+      if (own) return CreatorMessage.LoadedOwn({ own })
       const omp = read.ok ? read.value.find((one) => one.id === "omp") : undefined
       return omp
         ? CreatorMessage.LoadedHarnesses({
@@ -1020,7 +1019,9 @@ const placed = (model: CreatorModel, again = false): CreatorModel => runOn(place
 
 const effortsOf = (model: CreatorModel): ReadonlyArray<string> =>
   model.harness === "claude-sdk"
-    ? model.own ? effortsFor(model.own, model.ompModel) : sdkEfforts
+    ? model.own
+      ? effortsFor(model.own, model.ompModel)
+      : sdkEfforts
     : model.harness === "claude"
       ? effortLevels
       : model.ompEfforts

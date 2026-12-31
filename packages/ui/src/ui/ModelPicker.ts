@@ -175,7 +175,12 @@ const claudeRows = (source: Extract<Source, { kind: "claude" }>): Row[] => {
   if (own)
     return [
       ...rows,
-      ...own.models.map((one) => ({ value: one, label: ownModelName(own, one), detail: "", group: "" })),
+      ...own.models.map((one) => ({
+        value: one,
+        label: ownModelName(own, one),
+        detail: "",
+        group: "",
+      })),
     ]
   if (scope !== "gateway") {
     const subscription = providers.find((one) => one.api === "subscription")

@@ -231,8 +231,9 @@ export async function run(s: System) {
     await page.select("select.chat-effort", "none")
     const saved = async (value: string) => {
       const { body } = await person.ask("GET", "/api/fleet")
-      return body.terminals.some((one: { labels: Record<string, string> }) =>
-        one.labels["throne.kind"] === "agent" && (one.labels["throne.effort"] ?? "") === value,
+      return body.terminals.some(
+        (one: { labels: Record<string, string> }) =>
+          one.labels["throne.kind"] === "agent" && (one.labels["throne.effort"] ?? "") === value,
       )
     }
     await s.until(() => saved("none"), "the agent to turn thinking off")
@@ -251,7 +252,9 @@ export async function run(s: System) {
     await press(page, "Save")
     await s.until(async () => {
       const { body } = await person.ask("GET", "/api/bots")
-      return body.bots.find((one: { name: string }) => one.name === "lookout")?.args.includes("high")
+      return body.bots
+        .find((one: { name: string }) => one.name === "lookout")
+        ?.args.includes("high")
     }, "the bot to keep its effort")
     await go("#/jobs/new/agent")
     const job = `.job-new ${effort}`

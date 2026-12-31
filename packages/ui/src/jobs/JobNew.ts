@@ -38,8 +38,8 @@ const LoadEfforts = Command.make("jobNew/LoadEfforts", {}, () =>
   Effect.promise(async () => {
     const [read, defaults] = await Promise.all([loadHarnesses(""), loadAgentDefaults()])
     const own = read.ok ? read.value.find((one) => one.id === "claude-sdk") : undefined
-    const levels = own ? effortsFor(own, defaults.ok ? defaults.value.claudeModel ?? "" : "") : []
-    const effort = defaults.ok ? defaults.value.claudeEffort ?? "" : ""
+    const levels = own ? effortsFor(own, defaults.ok ? (defaults.value.claudeModel ?? "") : "") : []
+    const effort = defaults.ok ? (defaults.value.claudeEffort ?? "") : ""
     return JobNewMessage.LoadedEfforts({ levels, effort: levels.includes(effort) ? effort : "" })
   }),
 )
@@ -49,7 +49,14 @@ const codeOf = (starter: JobStarter, effort: string) =>
 
 const Create = Command.make(
   "jobNew/Create",
-  { args: { name: Schema.String, description: Schema.String, starter: JobStarter, effort: Schema.String } },
+  {
+    args: {
+      name: Schema.String,
+      description: Schema.String,
+      starter: JobStarter,
+      effort: Schema.String,
+    },
+  },
   ({ name, description, starter, effort }) =>
     Effect.promise(async () => {
       const spec = starters[starter].spec
@@ -93,7 +100,9 @@ export const JobNew = Html.component({
       description: "",
       error: null,
       saving: false,
-    }).run(LoadNames.make()).run(...($.props.starter === "agent" && inCloud() ? [LoadEfforts.make()] : [])),
+    })
+      .run(LoadNames.make())
+      .run(...($.props.starter === "agent" && inCloud() ? [LoadEfforts.make()] : [])),
   update: {
     LoadedEfforts: ($, { levels, effort }) => $.evolve({ levels, effort }),
     PickedEffort: ($, { effort }) => $.evolve({ effort }),
@@ -144,10 +153,14 @@ export const JobNew = Html.component({
                 ),
             ),
           ),
-          starter === "agent" && model.levels.length > 0 && h.label.class("flex flex-col gap-1 text-12 text-muted").children(
-            "Thinking effort",
-            EffortSelect(h, model.levels, model.effort, (effort) => JobNewMessage.PickedEffort({ effort })),
-          ),
+          starter === "agent" &&
+            model.levels.length > 0 &&
+            h.label.class("flex flex-col gap-1 text-12 text-muted").children(
+              "Thinking effort",
+              EffortSelect(h, model.levels, model.effort, (effort) =>
+                JobNewMessage.PickedEffort({ effort }),
+              ),
+            ),
           h.pre
             .class(
               "max-h-log overflow-auto whitespace-pre rounded-surface bg-surface-deep p-3 font-mono text-12 text-ink",
