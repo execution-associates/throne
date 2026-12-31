@@ -564,7 +564,11 @@ const networkSecrets = new NetworkSecretsSync(
         seal: (masks, unmasked) => sealMasks(maskFile(), maskSealer(), masks, unmasked),
         sealed: () => openMasks(maskFile(), maskSealer())?.masks,
       }
-    : { book: maskBook },
+    : {
+        book: maskBook,
+        // To a tap of its own it hands the value a secret had, too, while it cannot be read.
+        ...(fillsTap ? { sealed: () => openMasks(maskFile(), maskSealer())?.masks } : {}),
+      },
 )
 /** The tap, for a session to start through: up, and told what to mask. */
 const tapReady = () => networkSecrets.ready(!fillsTap).catch(() => undefined)
@@ -595,6 +599,8 @@ if (fillsTap) {
     })
   syncSecrets()
   setInterval(syncSecrets, 5000)
+}
+if (runsLoops) {
   // The linked vaults: one list of each every few minutes, reading only what changed.
   const syncLinks = () =>
     void secretLinks
