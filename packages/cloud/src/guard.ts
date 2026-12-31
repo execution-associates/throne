@@ -12,6 +12,7 @@ import { netOf } from "./shell/relay.ts"
 import type { Browser } from "./browser/browser.ts"
 import { Hours } from "./browser/hours.ts"
 import { OwnLink, tag as ownTag } from "./browser/own.ts"
+import type { Shares } from "./share/line.ts"
 import { askModel, type ModelCall, type ModelEnv } from "./agents/model.ts"
 import {
   type BoxTerms,
@@ -64,6 +65,8 @@ export interface Env extends ModelEnv, LimitsEnv {
   readonly BROWSERS?: DurableObjectNamespace<Browser>
   /** The id of the extension for a person's own Chrome (scripts/extension.ts). Without it there is none. */
   readonly EXTENSION?: string
+  /** What shows shared pages (share/line.ts). None: a page can't be shared here. */
+  readonly SHARES?: Shares
   /**
    * How often one caller may knock at one machine unknown, at a webhook or for a page's files.
    * Without them only the machine itself says when it is too much.
@@ -138,9 +141,10 @@ export class Guard extends DurableObject<Env> {
       const netted = netOf(this.env)
       const boxes = this.env.BOXES !== undefined
       const browser = this.browser !== undefined
+      const shares = this.env.SHARES !== undefined
       const extension = this.env.EXTENSION ?? ""
       const worker = this.env.LOADER.get(
-        `${id}:${version}:${site}:${pages}:${shell}:${netted}:${boxes}:${browser}:${extension}`,
+        `${id}:${version}:${site}:${pages}:${shell}:${netted}:${boxes}:${browser}:${extension}:${shares}`,
         () => ({
           ...runtime,
           mainModule: "throne.js",
@@ -155,6 +159,7 @@ export class Guard extends DurableObject<Env> {
             BOXES: boxes,
             BROWSER: browser,
             EXTENSION: extension,
+            SHARES: shares,
             HOST: this.ctx.exports.Host({ props: { machine: id } }),
             AGENTS: this.ctx.exports.AgentHost({ props: { machine: id } }),
           },
@@ -692,6 +697,7 @@ export class Guard extends DurableObject<Env> {
     const told = await this.halt(() => this.ctx.facets.delete("throne"), true)
     // Also one that is switched off for this machine by now, and has its sign-ins still.
     await this.env.BROWSERS?.getByName(this.ctx.id.toString()).forget()
+    await this.env.SHARES?.forget(this.ctx.id.toString())
     await this.ctx.storage.deleteAlarm()
     if (!told)
       throw new Error(

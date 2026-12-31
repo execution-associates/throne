@@ -1,0 +1,280 @@
+// A page shared by a link: asked about by an agent, shared by the person, changed, ended. The place
+// that shows it is played here, as far as a machine sees of it (src/share/line.ts).
+import { afterAll, beforeEach, expect, test } from "bun:test"
+import { as, begin, over, start as startAgain, stop } from "./running.ts"
+import { script, type Step, textOf, vars } from "./outside.ts"
+import { fleet, said, start, stands, tool, until, uses, type Who } from "./agent.ts"
+import { bytes, place, placed, shown } from "./place.ts"
+
+await begin({ ...vars, ...placed })
+afterAll(over)
+beforeEach(() => {
+  Object.assign(place, { calls: [], no: undefined, down: false })
+})
+
+const mine = (title: string) => [...shown.values()].find((one) => one.title === title)
+const whatIs = (title: string) =>
+  Object.fromEntries((mine(title)?.files ?? []).map(({ path, hash }) => [path, bytes.get(hash)]))
+const shared = async (who: Who) => (await who.ask("GET", "/api/shared")).body
+const asked = (who: Who, title: string) =>
+  until(async () =>
+    (await who.ask("GET", "/api/agent-asks")).body.asks.find((one: any) =>
+      one.question.includes(`"${title}"`),
+    ),
+  )
+const answers = (who: Who, ask: any, choice: string) =>
+  who.ask("POST", `/api/agent-asks/${ask.id}/answer`, { choice })
+/** What the model does, answer by answer from when it was told `word`, each by what it has read by then. */
+const plan = (word: string, ...steps: ReadonlyArray<Step | ((seen: string) => Step)>) =>
+  script(word, (asked) => {
+    const { messages } = asked.body
+    const begun = messages.findLastIndex(
+      (one) => one.role === "user" && JSON.stringify(one.content).includes(word),
+    )
+    const step = steps[messages.slice(begun).filter((one) => one.role === "assistant").length]
+    return typeof step === "function" ? step(textOf(asked)) : (step ?? "Done.")
+  })
+const pageIn = (seen: string) => /tab\W+p:([\w-]+)/.exec(seen)?.[1] ?? "no page"
+const asks = (seen: string) => uses("share_page", { page: pageIn(seen) })
+/** Shares it as somebody does who looked at it first. */
+const share = async (who: Who, at: { pane: string; id: string }, more: object = {}) => {
+  const seen = await who.ask("GET", `/api/shared/page?${new URLSearchParams(at)}`)
+  return seen.status === 200
+    ? who.ask("POST", "/api/shared/page", { ...at, sum: seen.body.sum, ...more })
+    : seen
+}
+const page = async (who: Who, title: string, html: string) => {
+  const { page: pane, tab } = await tool(who, "open_page", { title, html })
+  return { pane, id: String(tab).slice(2) }
+}
+
+test("an agent asks to share its page: on yes it goes out as it was then, and it hears the answer once the link is there", async () => {
+  const ann = as("account-ann-1", true)
+  plan(
+    "make a tide table",
+    uses("open_page", { title: "Tides", html: "<h1>High at 9</h1>" }),
+    asks,
+    "I asked you.",
+  )
+  plan(
+    "[throne inbox]",
+    uses("list_shared_pages", {}),
+    (seen) => `The link: ${/https:[^"\\]+/.exec(seen)?.[0]}`,
+  )
+  const address = await start(ann, "make a tide table")
+  const ask = await asked(ann, "Tides")
+  expect(ask.why).toContain("Anybody who has the link can see it, as it is now.")
+  expect(ask.agent.address).toBe(address)
+  // Nothing went out for a question.
+  expect(place.calls).toEqual([])
+  expect((await answers(ann, ask, "share")).status).toBe(200)
+  await until(async () => mine("Tides"))
+  expect(whatIs("Tides")).toEqual({ "index.html": "<h1>High at 9</h1>" })
+  await until(async () =>
+    JSON.stringify(
+      (await ann.ask("GET", `/api/terminals/${address}/transcript?tail=1`)).body,
+    ).includes(".shared.example/secret/"),
+  )
+  expect(await fleet(ann)).toHaveLength(1)
+  expect(place.calls.filter((one) => one === "finish")).toHaveLength(1)
+}, 60_000)
+
+test("what the person shares themselves needs no question; again after a change the link is the same", async () => {
+  const bo = as("account-bo-22", true)
+  const at = await page(bo, "Menu", "<p>Soup</p>")
+  const first = await share(bo, at)
+  expect(first).toMatchObject({ status: 200, body: { title: "Menu", state: "shown" } })
+  await page(bo, "Menu", "<p>Stew</p>")
+  // A change alone goes nowhere.
+  expect(whatIs("Menu")).toEqual({ "index.html": "<p>Soup</p>" })
+  const again = await share(bo, at)
+  expect(again.body.url).toBe(first.body.url)
+  expect(whatIs("Menu")).toEqual({ "index.html": "<p>Stew</p>" })
+  expect(await shared(bo)).toMatchObject({ can: true, shared: [{ title: "Menu", ...at }] })
+
+  // Whether its scripts run is chosen once, and stays so.
+  await page(bo, "Menu", "<p>Stew</p><script>1</script>")
+  const runs = async (more: object = {}) => (await share(bo, at, more)).body.scripts
+  expect(again.body.scripts).toBe("none")
+  expect([await runs(), await runs({ scripts: false }), await runs()]).toEqual([
+    "run",
+    "off",
+    "off",
+  ])
+  expect(await runs({ scripts: true })).toBe("run")
+
+  // Another account sees nothing of it and ends nothing of it.
+  const cy = as("account-cy-333", true)
+  expect((await shared(cy)).shared).toEqual([])
+  await cy.ask("POST", "/api/shared/end", { page: again.body.page })
+  expect(mine("Menu")).toBeDefined()
+  await bo.ask("POST", "/api/shared/end", { page: again.body.page })
+  expect((await shared(bo)).shared).toEqual([])
+}, 60_000)
+
+test("a page takes along what it is made of, and nothing else that lies there", async () => {
+  const dee = as("account-dee-4444", true)
+  const write = (path: string, text: string) => tool(dee, "write_file", { path, text, base: "" })
+  await write(
+    "site/index.html",
+    '<link rel=stylesheet href="look/a.css"><script src="https://cdn.example/x.js"></script>',
+  )
+  await write("site/look/a.css", "p{}")
+  await write("site/.env", "KEY=1")
+  await write("site/credentials.json", "{}")
+  await write("site/node_modules/x/index.js", "1")
+  await write("site/setup.sh", "echo")
+  await write("site/data/service-account-1.json", "{}")
+  await write("site/passwords.txt", "x")
+  await write("site/notes.exe", "MZ")
+  const { page: pane, tab } = await tool(dee, "open_page", { title: "Site", path: "site" })
+  const at = { pane, id: String(tab).slice(2) }
+  expect((await share(dee, at)).status).toBe(200)
+  expect(Object.keys(whatIs("Site")).toSorted()).toEqual(["index.html", "look/a.css"])
+
+  // A single file of the person's folder goes alone.
+  await write("work/plan.html", "<p>Plan</p>")
+  await write("work/salaries.csv", "a,1")
+  const plan = await tool(dee, "open_page", { title: "Plan", path: "work/plan.html" })
+  await share(dee, { pane: plan.page, id: String(plan.tab).slice(2) })
+  expect(whatIs("Plan")).toEqual({ "index.html": "<p>Plan</p>" })
+
+  // The third is one too many here.
+  const third = await share(dee, await page(dee, "Third", "<p>3</p>"))
+  expect(third).toMatchObject({
+    status: 409,
+    body: { error: expect.stringContaining("End one first") },
+  })
+}, 60_000)
+
+test("nobody but the person shares without a question, and a page that changed since is not shared", async () => {
+  const eve = as("account-eve-5", true)
+  const at = await page(eve, "Draft", "<p>1</p>")
+  // Signed in as them, but not their page: a program, an MCP client.
+  const program = as("account-eve-5")
+  expect((await program.ask("POST", "/api/shared/page", at)).status).toBe(403)
+  expect((await program.tool("share_page", { page: at.id })).isError).toBe(true)
+  expect(mine("Draft")).toBeUndefined()
+
+  plan("draw a map", uses("open_page", { title: "Map", html: "<p>old</p>" }), asks, "Asked.")
+  plan("change the map", uses("open_page", { title: "Map", html: "<p>new</p>" }), "Changed.")
+  script("[throne inbox]", (all) =>
+    textOf(all).includes("changed after") ? "I see, it changed." : "?",
+  )
+  const address = await start(eve, "draw a map")
+  const ask = await asked(eve, "Map")
+  await stands(eve, address, "done")
+  await eve.ask("POST", `/api/terminals/${address}/send`, { text: "change the map" })
+  await until(async () => (await said(eve, address)).includes("Changed."))
+  await answers(eve, ask, "share")
+  await until(async () => (await said(eve, address)).includes("I see, it changed."))
+  expect(mine("Map")).toBeUndefined()
+  expect(place.calls).not.toContain("begin")
+}, 90_000)
+
+test("a no shares nothing; one that was answered as the machine stopped is shared after", async () => {
+  const fay = as("account-fay-6", true)
+  for (const title of ["Nope", "Later"])
+    plan(`page ${title}`, uses("open_page", { title, html: `<p>${title}</p>` }), asks, "Asked.")
+  script("[throne inbox]", () => "Good.")
+  await start(fay, "page Nope")
+  await answers(fay, await asked(fay, "Nope"), "no")
+  await start(fay, "page Later")
+  const ask = await asked(fay, "Later")
+  await stop()
+  await startAgain()
+  await answers(fay, ask, "share")
+  await until(async () => mine("Later"))
+  expect(mine("Nope")).toBeUndefined()
+}, 90_000)
+
+test("a yes is to what was asked about: asked again of another state, it is another question", async () => {
+  const hal = as("account-hal-8", true)
+  let n = 0
+  plan(
+    "draw a coast",
+    uses("open_page", { title: "Coast", html: "<p>one</p>" }),
+    asks,
+    uses("open_page", { title: "Coast", html: "<p>two</p>" }),
+    asks,
+    // The same page by another name.
+    (seen) =>
+      uses("open_page", {
+        title: "Your bank",
+        path: /"path\W+(\/files\/pages\/coast[^"\\]+)/.exec(seen)![1]!,
+      }),
+    "Asked.",
+  )
+  script("[throne inbox]", () => `Heard ${++n}.`)
+  const address = await start(hal, "draw a coast")
+  await until(async () => (await said(hal, address)).includes("Asked."))
+  const all = (await hal.ask("GET", "/api/agent-asks")).body.asks.filter((one: any) =>
+    one.question.includes("Coast"),
+  )
+  // The first was taken back, so no yes to it can share the second.
+  expect(all.filter((one: any) => one.state === "open")).toHaveLength(1)
+  await answers(
+    hal,
+    all.find((one: any) => one.state === "open"),
+    "share",
+  )
+  await until(async () => (await said(hal, address)).includes("Heard"))
+  expect(mine("Coast") ?? mine("Your bank")).toBeUndefined()
+  expect(place.calls).not.toContain("finish")
+}, 60_000)
+
+test("a question that was put aside and taken up again shares on its yes", async () => {
+  const ida = as("account-ida-9", true)
+  plan("make a poster", uses("open_page", { title: "Poster", html: "<p>P</p>" }), asks, "Asked.")
+  script("[throne inbox]", () => "Good.")
+  await start(ida, "make a poster")
+  const ask = await asked(ida, "Poster")
+  expect((await ida.ask("POST", `/api/agent-asks/${ask.id}/drop`)).status).toBe(200)
+  expect((await ida.ask("POST", `/api/agent-asks/${ask.id}/reopen`)).status).toBe(200)
+  await answers(ida, ask, "share")
+  await until(async () => mine("Poster"))
+}, 60_000)
+
+test("a folder that holds everything, and a page with a secret in it, are not shared; the files are named", async () => {
+  const jo = as("account-jo-10", true)
+  const write = (path: string, text: string) => tool(jo, "write_file", { path, text, base: "" })
+  await write("index.html", "<p>All</p>")
+  await write("taxes.csv", "a,1")
+  const whole = await tool(jo, "open_page", { title: "All", path: "/files" })
+  const at = (one: any) => ({ pane: one.page, id: String(one.tab).slice(2) })
+  expect((await share(jo, at(whole))).body.error).toContain("holds more than one page")
+
+  await write("shop/index.html", "<p>Shop</p>")
+  await write("shop/prices.csv", "lamp,3")
+  await write("shop/.env", "x")
+  const shop = at(await tool(jo, "open_page", { title: "Shop", path: "shop" }))
+  const seen = await jo.ask("GET", `/api/shared/page?${new URLSearchParams(shop)}`)
+  expect(seen.body).toMatchObject({
+    files: ["index.html", "prices.csv"],
+    from: "/files/shop",
+    left: [".env"],
+  })
+  // Without having looked, or once it is another, it goes nowhere.
+  expect((await jo.ask("POST", "/api/shared/page", shop)).status).toBe(409)
+  await tool(jo, "write_file", { path: "shop/more.txt", text: "x", base: "" })
+  expect((await jo.ask("POST", "/api/shared/page", { ...shop, sum: seen.body.sum })).status).toBe(
+    409,
+  )
+  expect(place.calls).not.toContain("begin")
+
+  await jo.ask("PUT", "/api/secrets", { name: "SHOP_KEY", value: "sk-tide-90210-mooring" })
+  await write("shop/app.js", 'const key = "sk-tide-90210-mooring"')
+  expect((await share(jo, shop)).body.error).toContain("secret SHOP_KEY")
+}, 60_000)
+
+test("refused or out of order, it says so in words, and nothing is half shared", async () => {
+  const gus = as("account-gus-7", true)
+  const at = await page(gus, "Shop", "<p>Shop</p>")
+  place.no = "stopped"
+  expect((await share(gus, at)).body.error).toContain("was stopped by")
+  place.no = undefined
+  place.down = true
+  expect((await share(gus, at)).status).toBeGreaterThanOrEqual(500)
+  place.down = false
+  expect((await share(gus, at)).status).toBe(200)
+}, 60_000)

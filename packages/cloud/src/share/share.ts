@@ -1,0 +1,493 @@
+// Sharing a page by a link: throne's half. The person shares one on throne's page, or an agent asks them
+// to in the Inbox and it goes out on their yes. The files are read here and handed on (line.ts), and then
+// nothing of it runs here. What is shared is kept there alone, and is asked for as somebody looks.
+import type { Db } from "@throne/chat-server/pg"
+import { Schema } from "effect"
+import { createHash } from "node:crypto"
+import { posix } from "node:path"
+import { action, ActionError, type ThroneAction } from "../../../server/src/actions.ts"
+import type { AgentAsks, Asker } from "../../../server/src/agent-asks.ts"
+import { readUiState } from "../../../server/src/api-settings.ts"
+import { type Admitted, route } from "../../../server/src/http.ts"
+import type { PageOwner } from "../../../server/src/pages.ts"
+import { excluded } from "../../../server/src/share-publish.ts"
+import { askingAgent } from "../apps/secrets.ts"
+import { speaker } from "../agents/who.ts"
+import { type Mask, maskText } from "../../../server/src/mask.ts"
+import type { FileRow, FileStore } from "../files/store.ts"
+import { home } from "../files/store.ts"
+import {
+  documentBytes,
+  fileBytes,
+  files as mostFiles,
+  type Shared,
+  type SharedFile,
+  type Shares,
+} from "./line.ts"
+
+/** The machine's way to it, through its guard, which adds whose it is and what it may. */
+export interface ShareWay {
+  shareMost(): Promise<{ pages: number; bytes: number; opened: number } | null>
+  shareBegin(
+    of: Omit<Parameters<Shares["begin"]>[0], "machine" | "most">,
+  ): ReturnType<Shares["begin"]>
+  sharePut(
+    of: Omit<Parameters<Shares["put"]>[0], "machine">,
+    bytes: Uint8Array,
+  ): ReturnType<Shares["put"]>
+  shareFinish(of: Omit<Parameters<Shares["finish"]>[0], "machine">): ReturnType<Shares["finish"]>
+  shareEnd(page: string): Promise<void>
+  shareList(): Promise<ReadonlyArray<Shared>>
+}
+
+/** What a page is made of. Whatever else lies beside it stays here, and programs above all. */
+const types: Readonly<Record<string, string>> = {
+  html: "text/html; charset=utf-8",
+  htm: "text/html; charset=utf-8",
+  css: "text/css; charset=utf-8",
+  js: "text/javascript; charset=utf-8",
+  mjs: "text/javascript; charset=utf-8",
+  json: "application/json",
+  txt: "text/plain; charset=utf-8",
+  csv: "text/csv; charset=utf-8",
+  svg: "image/svg+xml",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  avif: "image/avif",
+  ico: "image/x-icon",
+  woff: "font/woff",
+  woff2: "font/woff2",
+  ttf: "font/ttf",
+  otf: "font/otf",
+  mp3: "audio/mpeg",
+  ogg: "audio/ogg",
+  wav: "audio/wav",
+  mp4: "video/mp4",
+  webm: "video/webm",
+}
+const typeOf = (path: string) => types[posix.extname(path).slice(1).toLowerCase()]
+const sha = (of: string | Uint8Array) => createHash("sha256").update(of).digest("hex")
+
+/** What a page would load from another address: shared, it can't. */
+const elsewhere = (text: string): boolean =>
+  /(?:\bsrc|\bposter)\s*=\s*["']?\s*(?:https?:)?\/\/|<link\b[^<>]*\bhref\s*=\s*["']?\s*(?:https?:)?\/\/|\burl\(\s*["']?\s*(?:https?:)?\/\/|@import\s+["'](?:https?:)?\/\/|\bfrom\s*["'](?:https?:)?\/\//i.test(
+    text,
+  )
+
+export const nowhere = "Pages of this throne can't be shared by a link."
+const why = {
+  full: "As many pages are shared as may be at once. End one first, in Settings › Connections.",
+  large: "This page is larger than a shared one may be.",
+  stopped: "This page was stopped by the people who run this site, and can't be shared.",
+  held: "Somebody at this site has to look at this page first. Until then it can't be shared again.",
+  waits:
+    "What you changed or ended after a report waits until somebody at this site has looked at it. Until then this can't be shared.",
+  today: "As much was shared in a day as may be. It goes on within 24 hours.",
+  off: "Nothing can be shared just now. Try again later.",
+} as const
+const pendingKey = "cloud:share-asks"
+/** Questions that may be open at once. */
+const mostAsked = 100
+/** Names of keys that are written as what a web page may have (`excluded` has the others). */
+const keys =
+  /(?:service[-_ ]?account|client[-_ ]?secret|private[-_ ]?key|api[-_ ]?keys?|passwords?)[^/]*\.(?:json|txt|csv)$/i
+/** The person's folders themselves: whatever is in them, nobody made it as one page. */
+const wholes: ReadonlySet<string> = new Set([home, `${home}/pages`])
+/** Names for somebody to read: the first of them, and how many more there are. */
+const shownNames = 20
+const named = (paths: ReadonlyArray<string>, most = shownNames): string => {
+  // An agent chose them, and they stand in a question: as names, and as nothing else.
+  const all = paths.slice(0, most).map((one) => `\`${one.replace(/[`\s]+/g, " ")}\``)
+  return all.join(", ") + (paths.length > most ? ` and ${paths.length - most} more` : "")
+}
+
+interface Which {
+  /** The pane that it is in, and its id there. */
+  readonly pane: string
+  readonly id: string
+}
+interface Ready extends Which {
+  readonly key: string
+  readonly title: string
+  readonly files: ReadonlyArray<SharedFile & { readonly row: FileRow }>
+  /** One sum for all of it, its title too: what somebody said yes to is what goes out. */
+  readonly sum: string
+  /** The folder that they are from, or the one file. */
+  readonly from: string
+  /** What lies there and stays here. */
+  readonly left: ReadonlyArray<string>
+  readonly elsewhere: boolean
+}
+export interface SharedView extends Shared, Partial<Which> {}
+
+export class CloudShares {
+  /** Those that go out now, for whoever asks what is shared. */
+  private going: Promise<unknown> = Promise.resolve()
+  /** Answers that are being done: each is told of more than once. */
+  private readonly doing = new Set<string>()
+  constructor(
+    private readonly deps: {
+      readonly db: Db
+      readonly store: FileStore
+      /** None: there is no place to share at. */
+      readonly way: ShareWay | undefined
+      readonly asks: () => AgentAsks
+      readonly filed: (id: string) => void
+      readonly ownerAt: (address: string) => PageOwner | undefined
+      /** The agent as one that asks: its session is who hears the answer. */
+      readonly asker: (address: string) => Asker
+      /** The values of the machine's secrets; undefined while they are not known. */
+      readonly secrets: () => ReadonlyArray<Mask> | undefined
+    },
+  ) {}
+
+  private key({ pane, id }: Which): string {
+    return sha(JSON.stringify([pane, id]))
+  }
+  /** To share with. What is shared can be seen and ended also where no more may be. */
+  private async way(): Promise<{ readonly way: ShareWay; readonly bytes: number }> {
+    const { way } = this.deps
+    const most = await way?.shareMost()
+    if (!way || !most) throw new ActionError(nowhere, 409)
+    if (most.pages === 0)
+      throw new ActionError(
+        "Sharing pages isn't part of what this machine has. What you can send is the page's file, from Files.",
+        409,
+      )
+    return { way, bytes: most.bytes }
+  }
+
+  /** Reads what a page would be shared as; nothing goes out. */
+  private async ready({ pane, id }: Which, most: number): Promise<Ready> {
+    const page = (await readUiState(this.deps.db)).panes?.[pane]?.pages?.[id]
+    if (!page) throw new ActionError("there is no such page", 404)
+    if (!("path" in page))
+      throw new ActionError("That page is another site's address: send that address itself.", 409)
+    const { store } = this.deps
+    const folder = await store.folder(page.path)
+    if (folder && wholes.has(page.path))
+      throw new ActionError(
+        `${page.path} holds more than one page. Put this page and what it needs into a folder of its own, and open that.`,
+        409,
+      )
+    // One that `open_page` was given as HTML has a folder of its own. Of any other single file nobody
+    // said that what lies beside it is the page's.
+    const own = posix.dirname(page.path)
+    const root = folder ? page.path : own.startsWith(`${home}/pages/`) ? own : undefined
+    const secrets = this.deps.secrets()
+    if (!secrets)
+      throw new ActionError("Throne can't tell yet whether a secret is in it. Try again.", 409)
+    const rows = root === undefined ? [await store.file(page.path)] : await store.under(root)
+    const all = rows.flatMap((row) => {
+      if (!row) return []
+      const path =
+        root === undefined || (!folder && row.path === page.path)
+          ? "index.html"
+          : row.path.slice(root.length + 1)
+      return [{ row, path }]
+    })
+    const good = all.filter(
+      ({ path }) =>
+        typeOf(path) !== undefined && !path.split("/").some(excluded) && !keys.test(path),
+    )
+    if (!good.some(({ path }) => path === "index.html"))
+      throw new ActionError("a page to share is an HTML file, or a folder with an index.html", 409)
+    if (good.length > mostFiles)
+      throw new ActionError(`a shared page has at most ${mostFiles} files`, 409)
+    // Before any of it is read.
+    if (good.reduce((sum, { row }) => sum + row.size, 0) > most)
+      throw new ActionError(why.large, 409)
+    const files: Array<SharedFile & { row: FileRow }> = []
+    let away = false
+    // One after the other: together they could be more than there is memory for.
+    for (const { row, path } of good) {
+      if (row.size > fileBytes) throw new ActionError(`${path} is larger than 25 MB`, 409)
+      if (row.size > documentBytes && /\.html?$/i.test(path))
+        throw new ActionError(
+          `${path} is larger than 5 MB, which is as large as a document may be`,
+          409,
+        )
+      const bytes = await store.read(row)
+      if (/\.(html?|css|m?js|json|txt|csv|svg)$/i.test(path)) {
+        const text = new TextDecoder().decode(bytes)
+        // As a tool's answer is looked through before a model has it.
+        const found = secrets.find((one) => maskText(text, [one]) !== text)
+        if (found)
+          throw new ActionError(
+            `${path} has the value of your secret ${found.name} in it, so it can't be shared. Take it out first.`,
+            409,
+          )
+        away ||= elsewhere(text)
+      }
+      files.push({ path, hash: sha(bytes), size: row.size, type: typeOf(path)!, row })
+    }
+    const sum = sha(JSON.stringify([page.title, ...files.map(({ path, hash }) => [path, hash])]))
+    const which = { pane, id }
+    return {
+      ...which,
+      key: this.key(which),
+      title: page.title,
+      files,
+      from: root ?? page.path,
+      sum,
+      left: all.filter((one) => !good.includes(one)).map(({ path }) => path),
+      elsewhere: away,
+    }
+  }
+
+  /** `scripts`: whether its own may run; left out, as it was chosen before, and else they do. */
+  private async publish(which: Which, sum: string, scripts?: boolean): Promise<Shared> {
+    const { way, bytes } = await this.way()
+    const ready = await this.ready(which, bytes)
+    if (ready.sum !== sum)
+      throw new ActionError(
+        "The page changed after you were asked, so it was not shared. Look at it and share it again.",
+        409,
+      )
+    const of = { page: ready.key, version: crypto.randomUUID() }
+    const runs =
+      scripts ?? (await way.shareList()).find((one) => one.page === ready.key)?.scripts !== "off"
+    const begun = await way.shareBegin({
+      ...of,
+      title: ready.title,
+      files: ready.files.map(({ path, hash, size, type }) => ({ path, hash, size, type })),
+      scripts: runs,
+    })
+    if ("no" in begun) throw new ActionError(why[begun.no], 409)
+    const wanted = new Set(begun.missing)
+    for (const { hash, row } of ready.files)
+      if (wanted.delete(hash)) await way.sharePut({ ...of, hash }, await this.deps.store.read(row))
+    const done = await way.shareFinish(of)
+    if ("no" in done) throw new ActionError(why[done.no], 409)
+    return done
+  }
+  /** One at a time: two of one page would each finish the other's. */
+  private go<A>(work: () => Promise<A>): Promise<A> {
+    const next = this.going.then(work, work)
+    this.going = next.catch(() => undefined)
+    return next
+  }
+
+  /** What is shared, with where each page is while it is still in a pane. */
+  async list(): Promise<ReadonlyArray<SharedView>> {
+    const { way, db } = this.deps
+    if (!way) return []
+    await this.going
+    const all = await way.shareList().catch((error: unknown) => {
+      console.error("what is shared was not read:", String(error))
+      throw new ActionError("What is shared can't be read just now. Try again in a moment.", 502)
+    })
+    if (all.length === 0) return []
+    const panes = Object.entries((await readUiState(db)).panes ?? {})
+    const where = new Map(
+      panes.flatMap(([pane, { pages }]) =>
+        Object.keys(pages ?? {}).map((id) => [this.key({ pane, id }), { pane, id }] as const),
+      ),
+    )
+    return all.map((one) => ({ ...one, ...where.get(one.page) }))
+  }
+
+  // ---- an agent asks -------------------------------------------------------------------------
+
+  private async pending(): Promise<Record<string, Which & { sum: string }>> {
+    const row = await this.deps.db.get<{ value: string }>(
+      "SELECT value FROM kv WHERE key=?",
+      pendingKey,
+    )
+    return row ? (JSON.parse(row.value) as Record<string, Which & { sum: string }>) : {}
+  }
+  private async keep(id: string, of: (Which & { sum: string }) | undefined): Promise<void> {
+    await this.deps.db.tx(async () => {
+      const { [id]: _, ...others } = await this.pending()
+      const next = { ...others, ...(of ? { [id]: of } : {}) }
+      await this.deps.db.run(
+        "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        pendingKey,
+        JSON.stringify(next),
+      )
+    })
+  }
+  private async ask(id: string): Promise<object> {
+    const { bytes } = await this.way()
+    const owner = this.deps.ownerAt(askingAgent() ?? "")
+    if (!owner)
+      throw new ActionError("only an agent asks for this: the person shares it themselves", 403)
+    const ready = await this.ready({ pane: owner.page, id }, bytes)
+    const asker = this.deps.asker(owner.address)
+    // A yes is to what was asked about. Of another state of the page it is another question.
+    const open = Object.entries(await this.pending())
+    if (open.length >= mostAsked)
+      throw new ActionError("Too many questions about pages are open. Wait for an answer.", 429)
+    for (const [old, of] of open)
+      if (this.key(of) === ready.key && of.sum !== ready.sum)
+        // One that can't be taken back stays, and its yes shares nothing but what it was about.
+        await this.deps
+          .asks()
+          .withdraw(asker, old, "The page changed, and it is asked again.")
+          .catch(() => undefined)
+    const notes = [
+      "Anybody who has the link can see it, as it is now. A later change goes out only when it is shared again. End it at any time, in the page's tab or in Settings › Connections.",
+      ready.files.length > 1
+        ? `It is ${ready.files.length} files from the folder ${named([ready.from])}: ${named(ready.files.map(({ path }) => path))}.${
+            ready.files.length > shownNames
+              ? " All of their names are in the page's tab, under Share."
+              : ""
+          }`
+        : `It is the file ${named([ready.from])}.`,
+      ready.left.length > 0
+        ? `These beside it stay here, as they are no part of a web page or may hold a key: ${named(ready.left)}.`
+        : "",
+      ready.elsewhere ? "What it loads from other addresses won't show there." : "",
+    ].filter(Boolean)
+    const { ask, created } = await this.deps.asks().create(asker, {
+      question: `Share the page "${ready.title}" by a link?`,
+      why: notes.join(" "),
+      options: [
+        { id: "share", label: "Share it" },
+        { id: "no", label: "Not now" },
+      ],
+      allow_other: false,
+      dedupe_key: `share:${ready.key}:${ready.sum.slice(0, 32)}`,
+    })
+    await this.keep(ask.id, { pane: ready.pane, id: ready.id, sum: ready.sum })
+    if (created) this.deps.filed(ask.id)
+    return {
+      ask_id: ask.id,
+      waiting:
+        "The person is asked. You hear their answer as a message; when it is yes, list_shared_pages has the link to give them.",
+      ...(ready.elsewhere
+        ? {
+            note: "It loads something from another address. Shared, it can't: put that into the page first.",
+          }
+        : {}),
+    }
+  }
+  /**
+   * A question was settled: on a yes to one of these the page goes out. Before the agent hears of the
+   * answer, so that the link is there when it looks.
+   */
+  async settled(ask: string): Promise<void> {
+    const of = (await this.pending())[ask]
+    if (!of) return
+    if (this.doing.has(ask)) return
+    this.doing.add(ask)
+    try {
+      const { state, answer, reopen_until: again } = await this.deps.asks().get(ask)
+      // Put aside, it can come back for a while, and be answered then.
+      if (state === "open" || (state !== "answered" && again !== undefined)) return
+      let failed: string | undefined
+      if (state === "answered" && answer?.choice === "share")
+        await this.go(() => this.publish(of, of.sum)).catch((error: unknown) => {
+          console.error("a page was not shared:", String(error))
+          failed = error instanceof ActionError ? error.message : "It could not be shared just now."
+        })
+      // First, as what comes next tells of the answer again.
+      await this.keep(ask, undefined)
+      if (failed !== undefined) await this.deps.asks().reportFailure(ask, `Not shared: ${failed}`)
+    } finally {
+      this.doing.delete(ask)
+    }
+  }
+  /** What was answered as the machine stopped is done now. */
+  async goOn(): Promise<void> {
+    if (!this.deps.way) return
+    for (const ask of Object.keys(await this.pending()))
+      await this.settled(ask).catch((error: unknown) =>
+        console.error("a page to share is left:", String(error)),
+      )
+  }
+
+  readonly actions: ReadonlyArray<ThroneAction> = [
+    action({
+      name: "share_page",
+      description:
+        "Ask the person to share a page of yours (open_page) by a link that anybody can open. They answer in their Inbox; on yes it goes out as it is now. The same again after you changed the page, for the link to show it as it is then. page: its id. A shared page can load nothing from other addresses and send nothing: put all it needs into it.",
+      method: "POST",
+      path: "shared/ask",
+      input: Schema.Struct({ page: Schema.String }),
+      run: ({ page }) => this.ask(page),
+    }),
+    action({
+      name: "list_shared_pages",
+      description:
+        "The pages that are shared by a link: each with its url, how often it was opened, and its state (shown; held until somebody at the site has looked at it; stopped by them).",
+      method: "GET",
+      path: "shared",
+      run: async () => ({
+        can: await this.way().then(
+          () => true,
+          () => false,
+        ),
+        shared: await this.list(),
+      }),
+    }),
+    action({
+      name: "end_shared_page",
+      description:
+        "End the sharing of a page: its link opens nothing any more. page: as list_shared_pages names it.",
+      method: "POST",
+      path: "shared/end",
+      input: Schema.Struct({ page: Schema.String }),
+      run: async ({ page }) => {
+        await this.go(async () => this.deps.way?.shareEnd(page))
+        return { ok: true }
+      },
+    }),
+  ]
+  /** The person's own press needs no question. Nobody else gets by without one. */
+  readonly routes = [
+    route("/api/shared/page", async ({ request }: Admitted) => {
+      const { method } = request
+      if (method !== "POST" && method !== "GET")
+        return Response.json({ error: "GET or POST only" }, { status: 405 })
+      if (speaker().by !== "person")
+        return Response.json(
+          { error: "Only the person shares a page without being asked." },
+          { status: 403 },
+        )
+      const given = (
+        method === "GET"
+          ? Object.fromEntries(new URL(request.url).searchParams)
+          : await request.json().catch(() => ({}))
+      ) as { pane?: unknown; id?: unknown; sum?: unknown; scripts?: unknown }
+      const which = { pane: String(given.pane), id: String(given.id) }
+      try {
+        // What would go out, for them to look at first; `sum` says it was this.
+        if (method === "GET") {
+          const { title, files, from, sum, left, elsewhere } = await this.ready(
+            which,
+            (await this.way()).bytes,
+          )
+          return Response.json({
+            title,
+            files: files.map(({ path }) => path),
+            from,
+            sum,
+            left,
+            elsewhere,
+          })
+        }
+        return Response.json(
+          await this.go(() =>
+            this.publish(
+              which,
+              String(given.sum),
+              typeof given.scripts === "boolean" ? given.scripts : undefined,
+            ),
+          ),
+        )
+      } catch (error) {
+        if (error instanceof ActionError)
+          return Response.json({ error: error.message }, { status: error.status })
+        console.error("a page was not shared:", String(error))
+        return Response.json(
+          { error: "It could not be shared just now. Try again in a moment." },
+          { status: 502 },
+        )
+      }
+    }),
+  ]
+}

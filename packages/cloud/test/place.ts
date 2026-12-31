@@ -1,0 +1,84 @@
+// What shows shared pages to anybody, played by the test as far as a machine sees of it
+// (src/share/line.ts): it keeps what it is given, and shows it to nobody.
+import type { Begins, SharedFile } from "../src/share/line.ts"
+
+interface Kept {
+  readonly title: string
+  readonly files: ReadonlyArray<SharedFile>
+  readonly version: string
+  readonly at: number
+  readonly scripts: "none" | "off" | "run"
+}
+export const bytes = new Map<string, string>()
+const begun = new Map<string, Begins>()
+export const shown = new Map<string, Kept>()
+export const place = {
+  /** What was asked of it, in order. */
+  calls: [] as string[],
+  /** Why it takes nothing. */
+  no: undefined as string | undefined,
+  down: false,
+}
+const view = (at: string) => {
+  const of = shown.get(at)!
+  return {
+    page: at.split("/")[1]!,
+    title: of.title,
+    url: `https://${at.split("/")[1]!.slice(0, 12)}.shared.example/secret/`,
+    state: "shown",
+    scripts: of.scripts,
+    version: of.version,
+    at: of.at,
+    opened: { today: 3, all: 12 },
+  }
+}
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  fetch: async (request) => {
+    const what = new URL(request.url).pathname.slice(1)
+    const of = (await request.json()) as any
+    place.calls.push(what)
+    if (place.down) return new Response("down", { status: 503 })
+    const at = `${of.machine}/${of.page}`
+    if (what === "begin") {
+      if (place.no) return Response.json({ no: place.no })
+      if (
+        !shown.has(at) &&
+        [...shown.keys()].filter((one) => one.startsWith(of.machine)).length >= of.most.pages
+      )
+        return Response.json({ no: "full" })
+      begun.set(`${at}/${of.version}`, of)
+      return Response.json({
+        missing: of.files
+          .map((one: SharedFile) => one.hash)
+          .filter((one: string) => !bytes.has(one)),
+      })
+    }
+    if (what === "put") bytes.set(of.hash, of.text)
+    if (what === "finish") {
+      const { title, files, version, scripts } = begun.get(`${at}/${of.version}`)!
+      if (files.some(({ hash }) => !bytes.has(hash))) return new Response("lacks", { status: 500 })
+      const has = files.some(({ hash }) => bytes.get(hash)!.includes("<script"))
+      shown.set(at, {
+        title,
+        files,
+        version,
+        at: Date.now(),
+        scripts: !has ? "none" : scripts ? "run" : "off",
+      })
+      return Response.json(view(at))
+    }
+    if (what === "end") shown.delete(at)
+    if (what === "forget")
+      for (const one of shown.keys()) if (one.startsWith(of.machine)) shown.delete(one)
+    return Response.json(
+      what === "list"
+        ? [...shown.keys()].filter((one) => one.startsWith(of.machine)).map(view)
+        : null,
+    )
+  },
+})
+server.unref()
+/** What the deployment is given for it (running.ts). */
+export const placed = { SHARED: `http://127.0.0.1:${server.port}` }

@@ -57,6 +57,8 @@ export interface Env {
   readonly BROWSER: boolean
   /** The extension for the person's own Chrome, by its id; "" where there is none. */
   readonly EXTENSION: string
+  /** Whether there is a place that shows shared pages. */
+  readonly SHARES: boolean
   /** Where its pages' frames are loaded from; SITE where they have no place of their own. */
   readonly PAGES: string
   /** What it cannot do itself: its alarm, and the isolates its jobs run in. */
@@ -374,6 +376,7 @@ export class Machine extends DurableObject<Env> {
       net: this.env.AGENTS,
       browser: this.env.BROWSER,
       ...(this.own ? { own: this.own } : {}),
+      shares: this.env.SHARES,
       ...(this.env.SHELL ? { shell: await this.shellOver(db) } : {}),
       most: this.most,
       full: () => this.full(),

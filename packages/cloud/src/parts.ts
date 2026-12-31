@@ -30,6 +30,7 @@ import type { Beside, Jobs } from "./jobs/jobs.ts"
 import { cloudNotices } from "./notices/notices.ts"
 import { cloudPushes } from "./notices/pushes.ts"
 import { cloudPages } from "./pages/pages.ts"
+import { CloudShares } from "./share/share.ts"
 
 export interface PartsDeps {
   readonly db: Db
@@ -46,6 +47,8 @@ export interface PartsDeps {
   readonly browser: boolean
   /** The person's own Chrome, where the deployment has the extension for it. */
   readonly own?: Own
+  /** Whether a page can be shared by a link. */
+  readonly shares: boolean
   /** Every action the machine serves, which are its agents' tools. */
   readonly actions: () => ReadonlyArray<ThroneAction>
   readonly hold: (work: Promise<unknown>) => void
@@ -102,6 +105,16 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     show,
     ownerAt: (address) => agents.ownerAt(address),
     came,
+  })
+  const shares = new CloudShares({
+    db,
+    store: files.store,
+    way: deps.shares ? deps.net : undefined,
+    asks: () => agents.asks.asks,
+    filed: (id) => agents.asks.filed?.(id),
+    ownerAt: (address) => agents.ownerAt(address),
+    asker: (address) => agents.asker(address),
+    secrets: secrets.known,
   })
   /** Throne's own alerts, in the person's Inbox. */
   const tell: Telling = {
@@ -219,6 +232,8 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     ...(deps.shell ? { shell: deps.shell } : {}),
     browser: deps.browser,
     ...(deps.own ? { own: deps.own } : {}),
+    shares: deps.shares,
+    answered: (ask) => (deps.shares ? shares.settled(ask) : Promise.resolve()),
     keepPicture: async (bytes) => {
       const path = `/files/browser/${new Date().toISOString().replaceAll(/[:.]/g, "-")}.jpg`
       await files.store.write(path, bytes)
@@ -331,12 +346,14 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
       await agents.begin()
       await bots.finishAll()
       heard.look()
+      hold(shares.goOn())
     },
     actions: [
       ...agents.actions.map(bots.served),
       ...bots.actions,
       ...files.actions,
       ...pages.actions,
+      ...(deps.shares ? shares.actions : []),
       ...apps.actions,
       ...timed(pushes.actions),
       ...timed(notices.actions),
@@ -346,6 +363,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
       ...secrets.routes,
       ...files.routes,
       ...pages.routes,
+      ...(deps.shares ? shares.routes : []),
       ...apps.routes,
       ...pushes.routes,
       ...notices.routes,

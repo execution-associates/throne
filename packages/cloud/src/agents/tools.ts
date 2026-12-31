@@ -84,13 +84,15 @@ export const free: ReadonlySet<string> = new Set([
   "withdraw_ask",
   "get_ask",
   "list_my_asks",
+  // It is the question itself: nothing goes out before the person's yes.
+  "share_page",
 ])
 
 /** What an agent is given from the start. The rest it finds by what they do, so that no request carries them all. */
 const first = new Set(
   `web_fetch run_code find_tools ask_user get_ask withdraw_ask reply_message
   list_docs read_doc create_doc update_doc search_log
-  read_file write_file open_page
+  read_file write_file open_page share_page
   list_terminals start_terminal read_terminal send_terminal send_terminal_keys
   browser_open browser_read browser_press browser_type
   list_jobs get_job run_job get_run read_run_log
@@ -564,6 +566,8 @@ export const findTool = {
 export const itself = (model: string): string =>
   `The model that you run on comes with Throne, which shows it as ${model}. Asked which model you are, say that name, and claim to be no other. On whose computers the model runs is something that Throne doesn't say: answer so, and name or guess no company.`
 
+const sharesSays = `A page is the person's alone until they share it: when they want others to see one, ask with share_page, which puts the question to them, and give them the link once they said yes. A doc can't be shared from here: offer to make a page of it.`
+const noSharesSays = `A page or a doc is the person's alone: it can't be shared from here yet, so when they want others to see it say that plainly, and offer what they can send, such as its file from Files.`
 /** What it is told; `asks`: the person wants to be asked before it changes or sends something; `shell`: there is one. */
 export const instructions = (
   now: Date,
@@ -571,12 +575,13 @@ export const instructions = (
   shell: boolean,
   browses: boolean,
   own: boolean,
+  shares: boolean,
 ) =>
   `You are an agent in Throne, working for one person, in the cloud. ${shell ? shellSays : "You have no computer: no shell, no programs, no repositories. "}${browses ? browserSays : ""}${own ? ownSays : ""}You have the tools listed, and find_tools for what else Throne can do, with the apps the person connected among it.
 Today is ${now.toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", year: "numeric", month: "long", day: "numeric" })} (UTC).
 - Do all of what was asked, then answer in a few plain sentences. The person can close the page meanwhile and come back.
 - Find out what you can look up instead of guessing, and give the address of a page you rely on. Say so when something could not be found.
-- Put anything long or worth keeping in a doc, and say its title. Files are kept in /files. To show something that is best seen or used, open a page of your own HTML with open_page. A page or a doc is the person's alone: it can't be shared from here yet, so when they want others to see it say that plainly, and offer what they can send, such as its file from Files. For something to be done again and again by itself, make a job: find_tools has what makes one.
+- Put anything long or worth keeping in a doc, and say its title. Files are kept in /files. To show something that is best seen or used, open a page of your own HTML with open_page. ${shares ? sharesSays : noSharesSays} For something to be done again and again by itself, make a job: find_tools has what makes one.
 - ${
     asks
       ? "A tool that changes or sends something is shown to the person first, who says yes or no. When they say no, leave it, and say what you did not do. An address they wrote to you is read at once, and so are a few links from it to the same site; about any other they are asked."

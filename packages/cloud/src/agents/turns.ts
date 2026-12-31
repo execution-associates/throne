@@ -218,6 +218,8 @@ export interface TurnsDeps {
   /** Whether agents have a browser in the cloud, and may have the person's own. */
   readonly browser: "cloud" | undefined
   readonly own: boolean
+  /** Whether a page can be shared by a link. */
+  readonly shares: boolean
   /** Whether the person wants to be asked before a tool changes or sends something. */
   readonly asksFirst: () => Promise<boolean>
   /** What the conversation is stopped at a question about, if it is. */
@@ -1419,6 +1421,7 @@ export class Turns {
             this.deps.shell,
             this.deps.browser !== undefined,
             this.deps.own,
+            this.deps.shares,
           ),
         ),
         cache_control: { type: "ephemeral" },

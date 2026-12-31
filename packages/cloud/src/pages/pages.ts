@@ -38,7 +38,7 @@ const client: PageOwner = {
   cwd: home,
 }
 
-const note = ` This throne is in the cloud: give html (the whole document, up to 5 MB) with a title, and it is kept as a file and shown; the same title again replaces it. Or give the path of a file in ${home} (write_file). An agent of this throne has it beside itself, and hears its events by itself. Opened by an MCP client, without terminal, it is in the Library under claude.ai, and what it sends is held: read it with page_events. A page here cannot be shared by a public link yet.`
+const note = ` This throne is in the cloud: give html (the whole document, up to 5 MB) with a title, and it is kept as a file and shown; the same title again replaces it. Or give the path of a file in ${home} (write_file). An agent of this throne has it beside itself, and hears its events by itself. Opened by an MCP client, without terminal, it is in the Library under claude.ai, and what it sends is held: read it with page_events.`
 
 export interface PagesDeps {
   readonly db: Db
