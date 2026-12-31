@@ -1,3 +1,4 @@
+import { Chat as ClaudeChat } from "./claude/client.ts"
 import { LibraryPin } from "./docs/client.ts"
 import { StoredPage } from "./docs/client.ts"
 import { UiSchema } from "effect/ui"
@@ -481,6 +482,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   LostTranscript: { address: Schema.String, absent: Schema.Boolean },
   /** omp's roles, configured models and levels on a machine, for an omp Chat's switches. */
+  ListedClaudeChats: { chats: Schema.Array(ClaudeChat) },
   LoadedOmpCatalog: { machine: Schema.String, catalog: OmpCatalog },
   /** A chat scrolled away from its newest message (more than a screen), or back to it. */
   ScrolledChat: { address: Schema.String, away: Schema.Boolean },

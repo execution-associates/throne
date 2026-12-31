@@ -10,6 +10,7 @@ import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Prose } from "../ui/Prose.ts"
+import { chatMark, unreadDot } from "./mark.ts"
 import { Chat, postMessage, readChats, readMessages, Said } from "./client.ts"
 
 export const ClaudePageMessage = UiSchema.TaggedEnum({
@@ -69,6 +70,17 @@ export const PostClaudeMessage = Command.make(
     }),
 )
 
+/** A thread's progress is posted again as it changes: of a run of one task's notes, the last. */
+export const latest = (messages: ReadonlyArray<Said>): ReadonlyArray<Said> => {
+  const task = (one: Said) => (one.note.includes("\n") ? one.note.split("\n")[0] : undefined)
+  return messages.filter(
+    (one, at) =>
+      task(one) === undefined ||
+      task(messages[at + 1] ?? one) !== task(one) ||
+      at === messages.length - 1,
+  )
+}
+
 /** What is typed and not sent, by chat and thread, while this page of throne is open. */
 const drafts = new Map<string, string>()
 
@@ -81,7 +93,12 @@ const readable = (text: string) => text.replace(/\[([^\]]+)\]\(aibo:[^)]*\)/g, "
  */
 export const ClaudePage = Html.component({
   name: "ClaudePage",
-  props: Schema.Struct({ chat: Schema.String, thread: Schema.String, now: Schema.Number }),
+  props: Schema.Struct({
+    chat: Schema.String,
+    thread: Schema.String,
+    now: Schema.Number,
+    narrow: Schema.Boolean,
+  }),
   model: Schema.Struct({
     chats: Schema.NullOr(Schema.Array(Chat)),
     messages: Schema.NullOr(Schema.Array(Said)),
@@ -205,7 +222,7 @@ export const ClaudePage = Html.component({
     ),
   ],
   view: (h, model) => {
-    const { chat, thread, now } = h.props
+    const { chat, thread, now, narrow } = h.props
     const open = model.chats?.find((one) => one.id === chat)
 
     const entry = (one: Chat) =>
@@ -218,11 +235,11 @@ export const ClaudePage = Html.component({
         .attr("href", href(claudeRoute(one.id)))
         .attr("aria-current", one.id === chat ? "page" : undefined)
         .children(
+          chatMark(h, one),
           h.span
             .class("truncate-1 min-w-0 flex-1", one.unread && "font-medium text-strong")
-            .children(one.kind === "duet" ? `# ${one.name}` : one.name),
-          one.at !== "" &&
-            h.span.class("flex-none text-12 text-muted").children(ago(now, Date.parse(one.at))),
+            .children(one.name),
+          one.unread && unreadDot(h),
         )
     const group = (title: string, kind: Chat["kind"]) =>
       h.section
@@ -247,7 +264,11 @@ export const ClaudePage = Html.component({
         thread === "" &&
           h.a
             .key("thread")
-            .class("claude-thread text-muted hover:text-ink")
+            .class(
+              "claude-thread text-muted hover:text-ink",
+              one.replies === 0 &&
+                "md:pointer-fine:invisible md:pointer-fine:group-hover/said:visible focus-visible:visible!",
+            )
             .attr("href", href(claudeRoute(chat, one.id)))
             .children(
               one.replies === 0
@@ -257,10 +278,12 @@ export const ClaudePage = Html.component({
       ]
       return h.div
         .key(one.id)
-        .class("claude-message flex min-w-0 flex-col gap-1", one.mine && "items-end")
+        .class("claude-message group/said flex min-w-0 flex-col gap-1", one.mine && "items-end")
         .children(
           one.text === ""
-            ? h.p.class("text-12 text-muted").children(one.note || "Claude is waiting for you")
+            ? h.p
+                .class("text-12 whitespace-pre-line text-muted")
+                .children(one.note || "Claude is waiting for you")
             : h.div
                 .class(
                   "max-w-full min-w-0 text-14 text-ink wrap-anywhere",
@@ -268,7 +291,7 @@ export const ClaudePage = Html.component({
                 )
                 .attr("title", new Date(one.at).toLocaleString())
                 .children(Prose(h, readable(one.text), { noOutside: true })),
-          h.div.class("flex gap-3 text-12 text-muted").children(...under),
+          h.div.class("flex min-h-4 gap-3 text-12 text-muted").children(...under),
         )
     }
 
@@ -278,7 +301,7 @@ export const ClaudePage = Html.component({
         h.div
           .class("flex min-h-0 flex-1 flex-col-reverse overflow-auto px-page py-3 max-md:px-3")
           .children(
-            h.div.class("mx-auto flex w-full max-w-3xl flex-col gap-4").children(
+            h.div.class("mx-auto flex w-full max-w-chat flex-col gap-4").children(
               model.before !== "" &&
                 h.div.class("self-center").children(
                   Button(h, {
@@ -291,12 +314,14 @@ export const ClaudePage = Html.component({
                 ? model.error === "" && Loading(h, "Loading the chat…")
                 : model.messages.length === 0
                   ? h.p.class("text-13 text-muted").children("Nothing here yet.")
-                  : h.div.class("flex flex-col gap-4").children(...model.messages.map(message)),
+                  : h.div
+                      .class("flex flex-col gap-4")
+                      .children(...latest(model.messages).map(message)),
               model.error !== "" && Problem(h, model.error),
             ),
           ),
         h.form
-          .class("claude-composer mx-auto flex w-full max-w-3xl flex-col gap-1 px-3 pb-3")
+          .class("claude-composer mx-auto flex w-full max-w-chat flex-col gap-1 px-3 pb-3")
           .on("submit", M.ClickedSend(), { preventDefault: true })
           .children(
             model.unsent !== "" && Problem(h, model.unsent),
@@ -330,15 +355,15 @@ export const ClaudePage = Html.component({
         back:
           thread !== ""
             ? { href: href(claudeRoute(chat)), label: open?.name ?? "the chat" }
-            : chat !== ""
+            : chat !== "" && narrow
               ? { href: href(claudeRoute()), label: "Claude" }
               : null,
       }),
       h.div.class("flex min-h-0 flex-1").children(
         h.nav
           .class(
-            "claude-chats flex w-64 flex-none flex-col gap-2 overflow-auto border-r border-line p-2 max-md:w-full max-md:border-r-0",
-            chat !== "" && "max-md:hidden",
+            "claude-chats hidden min-w-0 flex-1 flex-col gap-2 overflow-auto p-2 max-md:flex",
+            chat !== "" && "max-md:hidden!",
           )
           .attr("aria-label", "Claude chats")
           .children(
@@ -350,7 +375,7 @@ export const ClaudePage = Html.component({
         chat === ""
           ? h.p
               .class("m-auto text-13 text-muted max-md:hidden")
-              .children("Pick a channel or a project.")
+              .children("Pick a channel or a project in the sidebar.")
           : conversation(),
       ),
     )

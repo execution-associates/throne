@@ -331,6 +331,7 @@ import { JobNew } from "./jobs/JobNew.ts"
 import { JobPage } from "./jobs/JobPage.ts"
 import { JobsIndex, JobsTabs } from "./jobs/JobsIndex.ts"
 import { ClaudePage } from "./claude/ClaudePage.ts"
+import { watchClaudeChats } from "./claude/watch.ts"
 import { LogPage } from "./log/LogPage.ts"
 import { SetupPage } from "./setup/SetupPage.ts"
 import { bodyClass, pageClass } from "./jobs/parts.ts"
@@ -1519,6 +1520,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   jobRuns: null,
   libraryPins: [],
   appsWaiting: 0,
+  claudeChats: [],
   made: 0,
 })
 
@@ -3348,6 +3350,11 @@ export const App = Html.component({
         return message.waiting === model.appsWaiting
           ? model
           : $.set({ ...model, appsWaiting: message.waiting })
+      case "ListedClaudeChats":
+        // The same list again changes nothing, so nothing is drawn again.
+        return JSON.stringify(message.chats) === JSON.stringify(model.claudeChats)
+          ? model
+          : $.set({ ...model, claudeChats: message.chats })
       case "TickedReads": {
         const rev = world.askRev + 1
         const next = withWorld({ askRev: rev })
@@ -6046,6 +6053,9 @@ export const App = Html.component({
         ),
       ),
     model.visible && watchLibraryPins,
+    model.visible &&
+      offers("GET claude-chats") &&
+      watchClaudeChats((chats) => AppMessage.ListedClaudeChats({ chats })),
     // The mark on Connections: soon out after the sign-in that clears it, else now and then.
     model.visible &&
       hasConnections() &&
@@ -6450,7 +6460,12 @@ export const App = Html.component({
         case "claude":
           return ClaudePage(h, {
             key: `claude:${place.chat}:${place.thread}`,
-            props: { chat: place.chat, thread: place.thread, now: model.now },
+            props: {
+              chat: place.chat,
+              thread: place.thread,
+              now: model.now,
+              narrow: model.narrow,
+            },
           })
         case "log":
           return LogPage(h, { key: "log", props: { now: model.now } })

@@ -1,3 +1,5 @@
+import type { Chat } from "../claude/client.ts"
+import { chatMark, unreadDot } from "../claude/mark.ts"
 import { needsAnswer, waitReason } from "../jobs/spec.ts"
 import { GroupName, Kicker } from "../ui/Kicker.ts"
 import { ariaKeys, keyLabel, withKey, withKeyInBrackets } from "../domain/shortcuts.ts"
@@ -972,15 +974,6 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         place.kind === "docs" || place.kind === "doc" || place.kind === "page",
         "Library · g l",
       ),
-      offers("GET claude-chats") &&
-        link(
-          "rail-claude",
-          "chat",
-          "Claude",
-          href(claudeRoute()),
-          place.kind === "claude",
-          "Claude",
-        ),
       hasConnections() &&
         link(
           "rail-connections",
@@ -1094,6 +1087,28 @@ const railSection = (
     .children(head, folded ? false : body)
 }
 
+/** The Duet channels, or the Claude projects: each with its own mark, and a dot when unread. */
+const ChatRows = (h: Html.H<AppMessage>, chats: ReadonlyArray<Chat>, place: Place) =>
+  List(
+    h,
+    { hook: "rows", label: "Claude chats" },
+    ...chats.map((chat) => {
+      const here = place.kind === "claude" && place.chat === chat.id
+      return Row(h, {
+        key: chat.id,
+        href: href(claudeRoute(chat.id)),
+        mark: chatMark(h, chat),
+        title: chat.name,
+        titleText: chat.name,
+        titleTone: chat.unread ? "strong" : "ink",
+        meta: chat.unread ? unreadDot(h) : undefined,
+        gutter: true,
+        here,
+        hook: cx("row-claude", here && "row-here"),
+      })
+    }),
+  )
+
 /** What is pinned, the agents, the bots and the terminals: of every machine, where there are several. */
 const WorkSections = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const pinned = pinnedRows(model)
@@ -1135,6 +1150,22 @@ const WorkSections = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         SectionHead(h, model, "bots", "Bots", model.world.botsLoaded ? bots.length : undefined),
         BotRows(h, model, place),
       ),
+    ...(
+      [
+        ["Duet", "duet"],
+        ["Projects", "project"],
+      ] as const
+    ).map(([name, kind]) => {
+      const chats = model.claudeChats.filter((one) => one.kind === kind)
+      return (
+        chats.length > 0 &&
+        section(
+          name,
+          SectionHead(h, model, name.toLowerCase(), name, chats.length),
+          ChatRows(h, chats, place),
+        )
+      )
+    }),
     plain.length > 0 &&
       section(
         "Terminals",

@@ -17,6 +17,9 @@ export interface ClaudeChat {
   readonly kind: "duet" | "project"
   readonly unread: boolean
   readonly at: string
+  /** The icon and colour Claude draws it with, by Claude's names; empty when it has none. */
+  readonly icon: string
+  readonly color: string
 }
 
 export interface ClaudeMessage {
@@ -121,6 +124,8 @@ export function claudeChats(deps: {
       kind: "duet",
       unread: channel.has_unread === true,
       at: text(channel.last_activity_at),
+      icon: text(channel.icon),
+      color: text(channel.color),
     }
   }
 
@@ -137,6 +142,8 @@ export function claudeChats(deps: {
         kind: "project" as const,
         unread: one.has_unread === true,
         at: text(one.last_activity_at),
+        icon: text(one.icon),
+        color: text(one.color),
       }))
   }
 
@@ -176,11 +183,27 @@ export function claudeChats(deps: {
     before,
   })
 
+  /** A chat that was unread and is now read here is marked so in Claude's app too. */
+  const seen = async (chat: string) => {
+    const chats = await kept?.chats.catch(() => undefined)
+    if (!chats?.some((one) => one.id === chat && one.unread)) return
+    kept = {
+      at: kept!.at,
+      chats: Promise.resolve(
+        chats.map((one) => (one.id === chat ? { ...one, unread: false } : one)),
+      ),
+    }
+    await call(`/v1/code/channels/${chat}/mark_read`, { method: "POST", body: "{}" }).catch(
+      () => undefined,
+    )
+  }
+
   return {
     list,
     async timeline(chat: string, cursor: string): Promise<ClaudePage> {
       const query = new URLSearchParams({ limit: "50", ...(cursor ? { cursor } : {}) })
       const got = await read("The chat", `/v1/code/channels/${channelId(chat)}/timeline?${query}`)
+      if (!cursor) void seen(chat)
       return page(got, text(got.next_cursor))
     },
     async thread(chat: string, root: string): Promise<ClaudePage> {

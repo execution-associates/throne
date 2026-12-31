@@ -1,3 +1,4 @@
+import { Chat as ClaudeChat } from "./claude/client.ts"
 import { LibraryPin } from "./docs/client.ts"
 import { agentsInTerminals } from "./machines/machines.ts"
 import { Schema } from "effect"
@@ -457,6 +458,8 @@ export const AppModel = Schema.Struct({
   libraryPins: Schema.Array(LibraryPin),
   /** How many apps in Connections need the person: a sign-in, or a look at what failed. */
   appsWaiting: Schema.Number,
+  /** The Duet channels and Claude projects, for the sidebar. */
+  claudeChats: Schema.Array(ClaudeChat),
   /** Counts notices and held actions, so each gets a fresh id. */
   made: Schema.Number,
 })

@@ -8,6 +8,8 @@ export const Chat = Schema.Struct({
   kind: Schema.Literals(["duet", "project"]),
   unread: Schema.Boolean,
   at: Schema.String,
+  icon: Schema.String,
+  color: Schema.String,
 })
 export type Chat = typeof Chat.Type
 
