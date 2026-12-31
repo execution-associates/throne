@@ -1546,7 +1546,10 @@ test("at /open it runs under that page's own policy, on its own machine address"
   await page.goto(`http://127.0.0.1:${site.port}/open/`)
   await until(async () => joined > before)
   const made = await tool(cy, "start_terminal", {})
-  await page.goto(`http://127.0.0.1:${site.port}/open/#/agent/${made.address.replace("/", "~")}`)
+  const address = new URL(page.url())
+  expect(address.pathname).toBe("/accountcy333-abc123/")
+  address.hash = `/agent/${made.address.replace("/", "~")}`
+  await page.goto(address.href)
   await shows(page, /⇒/)
   await type(page, "wget -qO- http://tides.example.org/")
   await shows(page, /^high tide at noon$/m)
