@@ -71,17 +71,22 @@ export class FileStore {
   ) {}
 
   file(path: string): Promise<FileRow | undefined> {
+    return path.startsWith(`${home}/`) ? this.row(path) : Promise.resolve(undefined)
+  }
+  private row(path: string): Promise<FileRow | undefined> {
     return this.db.get<FileRow>("SELECT * FROM cloud_files WHERE path=?", path)
   }
   /** Whether it is a folder: one that holds something. The first is always there. */
   async folder(path: string): Promise<boolean> {
     if (path === home) return true
+    if (!path.startsWith(`${home}/`)) return false
     return !!(await this.db.get(
       "SELECT 1 AS n FROM cloud_files WHERE path>? AND path<? LIMIT 1",
       ...below(path),
     ))
   }
   under(dir: string): Promise<FileRow[]> {
+    if (dir !== home && !dir.startsWith(`${home}/`)) return Promise.resolve([])
     return this.db.all<FileRow>(
       "SELECT * FROM cloud_files WHERE path>? AND path<? ORDER BY path",
       ...below(dir),
@@ -183,7 +188,7 @@ export class FileStore {
   /** Puts bytes at a place of a file that is there, up to one piece, for one that comes in parts. */
   patch(path: string, at: number, bytes: Uint8Array): Promise<void> {
     return this.db.tx(async () => {
-      const had = await this.file(path)
+      const had = await this.row(path)
       if (!had) throw failure("ENOENT", path)
       const n = Math.floor(at / partSize)
       const from = at - n * partSize

@@ -78,6 +78,8 @@ export class Box extends DurableObject<Env> {
   private begins = false
   /** One thing at a time that begins or ends it. */
   private turn: Promise<unknown> = Promise.resolve()
+  /** A second delivery waits for the first, but an alarm or cancellation can still end the box. */
+  private starting: Promise<unknown> = Promise.resolve()
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx as never, env)
@@ -266,7 +268,7 @@ export class Box extends DurableObject<Env> {
     anew: boolean,
     asked: ReadableStream<Uint8Array>,
   ): Promise<"started" | "lost" | "stopped" | { readonly why: string }> {
-    return this.inTurn(() =>
+    const started = this.starting.then(() =>
       this.asks(async () => {
         const { state } = this
         if (!state || state.over || !this.container.running)
@@ -275,17 +277,23 @@ export class Box extends DurableObject<Env> {
         const begun = typeof had === "number" ? had : had?.begun
         // A lost reply repeats the same turn. Forgetting twice would kill its replacement.
         const replace = anew && (typeof had === "number" || had?.turn !== turn)
-        if (!replace && begun !== undefined && begun !== state.begun) return "lost"
-        if (replace) await this.run([tool, "forget", id])
-        if (this.killed.has(turn)) return "stopped"
+        if (!replace && begun !== undefined && begun !== state.begun) return "lost" as const
+        if (replace) {
+          const forgotten = await this.run([tool, "forget", id])
+          if (forgotten.code !== 0) throw new Error("the previous program could not be cleared")
+          if (this.state?.begun !== state.begun || this.state?.over) return "lost" as const
+        }
+        if (this.killed.has(turn)) return "stopped" as const
         this.kv.put(`program:${id}`, { begun: state.begun, turn })
         const { code, err } = await this.run([tool, "start", id], asked)
         if (code !== 0) return { why: `it could not be started: ${tail(err)}` }
         // Too soon to be ended there as that was asked for.
         if (this.killed.has(turn)) await this.run([tool, "kill", id])
-        return "started"
+        return "started" as const
       }),
     )
+    this.starting = started.catch(() => undefined)
+    return started
   }
   /** What a program says from so many bytes of each way on, and how it ended (hearing.ts). */
   follow(id: string, out: number, err: number): Promise<ReadableStream<Uint8Array>> {

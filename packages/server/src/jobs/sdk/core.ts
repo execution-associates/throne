@@ -1047,6 +1047,7 @@ export async function __begin(
     if (service) return direct(options, fn)
     inFlight++
     const tell = <A>(work: () => Promise<A>) => (made.nested ? work() : inTurn(made.key, work))
+    const inside = placeIn({ been }, true, made.id, "in")
     try {
       const begun = await call<{
         done: boolean
@@ -1065,8 +1066,8 @@ export async function __begin(
       for (let attempt = begun.attempt; ; attempt++) {
         try {
           const programAttempt = (begun.programAttempt ?? 1) + attempt - begun.attempt
-          const inside = placeIn({ been, programAttempt }, true, made.id, "in")
-          const work = Promise.resolve().then(() => place.run(inside, fn))
+          // Nested calls keep their numbering. Programs start counting afresh for this try.
+          const work = Promise.resolve().then(() => place.run({ ...inside, programAttempt }, fn))
           const output = await (options.timeout_seconds
             ? Promise.race([
                 work,
