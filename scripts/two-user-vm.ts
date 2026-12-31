@@ -142,10 +142,13 @@ try {
   assert.equal(owner.status, 200)
   const attach = (owner: boolean, observe = false) =>
     new Promise<boolean>((resolve, reject) => {
-      const ws = new WebSocket(
-        `ws://127.0.0.1:8290/ws/term?t=${address}&observe=${Number(observe)}`,
-        { headers: owner ? { Origin: base } : { Origin: base, "x-throne-terminal": "home/t2" } },
-      )
+      const Client = WebSocket as unknown as new (
+        url: string,
+        options: Bun.WebSocketOptions,
+      ) => WebSocket
+      const ws = new Client(`ws://127.0.0.1:8290/ws/term?t=${address}&observe=${Number(observe)}`, {
+        headers: owner ? { Origin: base } : { Origin: base, "x-throne-terminal": "home/t2" },
+      })
       const timer = setTimeout(() => {
         ws.close()
         reject(Error("No WebSocket answer"))
