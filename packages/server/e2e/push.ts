@@ -156,7 +156,7 @@ export async function run(s: System) {
     assert.ok(to("session_project")[0]!.text.includes("Tickets plover"))
     assert.ok(to("session_duet")[0]!.text.includes("Doors plover"))
     assert.equal(claude.refused, 1)
-    await chats(s, claude.posted)
+    await chats(s, claude.posted, claude.answers)
     const said = await s.tool<{ session: string; project: string }>("send_to_claude_project", {
       project: "chan_ticket",
       message: "a godwit",
@@ -563,7 +563,11 @@ export default Script.make("other till", {
 }
 
 /** The person's chats, as the Claude page asks for them; an agent is refused. */
-async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
+async function chats(
+  s: System,
+  posted: ReadonlyArray<Record<string, string>>,
+  answers: ReadonlyArray<Record<string, unknown>>,
+) {
   const at = `${s.base}/api/claude-chats`
   const read = async <T>(path: string) => (await (await fetch(`${at}${path}`)).json()) as T
   const say = (path: string, text: string, headers: Record<string, string> = {}) =>
@@ -609,6 +613,10 @@ async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
     })
   assert.equal((await answer("cse_other")).status, 404)
   assert.equal((await answer(asked.asks[0]!.session)).status, 200)
+  assert.deepEqual(
+    [answers[0]?.behavior, answers[0]?.tool_name, answers[0]?.toolUseID],
+    ["allow", "send", "u1"],
+  )
   assert.equal((await read<Page>("/chan_doors/cmsg_1")).messages[0]!.text, "They are open.")
   type Beside = {
     items: Array<{ title: string; line: string; group: string; thread: string }>
@@ -759,6 +767,7 @@ export async function claudeStandIn(s: System) {
   const state = {
     got,
     posted,
+    answers,
     refused: 0,
     lost: 0,
     untrusted: false,
