@@ -24,6 +24,7 @@ const View = Schema.Struct({
   zone: Schema.String,
   dismissed: Schema.NullOr(Schema.String),
   checkingError: Schema.NullOr(Schema.String),
+  verificationError: Schema.NullOr(Schema.String),
   checkedAt: Schema.NullOr(Schema.Number),
   busy: Schema.Boolean,
   failed: Schema.Boolean,
@@ -236,6 +237,7 @@ export const ThroneUpdatesPanel = Html.component({
         canUpdate &&
           !enabled &&
           !view.dismissed &&
+          !view.verificationError &&
           Switch(h, {
             on: false,
             label: "Automatic updates",
@@ -327,6 +329,7 @@ export const ThroneUpdatesPanel = Html.component({
           : Button(h, { kind: "primary", label: "Update now", hook: "self-start" })
               .disabled(disabled)
               .on("click", M.Ask())),
+      canSchedule && view.verificationError && ErrorLine(h, view.verificationError),
       canSchedule &&
         Switch(h, {
           on: enabled,
@@ -335,7 +338,7 @@ export const ThroneUpdatesPanel = Html.component({
             ? `Throne ${latest} is a major release. Update it by hand.`
             : "Major releases always wait for you.",
           message: M.Toggle(),
-          disabled: disabled || !!model.confirming,
+          disabled: disabled || !!model.confirming || (!enabled && !!view.verificationError),
         }),
       canSchedule &&
         enabled &&
@@ -344,10 +347,7 @@ export const ThroneUpdatesPanel = Html.component({
           .attr("aria-label", "When Throne updates run")
           .on("submit", M.Save(), { preventDefault: true })
           .children(
-            Empty(
-              h,
-              "Throne waits up to three hours for agents to be idle. Automatic updates need the GitHub CLI to verify each release.",
-            ),
+            Empty(h, "Throne waits up to three hours for agents to be idle."),
             h.fieldset
               .class("flex min-w-0 flex-col gap-3")
               .disabled(disabled || !!model.confirming)

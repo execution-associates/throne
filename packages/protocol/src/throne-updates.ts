@@ -10,6 +10,7 @@ export interface UpdateState {
   zone: string
   dismissed: string | null
   checkingError: string | null
+  verificationError: string | null
   checkedAt: number | null
   busy: boolean
   failed: boolean
@@ -29,6 +30,7 @@ export const cloudUpdates = (): UpdateState => ({
   zone: "UTC",
   dismissed: null,
   checkingError: null,
+  verificationError: null,
   checkedAt: null,
   busy: false,
   failed: false,

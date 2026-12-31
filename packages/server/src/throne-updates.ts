@@ -5,6 +5,7 @@ import { dirname, join } from "node:path"
 import { homedir } from "node:os"
 import { defaultTime, dueDay, localZone, newer, timeRule, validZone } from "./claude-updates.ts"
 import { throneVersion } from "./version.ts"
+import { verificationProblem } from "./update-provenance.ts"
 
 const repo = "execution-associates/throne"
 const unit = "/etc/systemd/system/throne-update.service"
@@ -204,7 +205,11 @@ async function start(db: Db, s: RecordState, automatic: boolean, day?: string) {
     await writeUpdates(db, s)
   }
 }
-function publicState(s: RecordState, owner: boolean): UpdateState {
+async function publicState(s: RecordState, owner: boolean, refresh = false): Promise<UpdateState> {
+  s.verificationError =
+    owner && !s.busy && ["service", "program"].includes(s.mode)
+      ? await verificationProblem(refresh)
+      : null
   const out = cloudUpdates()
   for (const key of Object.keys(out) as (keyof UpdateState)[]) Object.assign(out, { [key]: s[key] })
   return { ...out, owner }
@@ -242,6 +247,10 @@ export async function throneUpdates(owner: boolean, body?: unknown): Promise<Upd
           days.some((d) => !Number.isInteger(d) || d < 0 || d > 6)
         )
           throw new Error("Choose days, a time and a time zone.")
+        if (enabled && !s.enabled) {
+          const error = await verificationProblem()
+          if (error) throw new Error(error)
+        }
         Object.assign(s, { enabled, time, zone, days: [...new Set(days)] })
         break
       }
@@ -253,7 +262,7 @@ export async function throneUpdates(owner: boolean, body?: unknown): Promise<Upd
         throw new Error("Unknown update action.")
     }
     await writeUpdates(database, s)
-    return publicState(s, owner)
+    return publicState(s, owner, b.action === "check")
   } finally {
     changing = false
   }

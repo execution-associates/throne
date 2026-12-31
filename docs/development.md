@@ -2885,12 +2885,15 @@ installer. It refreshes the source checkout, then Alchemy reconciles the actual 
 The checkout and Alchemy state record the last full deploy. They are never edited by
 the updater. Add new host inputs to `hostInputs` alongside their deploy rules.
 
-Every download must match `checksums.txt`. Automatic updates also require a recent
-GitHub CLI (`gh attestation verify` with `--bundle`, `--source-ref`, `--cert-identity`
-and `--deny-self-hosted-runners`) on the worker's PATH. The release workflow signs the
-checksum manifest with GitHub Actions OIDC. The worker checks the supplied Sigstore
-bundle for this repository, workflow and exact tag. Missing tools or evidence stop
-an automatic update. A manual update trusts GitHub's release and its accompanying checksum.
+Every download must match `checksums.txt`. The release job uses `id-token: write` and
+`attestations: write` to sign that manifest with GitHub Actions OIDC. The built-in
+`sigstore` verifier checks the GitHub issuer, exact repository, workflow and tag,
+GitHub-hosted runner, transparency log and signed SLSA subject digest. It starts
+with the library’s bundled TUF root and authenticates fresh metadata and the
+`trusted_root.json` target from `tuf-repo-cdn.sigstore.dev`. Settings checks this
+before enabling automatic updates. Neither a CLI nor a login is needed. If signing
+fails the release can still be installed manually using its SHA-256 checksum.
+Automatic installation always requires verification.
 
 The previous bundle stays beside the installation. A boot during a switch uses the
 saved worker and pending attempt. The worker waits up to 90 seconds for the expected
