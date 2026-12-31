@@ -459,22 +459,12 @@ test("an agent asks as itself, and never in a permission's name", async () => {
     expect(Object.keys((input_schema as any).properties)).not.toContain(name)
 }, 60_000)
 
-test("no client allows anything: only the person's own page", async () => {
-  const names = (await ann.rpc("tools/list", {})).result.tools.map((one: any) => one.name)
-  for (const name of [
-    "set_allowed_tools",
-    "answer_permission",
-    "press_dialog_key",
-    "update_providers",
-  ]) {
-    expect(names).not.toContain(name)
-    const { error, result } = await ann.rpc("tools/call", {
-      name,
-      arguments: { tools: ["create_doc"] },
-    })
-    expect(error ?? result.isError).toBeTruthy()
+test("an MCP client can allow tools and take the permission back", async () => {
+  const client = as(ann.whose)
+  for (const tools of [["create_doc"], []]) {
+    expect((await client.tool("set_allowed_tools", { tools })).isError).toBe(false)
+    expect((await ann.ask("GET", "/api/agents/allowed-tools")).body.tools).toEqual(tools)
   }
-  expect((await ann.ask("GET", "/api/agents/allowed-tools")).body.tools).toEqual([])
 }, 60_000)
 
 // ---- 10, 14. long, and secret -------------------------------------------------------------------

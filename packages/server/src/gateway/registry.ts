@@ -42,6 +42,8 @@ export type Caller = {
   link?: true
   /** An assistant that this machine let in over the link, by its device's id (managed/assistant.ts). */
   assistant?: string
+  /** Read and Act cannot address raw shells. */
+  fullAssistant?: true
   email?: string
   credential?: string
   signal?: AbortSignal

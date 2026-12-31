@@ -75,8 +75,13 @@ test("it asks in its chat and hears the answer; a file goes to it and one comes 
   expect(ask).toMatchObject({ question: "Berth 1 or 2?", bot: "harbor" })
   // No answer opens an address.
   expect(JSON.stringify(ask.options)).not.toContain("evil")
-  const answered = await ann.ask("POST", `/api/chat/asks/${ask.id}/answer`, { choice: "two" })
-  expect(answered.status).toBe(200)
+  const client = as(ann.whose)
+  expect(JSON.parse((await client.tool("inbox")).text).items).toContainEqual(
+    expect.objectContaining({ ask_id: ask.id, bot: "harbor" }),
+  )
+  expect(
+    (await client.tool("answer_bot", { name: "harbor", id: ask.id, value: "two" })).isError,
+  ).toBe(false)
   await until(async () => (await chat(ann, "harbor")).some((one) => one.text === "Berth 2 it is."))
   const told = requests.map((one) => lineOf(one).words).find((one) => one.includes("ask_answered"))!
   expect(told).toContain("choice=two")

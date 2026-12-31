@@ -390,7 +390,12 @@ export class Turns {
     if (this.deps.own) await this.deps.heard(session)
   }
   /** Something is said to it, by who.ts's speaker: it reads it now, or at its next step. */
-  async say(session: string, given: string, voice?: Voice): Promise<void> {
+  async say(
+    session: string,
+    given: string,
+    voice?: Voice,
+    queued?: (id: number) => void,
+  ): Promise<void> {
     const { db } = this.deps
     const { by, depth, own, same } = speaker()
     // The one place where words become a line of a conversation.
@@ -427,14 +432,15 @@ export class Turns {
         await this.give(session, addressesIn(said), true)
         await db.run("UPDATE cloud_sessions SET links=? WHERE id=?", mostLinks, session)
       }
-      await db.run(
-        'INSERT INTO cloud_inputs(session,text,"by",depth,lets) VALUES(?,?,?,?,?)',
+      const input = await db.get<{ id: number }>(
+        'INSERT INTO cloud_inputs(session,text,"by",depth,lets) VALUES(?,?,?,?,?) RETURNING id',
         session,
         said,
-        voice ?? by,
+        queued ? "program" : (voice ?? by),
         depth,
         Number(lets),
       )
+      if (input) queued?.(input.id)
       await db.run("UPDATE cloud_sessions SET going=1, tries=0 WHERE id=?", session)
       return undefined
     })

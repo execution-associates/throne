@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type ThroneAction, runAction } from "../src/actions.ts"
 import { setupActions } from "../src/api-setup.ts"
-import { assistantTools } from "../src/managed/assistant.ts"
+import { legacyAssistantTools } from "../src/managed/assistant.ts"
 import { MachineSetup, usedBefore } from "../src/setup/machine.ts"
 import { memoryStore } from "../src/store.ts"
 import { leaveClaudeLogin } from "../src/claude-login.ts"
@@ -323,7 +323,7 @@ test("a login made from the setup is read by nothing of throne's; one made at th
   }
 })
 
-test("the setup runs three vendors' installers and their own sign-ins, whoever asks, and no assistant may", async () => {
+test("the setup runs three vendors' installers and their own sign-ins, whoever asks, and no Read or Act assistant may", async () => {
   const ran: unknown[] = []
   const actions = setupActions({
     run: async (...args: unknown[]) => void ran.push(args),
@@ -347,5 +347,6 @@ test("the setup runs three vendors' installers and their own sign-ins, whoever a
     "https://chatgpt.com/codex/install.sh",
     "https://omp.sh/install",
   ])
-  for (const { name } of actions) expect(Object.hasOwn(assistantTools, name), name).toBe(false)
+  for (const { name } of actions)
+    expect(Object.hasOwn(legacyAssistantTools, name), name).toBe(false)
 })

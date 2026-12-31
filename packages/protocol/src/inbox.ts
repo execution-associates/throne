@@ -420,3 +420,17 @@ export const inboxItems = <A extends InboxAsk, B extends InboxBot>(
       b.at - a.at,
   )
 }
+
+/** A client deciding an ask sees the same consequence the Inbox marks beside its option. */
+export const askOptionLabel = (option: { readonly label: string; readonly grants?: boolean }) =>
+  option.grants
+    ? `${option.label} (also lets the agent act in your Chrome on sites you allowed)`
+    : option.label
+
+/** JSON replacer for the chat and agent ask tools, leaving the stored option unchanged. */
+export const askOptionLabels = (key: string, value: unknown): unknown =>
+  key === "options" && Array.isArray(value)
+    ? value.map((option) =>
+        option?.grants === true ? { ...option, label: askOptionLabel(option) } : option,
+      )
+    : value

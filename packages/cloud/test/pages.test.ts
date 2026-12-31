@@ -334,7 +334,7 @@ test("a page that turns on throne is another site to it", async () => {
   expect(shared.body.error).toContain("cannot be shared by a link yet")
 })
 
-test("every doc is written out for the person, and for no tool or program", async () => {
+test("every doc is written out for the page and the machine’s MCP client", async () => {
   await ann.ask("POST", "/api/docs", { title: "Kept", text: "Whole." })
   const done = await ann.ask("POST", "/api/export/docs")
   expect(done.status).toBe(200)
@@ -342,7 +342,7 @@ test("every doc is written out for the person, and for no tool or program", asyn
   expect(listed.entries.map((one: any) => one.name)).toEqual(["docs", "docs.json", "manifest.json"])
   expect((await as("account-ann-1").ask("POST", "/api/export/docs")).status).toBe(403)
   const { result } = await ann.rpc("tools/list", {})
-  expect(result.tools.map((one: any) => one.name)).not.toContain("export_docs")
+  expect(result.tools.map((one: any) => one.name)).toContain("export_docs")
 })
 
 test("in a real browser a hostile page has no cookie, no frame above it and nothing of throne's", async () => {

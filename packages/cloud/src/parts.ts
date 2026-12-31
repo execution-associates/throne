@@ -55,6 +55,7 @@ export interface PartsDeps {
 }
 export interface Parts {
   readonly log: EventLog
+  readonly inbox: ReturnType<typeof cloudNotices>["inbox"]
   readonly agents: Agents
   readonly bots: CloudBots
   readonly secrets: SecretsPart
@@ -209,6 +210,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
   const creditKey = "cloud-model-credit"
   const agents = await Agents.open({
     db,
+    push: (kind, notice) => notices.push.send(kind, notice),
     log,
     secrets,
     sealer,
@@ -285,6 +287,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
   return {
     log,
     files: files.store,
+    inbox: notices.inbox,
     agents,
     bots,
     secrets,

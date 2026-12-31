@@ -297,7 +297,7 @@ export function useMachines(vars: Readonly<Record<string, string>> = {}): void {
 }
 
 /** An account, as the site speaks for it; `person`, at their own page, by a browser. */
-export const as = (whose: string, person = false) => {
+export const as = (whose: string, person = false, level: string | null = "full") => {
   const who = {
     "x-test-account": whose,
     ...(person ? { "x-test-person": "1", "sec-fetch-site": "same-origin" } : {}),
@@ -321,6 +321,7 @@ export const as = (whose: string, person = false) => {
         ...who,
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
+        ...(level === null ? {} : { "x-throne-mcp-level": level }),
         "MCP-Protocol-Version": "2025-06-18",
       },
       body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }),

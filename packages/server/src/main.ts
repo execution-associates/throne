@@ -126,6 +126,7 @@ import {
   shutdownLive,
   startRuntime,
 } from "./runtime.ts"
+import { owner as localOwner } from "./gateway/registry.ts"
 import { fleetForCaller } from "./agents-find.ts"
 import {
   gatewayCaller,
@@ -3078,13 +3079,22 @@ const managedLink = runsLoops
       actions: () => actions,
       acts: [{ refusal: "trust", no: "deny", holds: (ask) => shares.proposed(ask) }],
       assistant: {
-        tools: mcpTools("access"),
-        run: (assistant, work, who) =>
-          fromDoor(named(who), () =>
-            gatewayContext.run({ ...linkCaller, assistant }, () =>
-              actionContext.run({ local: false, caller: "owner" }, work),
+        tools: (local) => mcpTools(local ? "local" : "access")(),
+        run: (assistant, work, who, full, signal) => {
+          const local = full && who.owner
+          const caller = local
+            ? localOwner
+            : {
+                ...linkCaller,
+                assistant,
+                ...(full ? { fullAssistant: true as const } : {}),
+              }
+          return fromDoor(named(who), () =>
+            gatewayContext.run({ ...caller, signal }, () =>
+              actionContext.run({ local, caller: "owner" }, work),
             ),
-          ),
+          )
+        },
       },
       registered: () => [...handlers.access.registered, ...chatRoutes(personActions)],
       version: throneVersion,

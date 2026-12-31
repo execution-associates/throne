@@ -250,3 +250,12 @@ test("a judgement that takes long holds up nothing else that is pushed", async (
   // Sooner than the slow one is given up.
   await until(async () => requests.some((one) => textOf(one).includes("[chat external")), 15_000)
 }, 60_000)
+
+test("a connected client can ask the cloud decision model", async () => {
+  script("yellow buoy", ['{"wants":{"yes":0.2}}'])
+  const answer = await as("account-decide-1").tool("decide", {
+    state: "yellow buoy",
+    questions: { wants: asks.wants },
+  })
+  expect(JSON.parse(answer.text).answers.wants.noul).toBe(0.2)
+}, 60_000)

@@ -5,7 +5,7 @@ import type { CloudBots } from "../bots/bots.ts"
 import type { StartAsked } from "../jobs/jobs.ts"
 import type { Most, Refusal } from "../limits.ts"
 import type { Db } from "@throne/chat-server/pg"
-import { attention, browserLabel } from "@throne/protocol"
+import { askOptionLabel, attention, browserLabel } from "@throne/protocol"
 import { Schema } from "effect"
 import {
   action,
@@ -48,9 +48,10 @@ import { PermissionAsks } from "../../../server/src/permission-asks.ts"
 import { pageOf, titleOf } from "../../../server/src/push.ts"
 import { Projects } from "../../../server/src/projects.ts"
 import { ReplyInbox } from "../../../server/src/replies.ts"
-import { voiceActions } from "../../../server/src/voice.ts"
+import { QuestionsInput } from "../../../server/src/decisions/actions.ts"
+import { type VoiceDeps, voiceActions } from "../../../server/src/voice.ts"
 import { Core, refuses } from "./core.ts"
-import { asAgent, type SecretsPart } from "../apps/secrets.ts"
+import { asAgent, isClient, type SecretsPart } from "../apps/secrets.ts"
 import { appPrefix } from "../apps/tools.ts"
 import { home } from "../files/store.ts"
 import type { AgentHost } from "./host.ts"
@@ -66,6 +67,8 @@ import type { Shell } from "../shell/shell.ts"
 const there = new Set(
   `get_fleet list_agents create_agent list_projects list_repos list_harnesses list_omp_models
   get_agent_defaults set_agent_defaults get_agent whoami list_hosts list_machines
+  get_settings update_settings answer_question answer_questions queue_message unqueue_message
+  get_theme_schema notify
   send_agent read_agent wait_agent get_replies reply_message
   move_agent rename_agent archive_agent delete_agent
   list_archived resume_archived read_archived_transcript rename_archived forget_archived
@@ -99,6 +102,7 @@ const keptDays = 30
 export interface AgentsDeps {
   readonly db: Db
   readonly log: EventLog
+  readonly push: VoiceDeps["push"]
   readonly secrets: Pick<SecretsPart, "secrets" | "hidden">
   readonly sealer: Seal
   /** The shell in the person's browser, where the deployment has one. */
@@ -170,19 +174,21 @@ class Archive extends ParkedAgents {
   }
 }
 
-/** What allows something, or says on whose key: the person does it, on throne's own page. No client, no tool. */
+/** The person and their connected assistant alone may answer or choose whose key to use. */
 const personal = new Set(
   `answer_permission press_dialog_key answer_question answer_questions
-  answer_bot set_allowed_tools set_agent_effort
+  answer_bot set_allowed_tools set_agent_effort update_settings get_settings queue_message unqueue_message
+  get_theme_schema notify decide
   update_providers probe_provider_models refresh_provider_models set_model_available set_fallbacks`.split(
     /\s+/,
   ),
 )
-const onlyThem = "Only the person allows this, on throne's own page."
+const mayAnswer = () => speaker().by === "person" || isClient()
+const onlyThem = "Only the person or their connected assistant can do this."
 /** An ask that ran out wakes its agent: soon after soon, and it would never sleep. */
 const leastMinutes = 5
 /** The actions that this file adds. */
-const own = /_allowed_tools$|^set_agent_effort$/
+const own = /_allowed_tools$|^decide$|^set_agent_effort$/
 const allowedKey = "cloud_allowed_tools"
 const askKey = "cloud_asks_first"
 
@@ -350,8 +356,7 @@ export class Agents {
     const terminals = () => core.fleet().terminals
     const asks = new AgentAsks(db, {
       terminals,
-      // Every answer is the person's own, and one to a permission's question allows something.
-      refused: async () => (speaker().by === "person" ? undefined : onlyThem),
+      refused: async () => (mayAnswer() ? undefined : onlyThem),
       changed: (ask) => {
         deps.hold(this.prompts.settled(ask).catch(() => undefined))
         this.delivery.kick()
@@ -376,7 +381,6 @@ export class Agents {
         const id = core.sessionAt(address)
         return id === undefined ? undefined : { id }
       },
-      // What it says of an answer is the person's doing; of one that ran out it is nobody's.
       send: (terminal, text) =>
         speakAs(
           { by: /^\[throne inbox\] \S+ answered\b/.test(text) ? "answer" : "other", own: true },
@@ -454,9 +458,9 @@ export class Agents {
         fleet: () => core.fleet(),
         call: core.call,
         replies,
-        push: async () => 0,
+        push: deps.push,
         chat: (request, rest) => deps.bots().serve(request, rest),
-        actions: () => this.actions,
+        actions: () => this.able(deps.actions()),
         hostname: "cloud",
       }),
     ].filter(({ name }) => there.has(name) || !others.test(name))
@@ -471,7 +475,7 @@ export class Agents {
           ? {
               ...one,
               run: async (args: never) => {
-                if (speaker().by !== "person") throw new ActionError(onlyThem, 403)
+                if (!mayAnswer()) throw new ActionError(onlyThem, 403)
                 return one.run(args)
               },
             }
@@ -497,6 +501,75 @@ export class Agents {
 
   private served(one: ThroneAction): ThroneAction {
     const run = one.run as (args: Record<string, unknown>) => unknown
+    // Cloud agents ask through the Inbox, one question at a time. Permissions have a real
+    // terminal dialog and use the shared answer_permission action.
+    if (one.name === "answer_question" || one.name === "answer_questions")
+      return {
+        ...one,
+        description:
+          one.description +
+          " On cloud machines use the exact Inbox question as expect. Each ask takes one answer.",
+        run: async (args: never) => {
+          const { agent, expect, choice, text, answers } = args as {
+            agent: string
+            expect: string
+            choice?: number
+            text?: string
+            answers?: string[][]
+          }
+          const matches = (await this.asks.asks.openForInbox()).filter(
+            (ask) =>
+              ask.agent.address === agent && ask.agent.source === "tool" && ask.question === expect,
+          )
+          const ask = matches[0]
+          if (!ask || matches.length !== 1)
+            throw new ActionError("Use inbox to find the current ask and answer by ask_id.", 409)
+          if (answers && (answers.length !== 1 || answers[0]?.length !== 1))
+            throw new ActionError("Each cloud ask takes one answer.")
+          if (!answers && (choice === undefined) === (text === undefined))
+            throw new ActionError("Give a choice or text.")
+          const word = answers?.[0]?.[0]
+          const option =
+            choice !== undefined
+              ? ask.options[choice - 1]
+              : ask.options.find((o) => o.label === word || askOptionLabel(o) === word)
+          if (choice !== undefined && !option) throw new ActionError("No such option.")
+          await this.deps.asking(() =>
+            this.asks.asks.answer(ask.id, option ? { choice: option.id } : { other: word ?? text }),
+          )
+          return { ok: true }
+        },
+      }
+    if (one.name === "queue_message" || one.name === "unqueue_message")
+      return {
+        ...one,
+        description:
+          one.name === "queue_message"
+            ? "Queue text for a cloud agent's next step. Use queued.id with unqueue_message before the agent takes it."
+            : one.description,
+        run: async (args: never) => {
+          const { address, text, id } = args as { address: string; text: string; id: string }
+          const session = this.core.sessionAt(address)
+          if (!session || this.terminals().find((t) => t.address === address)?.labels["throne.bot"])
+            throw new ActionError("No such agent.", 404)
+          if (one.name === "unqueue_message") {
+            const gone = await this.deps.db.get<{ text: string }>(
+              `DELETE FROM cloud_inputs WHERE session=? AND id=? AND "by"='program' RETURNING text`,
+              session,
+              id,
+            )
+            if (!gone) throw new ActionError("That message is not waiting.", 409)
+            return { ok: true, text: gone.text }
+          }
+          if (!text.trim()) throw new ActionError("text is required")
+          let queued: string | undefined
+          await this.turns.say(session, text, undefined, (id) => {
+            queued = String(id)
+          })
+          if (!queued) throw new ActionError("The agent did not take the message.", 409)
+          return { ok: true, queued: { id: queued, text } }
+        },
+      }
     if (one.name === "set_agent_defaults")
       return {
         ...one,
@@ -562,6 +635,26 @@ export class Agents {
     const { db } = this.deps
     return [
       action({
+        name: "decide",
+        description:
+          "Ask this machine's decision model typed questions and get probabilities for the answers. Leave model unset.",
+        method: "POST",
+        path: "decide",
+        strict: true,
+        input: Schema.Struct({
+          state: Schema.Unknown,
+          questions: QuestionsInput,
+          model: Schema.optionalKey(Schema.String),
+        }),
+        run: async ({ state, questions, model }) => {
+          if (model !== undefined)
+            throw new ActionError("The cloud machine chooses its own decision model.")
+          const bad = badQuestions(questions as Questions, "systemone")
+          if (bad) throw new ActionError(bad)
+          return this.judge(state, questions as Questions)
+        },
+      }),
+      action({
         name: "set_agent_effort",
         description:
           "Set how much this agent thinks from its next model call. Empty uses the model default.",
@@ -606,7 +699,7 @@ export class Agents {
       action({
         name: "set_allowed_tools",
         description:
-          "Set whether the agents here ask the person before a tool changes or sends something (ask), and which tools, by name, they then use without asking all the same (tools; the list replaces the last one; with was, the list as it was read, only what differs from it is changed). What is left out stays as it is. For throne's own page alone.",
+          "Set whether the agents here ask the person before a tool changes or sends something (ask), and which tools, by name, they then use without asking all the same (tools; the list replaces the last one; with was, the list as it was read, only what differs from it is changed). What is left out stays as it is.",
         method: "PUT",
         path: "agents/allowed-tools",
         input: Schema.Struct({
