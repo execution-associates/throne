@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { scratchDb } from "@throne/chat-server/pg"
+import { type Db, scratchDb } from "@throne/chat-server/pg"
 import { migrateAll } from "../src/store.ts"
 import { actionRoutes, httpHandler, route } from "../src/http.ts"
 import { serverSettingActions } from "../src/api-server-settings.ts"
@@ -89,7 +89,10 @@ test("parallel requests keep their admitted identity and decode path parameters 
   }
 })
 
-test("without a core, real listeners still isolate bots and serve JSON, streams and uploads", async () => {
+async function withoutCore(
+  split: boolean,
+  check: (server: { local: string; bots: string; db: Db; home: string }) => Promise<void>,
+) {
   const { db, address } = await scratchDb(migrateAll)
   const home = await mkdtemp(join(tmpdir(), "throne-http-"))
   const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/main.ts")], {
@@ -97,6 +100,7 @@ test("without a core, real listeners still isolate bots and serve JSON, streams 
       HOME: home,
       PATH: process.env.PATH,
       THRONE_DATABASE_URL: address,
+      ...(split ? { THRONE_AGENT_MACHINE: "home" } : {}),
       THRONE_RUNNER: "0",
       THRONE_PORT: "0",
       THRONE_LISTEN_BOTS: "127.0.0.1:0",
@@ -117,6 +121,17 @@ test("without a core, real listeners still isolate bots and serve JSON, streams 
     reader.releaseLock()
     const local = /throne listening on (http:\/\/\S+)/.exec(log)![1]!
     const bots = /listening for bots on (http:\/\/\S+)/.exec(log)![1]!
+    await check({ local, bots, db, home })
+  } finally {
+    child.kill("SIGKILL")
+    await child.exited
+    await db.close()
+    await rm(home, { recursive: true, force: true })
+  }
+}
+
+test("without a core, real listeners still isolate bots and serve JSON, streams and uploads", async () => {
+  await withoutCore(false, async ({ local, bots }) => {
     for (const path of [
       "/api/fleet",
       "/api/file/raw",
@@ -158,10 +173,67 @@ test("without a core, real listeners still isolate bots and serve JSON, streams 
     })
     expect(file.status).toBe(206)
     expect(await file.text()).toBe("bcd")
-  } finally {
-    child.kill("SIGKILL")
-    await child.exited
-    await db.close()
-    await rm(home, { recursive: true, force: true })
-  }
+  })
+}, 20000)
+
+test("a split install refuses service environment references before saving or launching", async () => {
+  await withoutCore(true, async ({ db, home }) => {
+    const key = "env:PRIVATE_VALUE"
+    const baseUrl = "http://127.0.0.1:1"
+    const refuse = async (path: string, body: unknown, method = "PUT") => {
+      const response = await fetch(`http://localhost/api/${path}`, {
+        unix: join(home, "local.sock"),
+        method,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      } as RequestInit)
+      const result = await response.text()
+      expect(response.status, `${path} ${result}`).toBe(path === "decision-models" ? 422 : 400)
+      expect(result, path).toContain("env:")
+      expect(result, path).not.toContain("PRIVATE_VALUE")
+    }
+    await refuse("server-settings", { settings: { THRONE_APNS_KEY_P8: key } })
+    await refuse("calendar", { password: key })
+    await refuse("claude-api", { adminKey: "PRIVATE_VALUE" })
+    await refuse("naming", {
+      llm: { baseUrl, model: "example", key: "PRIVATE_VALUE" },
+      fallback: "none",
+      agents: false,
+      terminals: false,
+    })
+    await refuse("profiles/example", { baseUrl, authToken: key })
+    await refuse("providers", {
+      providers: [{ name: "example", baseUrl, api: "openai-chat", key, models: [] }],
+    })
+    await refuse("decision-models", {
+      models: [{ name: "example", provider: "typesafe", model: "test", key }],
+      default: null,
+    })
+    for (const credentials of [
+      { auth: "headers", headers: { Authorization: key } },
+      { auth: "bearer", bearer: key },
+      { auth: "oauth", clientId: "client", clientSecret: key },
+    ]) {
+      await refuse("gateway/servers/example", {
+        name: "example",
+        description: "",
+        url: "https://example.invalid",
+        mode: "shared",
+        enabled: false,
+        ...credentials,
+      })
+    }
+    const env = JSON.stringify({ FIRST: "plain", SECOND: key })
+    await db.run(
+      "INSERT INTO bots (name,folder,created_ms,env,autostart) VALUES ('old','/bots/old',0,?,0)",
+      env,
+    )
+    await refuse("bots/old/env/SECOND", { value: key })
+    await refuse("bots/old", { autostart: true }, "PATCH")
+    await refuse("bots/old/start", {}, "POST")
+    expect(await db.get("SELECT autostart,env FROM bots WHERE name='old'")).toEqual({
+      autostart: 0,
+      env,
+    })
+  })
 }, 20000)

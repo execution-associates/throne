@@ -2527,10 +2527,8 @@ Live omp streams, draft transfer, local usage windows and stdio MCP handoff are 
 for these agents. On this install bots, local stdio servers, scheduled commands,
 job builds and runs share the `agents` account. The bots listener on loopback
 (port 8390 by default) accepts bot tokens and per-run job SDK tokens. It does
-not serve the owner API. Service data and standard `~/bots/<name>` folders
-are copied once to the work account. Move any custom private bot directories
-to that account and update their paths before upgrading. Administrators with
-access to the machine or its disk can still read it.
+not serve the owner API. Reinstall two-user machines set up before this release.
+Administrators with access to the machine or its disk can still read it.
 
 `packages/server/test/managed` has the relay in hostile hands and a browser that
 lies; the `link` and `link-browser` journeys have the rest of throne behind them,

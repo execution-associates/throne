@@ -8,6 +8,9 @@ import { platformOf } from "./published.ts"
 
 const bin = "/usr/local/bin"
 const units = "/etc/systemd/system"
+const proxy = "/usr/lib/systemd/systemd-socket-proxyd"
+const ports = { local: 8290, bots: 8390, models: 8381 }
+const sockets = Object.keys(ports).map((role) => `throne-${role}-proxy.socket`)
 const write = (path: string, text: string, mode = 0o644) => {
   writeFileSync(path, text, { mode, flag: "wx" })
   chmodSync(path, mode)
@@ -22,6 +25,10 @@ export async function installAgents() {
       return fail(`Already installed or ${name} exists. Nothing changed.`)
   }
   for (const path of [
+    ...sockets.flatMap((name) => [
+      `${units}/${name}`,
+      `${units}/${name.replace(".socket", ".service")}`,
+    ]),
     "/etc/throne.env",
     `${bin}/mod`,
     `${bin}/throne-as-agents`,
@@ -34,7 +41,15 @@ export async function installAgents() {
     "/etc/sudoers.d/throne-agents",
   ])
     if (existsSync(path)) return fail(`${path} exists. Nothing changed.`)
-  for (const tool of ["nft", "visudo", "psql", "loginctl", `${bin}/herdr-core`, `${bin}/bun`])
+  for (const tool of [
+    proxy,
+    "nft",
+    "visudo",
+    "psql",
+    "loginctl",
+    `${bin}/herdr-core`,
+    `${bin}/bun`,
+  ])
     if (!Bun.which(tool)) return fail(`Install ${tool} first.`)
   const pin = process.env.THRONE_RELEASE_SHA256
   if (!pin || !/^[0-9a-f]{64}$/.test(pin))
@@ -77,6 +92,47 @@ export async function installAgents() {
     cwd: "/",
     stdin: `CREATE ROLE throne LOGIN PASSWORD '${password}';\nCREATE DATABASE throne OWNER throne;\n`,
   })
+  // Test the effective rules as the work account, including Unix sockets
+  // which the loopback firewall cannot cover. Never send a password.
+  for (const host of ["/var/run/postgresql", "127.0.0.1", "::1"]) {
+    for (const role of ["throne", "postgres", "agents"]) {
+      const login = Bun.spawnSync(
+        [
+          "runuser",
+          "-u",
+          "agents",
+          "--",
+          "/usr/bin/env",
+          "-i",
+          "PATH=/usr/bin:/bin",
+          "PGCONNECT_TIMEOUT=3",
+          "psql",
+          "-Xw",
+          "-h",
+          host,
+          "-p",
+          "5432",
+          "-U",
+          role,
+          "-d",
+          "throne",
+          "-c",
+          "SELECT 1",
+        ],
+        { cwd: "/", stdin: "ignore", stdout: "ignore", stderr: "pipe" },
+      )
+      if (login.success)
+        return fail(
+          `PostgreSQL allows agents to sign in as ${role} on ${host}. Require peer authentication on local sockets and passwords on loopback.`,
+        )
+      if (
+        !/authentication failed|no password supplied|no pg_hba.conf entry|pg_hba.conf rejects|role .* does not exist|connection refused/i.test(
+          login.stderr.toString(),
+        )
+      )
+        return fail(`Could not check PostgreSQL authentication for agents on ${host}.`)
+    }
+  }
   write(
     "/etc/throne.env",
     `THRONE_PORT=8290\nTHRONE_AGENT_MACHINE=home\nTHRONE_DATABASE_URL=postgresql://throne:${password}@127.0.0.1:5432/throne\n`,
@@ -95,6 +151,31 @@ exec /usr/bin/env -i HOME=/home/agents USER=agents LOGNAME=agents LANG=C.UTF-8 S
     0o440,
   )
   await must(["visudo", "-cf", "/etc/sudoers.d/throne-agents"])
+  // PID 1 keeps the public ends across restarts. Only throne can traverse
+  // the directory containing the Unix sockets at the other end.
+  for (const [role, port] of Object.entries(ports)) {
+    const unit = `throne-${role}-proxy`
+    write(
+      `${units}/${unit}.socket`,
+      `[Socket]
+ListenStream=127.0.0.1:${port}
+[Install]
+WantedBy=sockets.target
+`,
+    )
+    service(
+      unit,
+      `[Unit]
+Description=Throne ${role} loopback socket
+Requires=throne-boundary.service
+After=throne-boundary.service
+[Service]
+User=throne
+NoNewPrivileges=yes
+ExecStart=${proxy} /home/throne/.throne/state/${role}.sock
+`,
+    )
+  }
   // Restrict the trusted loopback port before the first terminal can run.
   // The model gateway has its own listener. It does not serve the owner API.
   write(
@@ -124,8 +205,8 @@ RemainAfterExit=yes
   service(
     "throne-core",
     `[Unit]
-Requires=throne-boundary.service user@${uid}.service user@${agents}.service
-After=throne-boundary.service user@${uid}.service user@${agents}.service
+Requires=throne-boundary.service ${sockets.join(" ")} user@${uid}.service user@${agents}.service
+After=throne-boundary.service ${sockets.join(" ")} user@${uid}.service user@${agents}.service
 [Service]
 User=throne
 WorkingDirectory=/home/throne
@@ -150,6 +231,7 @@ KillMode=process
     )
   }
   await must(["systemctl", "daemon-reload"])
+  await must(["systemctl", "enable", "--now", ...sockets])
   await must(["systemctl", "start", "throne-core"])
   const hc = [
     "runuser",

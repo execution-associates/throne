@@ -71,6 +71,7 @@ interface Going {
   startedAt: number
   healthyAt: number | null
   probedAt: number
+  portsAt?: number
   probing: boolean
   misses: number
   /** When its last failures were. */
@@ -110,14 +111,23 @@ function alive(pgid: number): boolean {
 }
 
 function signal(script: Script, name: "SIGTERM" | "SIGKILL"): void {
-  if (agentMachine && name === "SIGKILL") script.proc.release()
+  if (script.proc.signal) return script.proc.signal(name)
   try {
     process.kill(-script.proc.pid, name)
   } catch {}
 }
 
-/** The ports a process group listens on beyond loopback; Linux only, elsewhere none are seen. */
-export function openPorts(pgid: number): ReadonlyArray<number> {
+// A split service runs in its own group below sudo and the supervisor.
+function descendant(pid: number, ancestor: number) {
+  for (let depth = 0; pid > 1 && depth < 64; depth++) {
+    if (pid === ancestor) return true
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+    pid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1])
+  }
+  return false
+}
+/** The ports a process group listens on beyond loopback. Linux only. */
+export function openPorts(pgid: number, includeChildren = false): ReadonlyArray<number> {
   try {
     const wide = new Map<string, number>()
     for (const file of ["/proc/net/tcp", "/proc/net/tcp6"]) {
@@ -139,7 +149,11 @@ export function openPorts(pgid: number): ReadonlyArray<number> {
       if (!/^\d+$/.test(pid)) continue
       try {
         const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
-        if (Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]) !== pgid) continue
+        if (
+          Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]) !== pgid &&
+          !(includeChildren && descendant(Number(pid), pgid))
+        )
+          continue
         for (const fd of readdirSync(`/proc/${pid}/fd`)) {
           const inode = /^socket:\[(\d+)\]$/.exec(readlinkSync(`/proc/${pid}/fd/${fd}`))?.[1]
           const port = inode === undefined ? undefined : wide.get(inode)
@@ -467,6 +481,7 @@ export class Services {
     one.startedAt = Date.now()
     one.healthyAt = null
     one.probedAt = 0
+    one.portsAt = 0
     one.misses = 0
     one.stopping = undefined
     await this.put(job.id, {
@@ -576,9 +591,14 @@ export class Services {
         }
       }
       if (one.script !== script || one.stopping) return
-      const wide = agentMachine
-        ? await jobWork("ports", script.proc.pid)
-        : openPorts(script.proc.pid)
+      const inspectPorts = !agentMachine || now - (one.portsAt ?? 0) >= 60_000
+      if (inspectPorts) one.portsAt = now
+      const wide = !inspectPorts
+        ? []
+        : agentMachine
+          ? await jobWork("ports", script.proc.pid)
+          : openPorts(script.proc.pid)
+      if (one.script !== script || one.stopping) return
       if (wide.length > 0) {
         await this.giveUp(
           one,

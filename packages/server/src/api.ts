@@ -2910,6 +2910,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         if (wait_seconds > 0 && (expect_reply === false || !deps.replies))
           throw new ActionError("wait_seconds requires an enabled reply inbox and expect_reply")
         const found = find(agent, machine)
+        deps.terminals?.requireWrite?.(found.address)
         const entry = agentEntry(found)
         const sender = deps.terminals?.sender ? deps.terminals.sender(from?.trim()) : from?.trim()
         const header = sender ? `Message from ${sender}:\n` : ""
@@ -3772,7 +3773,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         secret: optional(S.Boolean),
       }),
       run: async ({ name, key, value, secret }) => ({
-        entry: await (await bots.environment(name)).set(key, value, secret ?? true),
+        entry: await bots.setEnv(name, key, value, secret ?? true),
       }),
     }),
     action({

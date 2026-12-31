@@ -1,3 +1,4 @@
+import { rmSync } from "node:fs"
 import { adoptFolders } from "./former-name.ts"
 import { type BotPlace, personActions } from "@throne/chat-server"
 import { libraryActions } from "./library.ts"
@@ -49,7 +50,7 @@ import { Pipelines } from "./jobs/pipeline.ts"
 import { JobError, JobStore } from "./jobs/store.ts"
 import { serveJobUi } from "./jobs/ui.ts"
 import { jobWork } from "./jobs/work.ts"
-import { agentHome, agentMachine, isAgentMachine, workParams } from "./agent-machine.ts"
+import { agentHome, agentMachine, isAgentMachine, localWrite, workParams } from "./agent-machine.ts"
 import { AgentAsks } from "./agent-asks.ts"
 import { AskCloudDelivery, reachable } from "./ask-cloud-delivery.ts"
 import { AskDelivery } from "./ask-delivery.ts"
@@ -182,7 +183,15 @@ import { agentInstructions, forAgent, surfaceOf } from "./own-server.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { DevServers } from "./dev-servers.ts"
 import { botPrefixes, Chat } from "./chat.ts"
-import { asWorker, fromDoor, mayChangeAccess, People, type Person, whoAsks } from "./people.ts"
+import {
+  asWorker,
+  byHand,
+  fromDoor,
+  mayChangeAccess,
+  People,
+  type Person,
+  whoAsks,
+} from "./people.ts"
 import { guarded, refusedHere, socketPath, socketsHere } from "./people-routes.ts"
 import { Projects } from "./projects.ts"
 import { Apns, apnsTransport } from "./apns.ts"
@@ -381,7 +390,17 @@ async function staticFile(pathname: string): Promise<Response> {
   return new Response("the UI is not built", { status: 404 })
 }
 
+const canWriteLocal = () =>
+  byHand() &&
+  whoAsks().owner &&
+  !gatewayContext.getStore()?.principal &&
+  !overAssistant() &&
+  !actionContext.getStore()?.assistant
+const deniedLocalWrite = () =>
+  new ActionError("Only the owner can write to a local terminal on this machine.", 403)
 const coreCall = <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+  if (agentMachine && localWrite(method, params, canWriteLocal()))
+    return Promise.reject(deniedLocalWrite())
   const hc = fleet.client()
   return hc ? hc.call<T>(method, params) : Promise.reject(new Error("herdr-core is not connected"))
 }
@@ -918,6 +937,13 @@ const environmentOf = (bot: BotSpec): BotEnvironment | undefined => {
 
 const sessionMod = makeSessionMod(call)
 const bots = new Bots(store, {
+  canEnter: async (folder) =>
+    (
+      await call<{ code: number }>("machine.exec", {
+        argv: ["/bin/sh", "-c", 'cd "$1"', "check", folder],
+        timeout: 10,
+      })
+    ).code === 0,
   connected: () => fleet.client() !== undefined,
   fleet: () => fleet.snapshot(),
   made: (name) => people.worksFor("bot", name),
@@ -994,19 +1020,6 @@ const bots = new Bots(store, {
   tidyFolder: (bot: BotSpec) => removeStaleBrowserEntries(folderOf(bot)),
 })
 // Bots' names are read before anything asks for them (pins, nesting, bot tokens).
-if (agentMachine) {
-  const { adoptWorkFolders } = await import("./work-folders.ts")
-  // herdr-core outlives the server. Retire old local bots before a new
-  // session can start or any files they were using are copied.
-  for (let i = 0; i < 300 && !fleet.snapshot().connected; i++) await Bun.sleep(100)
-  const snapshot = fleet.snapshot()
-  if (!snapshot.connected) throw new Error("Cannot check the work account without herdr-core")
-  for (const terminal of snapshot.terminals) {
-    if (terminal.live && terminal.labels[botLabel] && !terminal.address.includes("/"))
-      await coreCall("terminal.kill", { terminal: terminal.address })
-  }
-  await adoptWorkFolders(store, stateDir())
-}
 await bots.load()
 // Bot liveness (alerts.ts): judged, alerted and heartbeaten only by the
 // runner lease's holder; every throne on the database reads the stored result.
@@ -1863,6 +1876,9 @@ const deps: ApiDeps = {
   provision: provisionSettings,
   projects: () => projectList.list(),
   terminals: {
+    requireWrite: (address) => {
+      if (agentMachine && !address.includes("/") && !canWriteLocal()) throw deniedLocalWrite()
+    },
     modPanes,
     // An agent's, a bot's or an assistant's word moves nobody to another.
     sign: async (text, address) => {
@@ -2018,7 +2034,11 @@ const placeOf = (address: string) => {
     ? { address: found.address, machine: machineOf(found.address) ?? null, cwd: found.cwd ?? null }
     : undefined
 }
-const actionContext = new AsyncLocalStorage<{ local: boolean; caller: string }>()
+const actionContext = new AsyncLocalStorage<{
+  local: boolean
+  caller: string
+  assistant?: boolean
+}>()
 const eventRuntime: EventRuntime = {
   db: store,
   gateway,
@@ -3190,7 +3210,7 @@ const managedLink = runsLoops
               }
           return fromDoor(named(who), () =>
             gatewayContext.run({ ...caller, signal }, () =>
-              actionContext.run({ local, caller: "owner" }, work),
+              actionContext.run({ local, caller: "owner", assistant: true }, work),
             ),
           )
         },
@@ -3212,13 +3232,14 @@ const appViews = [
     return page.text()
   }),
 ]
-const listen = (role: Role, hostname: string, listenPort: number) =>
-  Bun.serve<Socket>({
-    hostname,
-    port: listenPort,
+const listen = (role: Role, hostname: string, listenPort: number) => {
+  const unix = agentMachine && role !== "access" ? join(stateDir(), `${role}.sock`) : undefined
+  if (unix) rmSync(unix, { force: true })
+  const bound = Bun.serve<Socket>({
+    ...(unix ? { unix } : { hostname, port: listenPort, idleTimeout: 0 }),
     // The native transport owns idle streams and the three socket protocols.
-    idleTimeout: 0,
     async fetch(request, bunServer) {
+      if (unix) bunServer.timeout(request, 0)
       const url = new URL(request.url)
       const entry = await listenerEntry(request, url, role, {
         assetTokens,
@@ -3295,6 +3316,8 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
     },
   })
 
+  return unix ? { hostname, port: listenPort, stop: (force?: boolean) => bound.stop(force) } : bound
+}
 listeners = Context.get(
   await buildLayer(
     runtime,

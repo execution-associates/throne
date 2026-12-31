@@ -1,4 +1,4 @@
-import { agentLauncher, agentMachine } from "../agent-machine.ts"
+import { agentHome, agentMachine, agentWork, isAgentMachine, signalWork } from "../agent-machine.ts"
 import type { GatewayServer } from "@throne/protocol"
 import { discovery, eventError, eventParams, type EventFrame, type Upstream } from "./client.ts"
 import {
@@ -114,6 +114,7 @@ class Running {
     private secrets: ReadonlyArray<readonly [string, string]>,
     private changed: () => void,
     private stopMs: number,
+    private supervised = false,
   ) {
     void this.drain()
     void this.read()
@@ -316,6 +317,7 @@ class Running {
     })
   }
   private retiring = false
+  private retiringSignal = false
   /** Forgets request `id`; a retired process stops once its last request has. */
   private settle(id: number) {
     const had = this.pending.delete(id)
@@ -331,6 +333,15 @@ class Running {
     this.write({ jsonrpc: "2.0", method })
   }
   stop() {
+    if (this.supervised) {
+      if (this.dead || this.retiringSignal) return
+      this.retiringSignal = true
+      signalWork(this.proc.stdin, "SIGTERM")
+      const kill = setTimeout(() => signalWork(this.proc.stdin, "SIGKILL"), this.stopMs)
+      kill.unref()
+      void this.proc.exited.then(() => clearTimeout(kill))
+      return
+    }
     if (this.proc.exitCode !== null || this.proc.signalCode !== null) return
     try {
       this.proc.stdin.end()
@@ -439,13 +450,17 @@ export class StdioClient implements Upstream {
     if (!s.command) throw new Error("no command")
     const { plain, secret } = await this.environment()
     const secrets = Object.entries(secret)
-    const machine = s.host
-      ? await this.options.machine?.(s.host)
-      : agentMachine
-        ? { via: true, target: agentLauncher }
+    const supervised = !!agentMachine && (!s.host || isAgentMachine(s.host))
+    const machine = s.host && !supervised ? await this.options.machine?.(s.host) : undefined
+    if (s.host && !machine && !supervised) throw new Error("could not start the command")
+    const work = supervised
+      ? agentWork([s.command, ...(s.args ?? [])], s.cwd || agentHome, { ...plain, ...secret }, true)
+      : undefined
+    const launch = work
+      ? { argv: work.argv, preamble: work.start }
+      : machine
+        ? remoteLaunch(s, machine, { ...plain, ...secret })
         : undefined
-    if (s.host && !machine) throw new Error("could not start the command")
-    const launch = machine ? remoteLaunch(s, machine, { ...plain, ...secret }) : undefined
     const env: Record<string, string> = {}
     if (!launch)
       for (const name of inherited) {
@@ -458,6 +473,7 @@ export class StdioClient implements Upstream {
       let proc: Bun.Subprocess<"pipe", "pipe", "pipe">
       try {
         proc = Bun.spawn(argv, {
+          ...(supervised ? { env: {}, cwd: "/", detached: true } : {}),
           ...(launch
             ? {}
             : { cwd: s.cwd || process.env.HOME || "/", env: { ...env, ...plain, ...secret } }),
@@ -472,7 +488,13 @@ export class StdioClient implements Upstream {
             : "could not start the command",
         )
       }
-      const running = new Running(proc, secrets, this.changed, this.options.stopMs ?? 3000)
+      const running = new Running(
+        proc,
+        secrets,
+        this.changed,
+        this.options.stopMs ?? 3000,
+        supervised,
+      )
       this.processes.add(running)
       void running.exited.then(() => this.processes.delete(running))
       if (launch) {

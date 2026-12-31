@@ -18,39 +18,46 @@ export function workParams(
   return { ...params, on: machine }
 }
 
-// The installer grants exactly this invocation. The launcher clears the
-// environment before it evaluates the command, including on older installs.
+// The installer grants exactly this invocation and clears the service environment.
 export const agentLauncher = "/usr/bin/sudo -n -u agents -H /usr/local/bin/throne-as-agents"
 export const agentHome = "/home/agents"
 
-// The launcher is logged by sudo. Pass the command and values on the pipe,
-// preserving trailing newlines through shell command substitution. The work
-// user changes directory and owns the supervisor that watches for EOF.
-const receive = `
-read_value() {
-  IFS= read -r line || exit 1
-  value=$(printf %s "$line" | /usr/bin/base64 -d && printf .) || exit 1
-  value=\${value%.}
+// Only a person at the keyboard may write into a service-account terminal.
+export function localWrite(
+  method: string,
+  params: Record<string, unknown>,
+  person: boolean,
+  machine = agentMachine,
+) {
+  return (
+    !!machine &&
+    !person &&
+    [
+      "terminal.send",
+      "terminal.keys",
+      "terminal.interrupt",
+      "terminal.kill",
+      "terminal.rm",
+      "terminal.label",
+    ].includes(method) &&
+    !String(params.terminal ?? "").includes("/")
+  )
 }
-read_value
-cd "$value" || exit 1
-read_value
-set -- "$value"
-while true; do
-  read_value
-  [ -n "$value" ] || break
-  set -- "$@" "$value"
-done
-apply_env() {
-  shift
-  while [ "$#" -gt 0 ]; do
-    export "$1" || exit 1
-    shift
-  done
+
+// The launcher is logged by sudo. Pass the program and its environment on
+// the pipe. A line after startup is a signal or an MCP JSON-RPC object.
+export function agentWork(
+  argv: string[],
+  cwd: string,
+  env: Readonly<Record<string, string>>,
+  stdio = false,
+) {
+  return {
+    argv: [...agentLauncher.split(" "), "exec /usr/local/bin/throne supervise-work"],
+    cwd: "/",
+    start: JSON.stringify({ argv, cwd, env, stdio }) + "\n",
+  }
 }
-IFS= read -r start || exit 1
-apply_env "$@"
-`
 export function supervisedWork(
   supervisor: string,
   command: string,
@@ -58,19 +65,19 @@ export function supervisedWork(
   env: Readonly<Record<string, string>> = {},
   machine = agentMachine,
 ) {
-  if (!machine)
-    return {
-      argv: ["/bin/sh", "-c", "read -r start || exit 1\n" + supervisor, "throne", command],
-      cwd,
-      start: "start\n",
-    }
-  const entries = Object.entries(env)
-  if (entries.some(([key]) => !/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(key)))
-    throw new Error("Invalid work environment")
-  const fields = [cwd, command, ...entries.map(([key, value]) => `${key}=${value}`), ""]
+  if (machine) return agentWork(["/bin/sh", "-c", command], cwd, env)
   return {
-    argv: [...agentLauncher.split(" "), receive + supervisor],
-    cwd: "/",
-    start: fields.map((value) => Buffer.from(value).toString("base64") + "\n").join("") + "start\n",
+    argv: ["/bin/sh", "-c", "read -r start || exit 1\n" + supervisor, "throne", command],
+    cwd,
+    start: "start\n",
+  }
+}
+export function signalWork(stdin: Bun.FileSink, signal: "SIGTERM" | "SIGKILL") {
+  try {
+    stdin.write(signal + "\n")
+    void stdin.flush()
+    if (signal === "SIGKILL") stdin.end()
+  } catch {
+    /* Already gone. */
   }
 }

@@ -1,5 +1,6 @@
+import { join } from "node:path"
 import { expect, test } from "bun:test"
-import { agentLauncher, supervisedWork, workParams } from "../src/agent-machine.ts"
+import { agentLauncher, localWrite, supervisedWork, workParams } from "../src/agent-machine.ts"
 import { supervise } from "../src/commands.ts"
 
 test("only a split install redirects local work to the agents' core", () => {
@@ -25,7 +26,7 @@ test("the split launcher receives job values only through stdin and changes dire
   )
   expect(work.argv.slice(0, -1)).toEqual(agentLauncher.split(" "))
   expect(work.argv.join(" ")).not.toContain(value)
-  const child = Bun.spawn(["/bin/sh", "-c", work.argv.at(-1)!], {
+  const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/work-supervisor.ts")], {
     stdin: "pipe",
     stdout: "pipe",
     detached: true,
@@ -43,4 +44,20 @@ test("the split launcher receives job values only through stdin and changes dire
     cwd: "/here",
     start: "start\n",
   })
+})
+
+test("only the owner can write to local terminals on a split machine", () => {
+  for (const method of [
+    "terminal.send",
+    "terminal.keys",
+    "terminal.kill",
+    "terminal.interrupt",
+    "terminal.rm",
+    "terminal.label",
+  ]) {
+    expect(localWrite(method, { terminal: "t4" }, false, "home")).toBe(true)
+    expect(localWrite(method, { terminal: "home/t4" }, false, "home")).toBe(false)
+    expect(localWrite(method, { terminal: "t4" }, true, "home")).toBe(false)
+    expect(localWrite(method, { terminal: "t4" }, false, null)).toBe(false)
+  }
 })

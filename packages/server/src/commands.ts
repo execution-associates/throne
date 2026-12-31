@@ -1,4 +1,4 @@
-import { agentHome, agentMachine, supervisedWork } from "./agent-machine.ts"
+import { agentHome, agentMachine, signalWork, supervisedWork } from "./agent-machine.ts"
 import { homedir } from "node:os"
 import { isAbsolute } from "node:path"
 import type { Db } from "@throne/chat-server/pg"
@@ -124,7 +124,7 @@ class Run {
   }
   stop() {
     if (!this.proc || this.result) return
-    if (agentMachine) this.proc.stdin.end()
+    if (agentMachine) return signalWork(this.proc.stdin, "SIGKILL")
     // Pipelines and children may keep the output pipes open after the shell exits.
     try {
       process.kill(-this.proc.pid, "SIGKILL")
