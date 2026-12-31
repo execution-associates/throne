@@ -85,7 +85,7 @@ export const openLinks = async (
       name: host.name,
       ...(host.feedback ? { feedback: host.feedback } : {}),
       get people() {
-        return prove && link.sharing
+        return prove && link.people
           ? () => managePeople((action, args) => link.owner(action, args, prove))
           : undefined
       },
