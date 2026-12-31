@@ -87,6 +87,11 @@ const state = async (body?: object): Promise<State | undefined> => {
 // The stand-in: what GitHub would answer, from files made by the test.
 let listed: string[] = []
 let forged = ""
+/** When a release was listed (its dates and its files'), and when it was signed: days ago unless said. */
+const hourAgo = Date.now() - 3_600_000
+const daysAgo = Date.now() - 4 * 86_400_000
+const listedAt: Record<string, number> = {}
+const signedAt: Record<string, number> = {}
 /** Run once, while the updater waits for a release's herdr-core. */
 let during: (() => Promise<void>) | undefined
 Bun.serve({
@@ -96,13 +101,17 @@ Bun.serve({
     const path = new URL(request.url).pathname
     if (path === "/releases")
       return Response.json(
-        listed.map((version) => ({
-          tag_name: `v${version}`,
-          draft: false,
-          prerelease: false,
-          published_at: "2026-01-01T00:00:00Z",
-          body: "test",
-        })),
+        listed.map((version) => {
+          const at = new Date(listedAt[version] ?? daysAgo).toISOString()
+          return {
+            tag_name: `v${version}`,
+            draft: false,
+            prerelease: false,
+            published_at: at,
+            assets: [{ name: `throne-${version}-linux-x64.tar.gz`, updated_at: at }],
+            body: "test",
+          }
+        }),
       )
     const [, version, name] = path.match(/^\/v([\d.]+)\/([\w.-]+)$/) ?? []
     if (!version) return new Response("", { status: 404 })
@@ -119,7 +128,9 @@ Bun.serve({
     }
     if (name === "checksums.txt") return new Response(manifest)
     if (name === "checksums.txt.sigstore.json")
-      return new Response(`stand-in ${version === forged ? sha("another") : sha(manifest)}`)
+      return new Response(
+        `stand-in ${version === forged ? sha("another") : sha(manifest)} ${signedAt[version!] ?? daysAgo}`,
+      )
     return archives.includes(name!)
       ? new Response(Bun.file(`/root/releases/${name}`))
       : new Response("", { status: 404 })
@@ -317,6 +328,58 @@ assert.deepEqual(installed(), start)
 forged = ""
 console.log("a release whose signature is wrong changed nothing")
 
+// Listed as old, signed an hour ago: an old release whose files were replaced.
+// Its program leaves a mark wherever it runs.
+const [trap, mark] = ["13.99.7", "/root/young-release-ran"]
+const updatesStored = () =>
+  JSON.parse(sql("SELECT value FROM kv WHERE key = 'throne_release_updates'")) as {
+    day?: string
+    pending?: unknown
+    busy: boolean
+    enabled: boolean
+    failedVersions?: string[]
+    automaticVersion?: string
+  }
+/** As the next day finds it: nothing tried yet today. */
+const nextDay = () =>
+  sql("UPDATE kv SET value = (value::jsonb - 'day')::text WHERE key = 'throne_release_updates'")
+const automatically = () =>
+  state({
+    action: "save",
+    enabled: true,
+    time: new Date(Date.now() - 60_000).toISOString().slice(11, 16),
+    zone: "UTC",
+    days: [0, 1, 2, 3, 4, 5, 6],
+  })
+signedAt[trap] = hourAgo
+listed = [trap]
+await state({ action: "check" })
+await automatically()
+await wait(
+  "the refusal of a release signed too recently",
+  async () => !!(await state())?.result?.includes("signed too recently"),
+  200,
+)
+now = await finished()
+assert.equal(now.current, first.current)
+assert(!existsSync(mark), "a release signed an hour ago ran as root")
+assert.deepEqual(installed(), start)
+assert(!existsSync(journal))
+console.log("listed as old but signed an hour ago: not installed, and nothing of it ran")
+const stored = updatesStored()
+assert.equal(stored.automaticVersion, trap)
+assert(stored.enabled && !stored.busy && !stored.pending)
+assert(!stored.failedVersions?.includes(trap), "it is held against for good")
+assert.equal(stored.day, new Date().toISOString().slice(0, 10))
+console.log("it is not held against: only today's turn is used, the next day's may try again")
+// The mark does show a run: by hand the same release is started, and refused.
+await manual(trap)
+now = await finished()
+assert(existsSync(mark), "the trap leaves no mark, so it proved nothing")
+assert(now.failed && now.result?.includes("can't update"), now.result ?? "")
+assert.deepEqual(installed(), start)
+console.log("pressed by hand the same release did run, so the mark would have shown it")
+
 await wait("the agents machine", home)
 asThrone("run", "--bg", "--no-parent", "--on", "home", "--cwd", "/home/agents", "--", "/bin/cat")
 await wait("its terminal", () => catPids() !== "")
@@ -354,10 +417,12 @@ during = async () => {
   run_ = (await api(`jobs/${busy}/runs`, {})).run.id
   await wait("the job to run", async () => (await api(`runs/${run_}`)).run.status === "running", 60)
 }
-listed = ["14.0.0", good]
+listedAt[later] = signedAt[later] = hourAgo
+listed = ["14.0.0", later, good]
+// The check first: with today's turn given back, the release looked up last would be tried.
 await state({ action: "check" })
-const at = new Date(Date.now() - 60_000).toISOString().slice(11, 16)
-await state({ action: "save", enabled: true, time: at, zone: "UTC", days: [0, 1, 2, 3, 4, 5, 6] })
+nextDay()
+await automatically()
 await wait(
   "the switch to wait for the job",
   async () => !!(await state())?.result?.includes("Waiting for agents and jobs"),
@@ -376,6 +441,7 @@ assert.notDeepEqual(installed(), start)
 assert.equal(catPids(), terminal, "the agents' terminal ended")
 assert(!now.result?.includes("not connected"), now.result ?? "")
 console.log("the schedule updated", first.current, "to", good, "and left the major")
+console.log("the one listed an hour ago was passed over for the one listed four days ago")
 assert(coreVersion().includes("0.1.22"), coreVersion())
 console.log("herdr-core went from 0.1.21 to 0.1.22 and the agents' program went on")
 
@@ -461,6 +527,7 @@ console.log("their stopped core restart held nothing and was ended")
 run("rm", `${theirs}/herdr-core`)
 await wait("the agents machine again", home)
 console.log("a broken core of the agents' own left the release in place, with a warning")
+console.log("a press on Update installed the release listed and signed an hour ago")
 
 // The stand-in would keep this running.
 process.exit(0)
