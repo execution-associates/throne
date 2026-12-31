@@ -107,6 +107,17 @@ export type ModelView = Pick<ModelSpec, "id" | "context" | "efforts" | "aliases"
   /** Whose thoughts it can read: those of this name at this address alone. */
   readonly wrote?: string
 }
+/** A script may use the effort scale of another harness. Save the level this model actually takes. */
+export function effortFor(model: ModelView | undefined, effort: string): string | undefined {
+  if (!effort || model?.efforts?.includes(effort)) return effort
+  if (model && !model.account && /^(minimal|low|medium|high|xhigh|max)$/.test(effort))
+    return reasoningEffort(
+      { thinking: { type: "adaptive" }, output_config: { effort } },
+      { id: model.id, reasoningEfforts: model.efforts },
+    )
+  return undefined
+}
+
 export interface ModelCall {
   readonly id: string
   readonly agent: string
@@ -310,14 +321,7 @@ async function askBinding(
     { id: spec.id, reasoning: true },
     signature,
   )
-  const effort = !call.effort
-    ? undefined
-    : spec.efforts?.includes(call.effort)
-      ? call.effort
-      : reasoningEffort(
-          { thinking: { type: "adaptive" }, output_config: { effort: call.effort } },
-          { id: spec.id, reasoningEfforts: spec.efforts },
-        )
+  const effort = effortFor(spec, call.effort) || undefined
   const body: Json = {
     ...spec.request,
     messages,
