@@ -28,12 +28,7 @@ export const programsNeedMachine =
   "An MCP server that is a program started over stdio needs a machine of your own to run on. In the cloud, connect one that is reached at an https address."
 const note = " This throne is in the cloud: a server is reached at a public https address."
 /** Of skills there are only the ones that connected servers offer: a folder of them needs a disk. */
-const onMachine = new Set([
-  "list_gateway_skills",
-  "set_gateway_skill_roots",
-  // Where events may be sent out to, and who asks how often, is the deployment's to say here.
-  "set_mcp_event_policy",
-])
+const onMachine = new Set(["list_gateway_skills", "set_gateway_skill_roots"])
 
 /** How often a server that can only be asked is asked for its events. */
 const pollMs = 60_000
@@ -128,7 +123,10 @@ export function cloudApps(deps: AppsDeps): AppsPart {
     events,
     actions: [
       ...gatewayActions(gateway),
-      ...[...policyActions(events), ...managedActions(events)].map((one) =>
+      ...[
+        ...policyActions(events, { callbackOrigin: site, pollFloorMs: pollMs }),
+        ...managedActions(events),
+      ].map((one) =>
         one.method === "GET"
           ? one
           : { ...one, run: (args: never) => deps.changing(async () => one.run(args)) },

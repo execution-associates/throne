@@ -1,4 +1,4 @@
-// A machine's secrets: changed by the person at their own page alone, and never in an answer that a
+// A machine's secrets: changed on the page and through MCP, and never in an answer that a
 // model reads but where it was asked for.
 import { expect, test } from "bun:test"
 import { as, base, printed, start, stop, useMachines } from "./running.ts"
@@ -37,7 +37,7 @@ test("the person adds, changes and deletes a secret, whose value no list has", a
   expect((await read(true)).body.value).toBe(value)
 }, 60_000)
 
-test("nobody else changes one: not a token, a tool, a job, a page or another site", async () => {
+test("the local MCP tools can change a secret, while HTTP writes need the signed-in page", async () => {
   const change = JSON.stringify({ name: "REEF_KEY", value: "stolen" })
   const tried = async (who: typeof ann, headers: Record<string, string>, path = "/api/secrets") =>
     (
@@ -76,18 +76,15 @@ test("nobody else changes one: not a token, a tool, a job, a page or another sit
     const { result } = await who.rpc("tools/list", {})
     const tools = result.tools.map((one: { name: string }) => one.name)
     expect(tools).toContain("list_secrets")
-    for (const not of [
-      "set_secret",
-      "remove_secret",
-      "import_secrets",
-      "link_vault",
-      "unmask_secret",
-    ])
+    for (const not of ["import_secrets", "link_vault", "unmask_secret"])
       expect(tools).not.toContain(not)
     expect(
-      (await who.rpc("tools/call", { name: "set_secret", arguments: { name: "A", value: "bbbb" } }))
-        .error,
-    ).toBeDefined()
+      (await who.tool("set_secret", { name: "TEMP_KEY", value: "temporary-test-key" })).isError,
+    ).toBe(false)
+    expect((await who.tool("read_secret", { name: "TEMP_KEY", reveal: true })).text).toContain(
+      "temporary-test-key",
+    )
+    expect((await who.tool("remove_secret", { name: "TEMP_KEY" })).isError).toBe(false)
   }
   expect(
     (await ann.ask("POST", "/api/secrets/read", { name: "REEF_KEY", reveal: true })).body.value,

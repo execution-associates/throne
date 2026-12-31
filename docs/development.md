@@ -99,8 +99,10 @@ granted to each caller.
     Every word that becomes a line of a conversation passes there (`say`, `turns.ts`), and what only looks
     like a mark loses its bracket, in whatever letters or behind whatever kind of line end.
     `test/doors.test.ts` lists what each action does with words: a new action fails there until it is decided.
-    What answers for the person, or allows something, is offered to no assistant, agent or bot (`personal`,
-    `agents.ts`), which the same list holds.
+    A connected MCP client can use everything in this Throne, secrets included. Its `/mcp` serves
+    the local tools for the features the cloud machine runs. The link browser journey compares the
+    catalogues (`cloud/test/compare-mcp.ts`). The machine's own agents and bots have their own tool
+    lists (`agents/tools.ts`) and cannot answer requests for permission.
     It connects itself to a service without an app by throne's own tools: a push source to hear by, and a
     job's script with `fetch` and a secret to send by (`test/integration.test.ts`).
   - `box/`: a job's `Command` runs in a container of its run's own (Cloudflare Containers, scheduling
@@ -209,7 +211,7 @@ granted to each caller.
     where a part says when it is next due.
   - The site gives `Door` the address of `machineUrl` for whoever it signed in,
     with `person: true` only for a person known by their own sign-in's cookie:
-    that alone may change a secret. Of a caller it does not know it hands on
+    the HTTP API requires that for a secret change. Of a caller it does not know it hands on
     what `openUrl` answers: webhooks, connected servers' events and the files
     of a page's frame, whose addresses name the machine and carry its mark, so
     that one no machine gave out wakes none. The Worker needs `SITE`, the

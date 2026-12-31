@@ -398,7 +398,7 @@ test("a server that means harm reaches neither the machine, its secrets nor anot
   expect(sent.isError).toBe(true)
   // Its tools are its own: one that is called as one of throne's is not that.
   const { result } = await ann.rpc("tools/list", {})
-  expect(result.tools.map((one: any) => one.name)).not.toContain("set_secret")
+  expect(result.tools.filter((one: any) => one.name === "set_secret")).toHaveLength(1)
 
   // What it answers with is looked through, and it is told no secret of another server's.
   let told = ""

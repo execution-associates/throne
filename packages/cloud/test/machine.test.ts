@@ -12,8 +12,12 @@ test("throne's own tools make, change and find a doc, and the page's address rea
   expect(names).toContain("create_doc")
   expect(names).toContain("ask_user")
   expect(names).toContain("search_log")
-  // The secrets' values are for the machine itself, never a caller from elsewhere.
-  expect(names).not.toContain("set_secret")
+  expect(names).toContain("set_secret")
+  expect(
+    (await ann.tool("update_settings", { section: "agents", change: { kind: "scratch" } })).isError,
+  ).toBe(false)
+  expect((await ann.tool("get_theme_schema")).isError).toBe(false)
+  expect((await ann.tool("notify", { message: "Ready" })).isError).toBe(false)
 
   const made = JSON.parse(
     (await ann.tool("create_doc", { title: "Reef", text: "# Reef\n\nTwo moorings." })).text,

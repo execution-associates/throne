@@ -948,9 +948,7 @@ export const letAssistantIn = async (host: Host, request: string) => {
       "page",
       title(`Let ${asking.name} into your cloud machine?`),
       words(back),
-      words(
-        "It can use what is there: your docs, files, agents, jobs, connected apps and secrets. It can't answer what waits for you, or allow what an agent asks you for. You may be asked for your passkey first.",
-      ),
+      words("It can use everything in this Throne, your secrets included."),
       wrong,
       // Whoever went to the passkey is back at the very same page, or gave it up there: which of the
       // two it can't tell.

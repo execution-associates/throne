@@ -7,8 +7,13 @@ import { chat, make, plays, say } from "./bot.ts"
 import { type ModelRequest, requests, textOf, vars } from "./outside.ts"
 import { as, base, change, cut, onDisk, start, useMachines } from "./running.ts"
 
-/** What answers for the person or allows something, with the tool that it would be: nobody else is offered it. */
+/** What answers for the person or allows something, with the tool that it would be: only the page and connected assistants may use these. */
 const persons: Record<string, string> = {
+  "POST answer": "answer_question",
+  "POST answers": "answer_questions",
+  "POST settings": "update_settings",
+  "POST terminals/:address/queue": "queue_message",
+  "DELETE terminals/:address/queue/:id": "unqueue_message",
   "POST permission": "answer_permission",
   "POST dialog-key": "press_dialog_key",
   "PUT agents/allowed-tools": "set_allowed_tools",
@@ -22,7 +27,7 @@ const persons: Record<string, string> = {
   "POST chat/asks/:ask/drop": "chat_ask_drop",
   "POST chat/asks/:ask/reopen": "chat_ask_reopen",
   "PUT secrets": "set_secret",
-  "DELETE secrets/:name": "delete_secret",
+  "DELETE secrets/:name": "remove_secret",
 }
 /**
  * What each action that isn't a read does of this. `says`: its words come before a bot or an agent as a
@@ -43,7 +48,7 @@ const decided: Record<"says" | "file" | "person" | "none", string> = {
     POST terminals/:address/keys;POST gateway/servers/:id/tools/:tool;
     POST gateway/servers/:id/resources/read;POST gateway/servers/:id/prompts/:prompt`,
   person: Object.keys(persons).join(";"),
-  none: `DELETE jobs/:job;POST jobs/:job/restart;POST runs/:run/cancel;DELETE triggers/:trigger;
+  none: `POST decide;POST notify;DELETE jobs/:job;POST jobs/:job/restart;POST runs/:run/cancel;DELETE triggers/:trigger;
     POST triggers/:trigger/rotate;POST pipelines/:pipeline/hold;POST pipelines/:pipeline/release;
     POST pipelines/:pipeline/watch;POST job-alerts;DELETE job-alerts/:rule;DELETE log/entries;
     PUT calendar;POST secrets/read;DELETE docs/:id;POST docs/:id/archive;POST docs/:id/unarchive;
@@ -130,20 +135,22 @@ test("every action that the machine offers is decided", async () => {
   expect(known.filter((one) => !changing.includes(one))).toEqual([])
 }, 60_000)
 
-test("what answers for the person is offered to nobody else, and refused to who asks for it all the same", async () => {
+test("only connected assistants can answer over MCP, never a cloud agent or bot", async () => {
   await make(ann, "clerk")
   await until(async () => (await fleet(ann)).some((one) => one.labels["throne.bot"] === "clerk"))
   const names = (await program.rpc("tools/list", {})).result.tools.map((one: any) => one.name)
-  // Whatever is called so answers, allows or keeps for the person, also what comes to be one day.
-  const like = /^(?:answer|allow|approve|press)_|_(?:answer|drop|reopen|allowed_tools)$/
-  expect(names.filter((one: string) => like.test(one) && !one.startsWith("get_"))).toEqual([])
-  for (const tool of Object.values(persons)) {
-    expect(names).not.toContain(tool)
-    const { error, result } = await program.rpc("tools/call", { name: tool, arguments: {} })
-    expect(error ?? result.isError).toBeTruthy()
-  }
+  const tried = [
+    ...Object.values(persons),
+    "inbox_answer",
+    "inbox_drop",
+    "inbox_reopen",
+    "agent_ask_answer",
+    "set_agent_defaults",
+    "call_gateway_tool",
+  ]
+  for (const name of [...tried, "inbox", "add_push_device", "chat_push_subscribe"])
+    expect(names).toContain(name)
   // Agents and bots are told that there is no such tool, and find none.
-  const tried = Object.values(persons)
   let told: string[] = []
   const tries = (word: string) =>
     plays(

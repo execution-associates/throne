@@ -6,11 +6,12 @@ import { DurableObject } from "cloudflare:workers"
 import type { Db } from "@throne/chat-server/pg"
 import { cloudUpdates } from "@throne/protocol"
 import type { ThroneAction } from "../../server/src/actions.ts"
-import { actionTools } from "../../server/src/actions.ts"
-import { agentAskTools, serveAgentAsks } from "../../server/src/agent-asks-http.ts"
+import { actionTools, chatTools } from "../../server/src/actions.ts"
+import { inboxTools } from "../../server/src/inbox-tools.ts"
+import { agentAskTools, inboxAskTools, serveAgentAsks } from "../../server/src/agent-asks-http.ts"
 import { calendarActions } from "../../server/src/api-calendar.ts"
 import { docActions } from "../../server/src/api-docs.ts"
-import { refusedOffLocal, toolsFor } from "../../server/src/api-server-settings.ts"
+import { refusedOffLocal } from "../../server/src/api-server-settings.ts"
 import { readCalendar, writeCalendar } from "../../server/src/calendar.ts"
 import { ownerAccess } from "../../server/src/doc-access.ts"
 import { type DocSocketData, DocSockets } from "../../server/src/docs-socket.ts"
@@ -115,10 +116,16 @@ export class Machine extends DurableObject<Env> {
       agents.moved()
     }
     const jobs = this.jobs!
+    const chat = this.parts.bots.serve
     const tools = secrets.hidden([
-      ...toolsFor("access", actionTools(agents.offered(actions))),
-      ...agentAskTools(asks, () => ({ address: "", title: "claude.ai" })).map((tool) =>
-        /^(get|list)_/.test(tool.name)
+      ...actionTools(agents.able(actions)),
+      ...[
+        ...agentAskTools(asks, () => ({ address: "", title: "An MCP client" })),
+        ...inboxTools({ items: this.parts.inbox, asks: asks.asks, chat }),
+        ...inboxAskTools(asks),
+        ...chatTools(chat),
+      ].map((tool) =>
+        /^(get|list)_|^inbox$|_(list|get)$/.test(tool.name)
           ? tool
           : {
               ...tool,

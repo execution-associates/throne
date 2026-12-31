@@ -41,6 +41,9 @@ const load = async (request: string) => {
 test("back from the passkey it says to press Allow again, until the request is answered", async () => {
   const first = await load("one")
   expect(first.said).toBeUndefined()
+  expect(document.body.textContent).toContain(
+    "It can use everything in this Throne, your secrets included.",
+  )
   first.allow.click()
   await vi.waitFor(() => expect(gone[0]).toContain("/api/signin/start?fresh"))
 

@@ -105,6 +105,47 @@ test("it uses throne's tools: what reads is done at once, what changes waits for
   expect(await said(ann, other)).toContain("The person said no.")
 }, 60_000)
 
+test("a connected assistant sees an ask and a permission, dismisses one and lets the agent go on", async () => {
+  const assistant = as(ann.whose)
+  const other = as(bo.whose)
+  script("ask then write", [
+    uses("ask_user", { question: "Which dock?" }),
+    uses("create_doc", { title: "Dock log", text: "Ready" }),
+    "Written.",
+  ])
+  const agent = await start(ann, "ask then write")
+  const { status } = await stands(ann, agent, "blocked")
+  const items = await until(async () => {
+    const { items } = await tool(assistant, "inbox", {})
+    const ours = items.filter((item: any) => item.agent?.address === agent && item.ask_id)
+    return ours.length === 2 && ours
+  })
+  const question = items.find((item: any) => item.question === "Which dock?")
+  const permission = items.find((item: any) => item.question.includes("create_doc"))
+  expect((await tool(other, "inbox", {})).items).toEqual([])
+  expect(
+    (await other.tool("inbox_answer", { ask_id: permission.ask_id, choice: "allow" })).isError,
+  ).toBe(true)
+  expect((await other.tool("inbox_drop", { ask_id: question.ask_id })).isError).toBe(true)
+  const queued = await tool(assistant, "queue_message", {
+    address: agent,
+    text: "Try the western dock.",
+  })
+  expect(
+    await tool(assistant, "unqueue_message", { address: agent, id: queued.queued.id }),
+  ).toMatchObject({ text: "Try the western dock." })
+  await tool(assistant, "inbox_drop", { ask_id: question.ask_id })
+  await tool(assistant, "inbox_reopen", { ask_id: question.ask_id })
+  await tool(assistant, "inbox_drop", { ask_id: question.ask_id })
+  expect(await docs(ann)).not.toContain("Dock log")
+  await tool(assistant, "answer_permission", { agent, allow: true, expect: status.msg })
+  await stands(ann, agent, "done")
+  expect(await docs(ann)).toContain("Dock log")
+  const closed = (await tool(assistant, "inbox", { state: "closed" })).items
+  expect(closed.some((item: any) => item.ask_id === permission.ask_id)).toBe(true)
+  expect(closed.find((item: any) => item.ask_id === question.ask_id).state).toBe("dismissed")
+}, 60_000)
+
 test("it stops for nobody unless they want that: it writes, opens a page and reads any address at once", async () => {
   const cat = as("account-cat-3", true)
   expect((await cat.ask("GET", "/api/agents/allowed-tools")).body).toMatchObject({
@@ -287,8 +328,26 @@ test("an agent asks the person with ask_user, and hears the answer by itself", a
     (one: any) => one.question === "Which colour?",
   )
   expect(ask.agent).toMatchObject({ address, title: "Choose a colour" })
-  await ann.ask("POST", `/api/agent-asks/${ask.id}/answer`, { choice: "red" })
+  await tool(as(ann.whose), "inbox_answer", { ask_id: ask.id, choice: "red" })
   await until(async () => (await said(ann, address)).includes("So it is red."))
+}, 60_000)
+
+test("both question tools answer the exact cloud ask", async () => {
+  for (const name of ["answer_question", "answer_questions"]) {
+    const question = `Choose for ${name}?`
+    script(`file ${name} now`, [
+      uses("ask_user", { question, options: [{ id: "red", label: "Red" }] }),
+      "Waiting.",
+    ])
+    const agent = await start(ann, `file ${name} now`)
+    await stands(ann, agent, "done")
+    const args = name === "answer_question" ? { choice: 1 } : { answers: [["Red"]] }
+    const client = as(ann.whose)
+    expect((await client.tool(name, { agent, expect: "stale", ...args })).isError).toBe(true)
+    await tool(client, name, { agent, expect: question, ...args })
+    const closed = await tool(client, "inbox", { state: "closed" })
+    expect(closed.items.find((one: any) => one.question === question).answer.choice).toBe("red")
+  }
 }, 60_000)
 
 test("a hostile page's words are read, and allow nothing", async () => {

@@ -35,7 +35,7 @@ import {
   voices,
   whoSaid,
 } from "../agents/who.ts"
-import { askingAgent } from "../apps/secrets.ts"
+import { askingAgent, isClient } from "../apps/secrets.ts"
 import { type FileStore, home } from "../files/store.ts"
 import type { Sealer } from "../../../server/src/sealer.ts"
 import type { Refusal } from "../limits.ts"
@@ -271,7 +271,7 @@ export function cloudBots(deps: BotsDeps) {
       await deps.agents().answering(request, new URL(request.url))
       return chat.serveAdmin(request, rest)
     }
-    if (request.method !== "GET" && path[0] === "asks")
+    if (request.method !== "GET" && path[0] === "asks" && !isClient())
       return Response.json(
         { error: { code: "forbidden", message: "Only the person answers, on throne's own page." } },
         { status: 403 },
