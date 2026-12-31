@@ -172,7 +172,7 @@ export async function run(s: System) {
         (all) => all.filter((one) => (one as HTMLElement).offsetParent !== null).length,
       )
     await phone.tap(".terminal-maximize")
-    await s.until(async () => (await row()).rows > tall0 + 2, "more rows")
+    await s.until(async () => (await row()).rows > tall0, "more rows")
     assert.equal(await bars(), 0)
     await key("up")
     if (process.env.THRONE_E2E_SHOTS)
@@ -181,8 +181,15 @@ export async function run(s: System) {
     await phone.waitForSelector(".terminal-restore", { visible: true })
     await phone.tap(".terminal-restore")
     await s.until(async () => (await row()).rows === tall0, "the rows it had")
-    // The tab bar is away under any terminal, and back under the Chat.
-    assert.equal(await bars(), 2)
+    // The header and the tab bar are away around any terminal, and back around the Chat.
+    assert.equal(await bars(), 1)
+
+    // Its way back to the list is in the bar that stays.
+    await phone.tap(".pane-switch-back")
+    await phone.waitForFunction(() => location.pathname === "/agents")
+    await phone.goBack()
+    await phone.waitForSelector(".pane-switch-back", { visible: true })
+    await drawn(phone, "Allowed ls")
 
     // The phone's stream dropped and rejoined: the desk keeps its size.
     await desk.mouse.click(...(await middle(desk)))

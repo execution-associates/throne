@@ -1593,13 +1593,13 @@ select.caret {
     translate: none;
   }
 }
-/* A phone's terminal has the footer's room; with the page to itself, only its keys stay with it
-   (agent/Pane.ts). */
+/* A phone's terminal has the header's and the footer's room; with the page to itself, only its keys
+   stay with it (agent/Pane.ts). */
 .app:has(.terminal-shown) :is(.tabbar, .usage-strip),
-.view:has(.terminal-full) > .bar {
+.view:has(.terminal-shown) > .bar {
   display: none;
 }
-.main-stage:has(.terminal-full) > .notice-region {
+.main-stage:has(.terminal-shown) > .notice-region {
   top: 3.5rem;
 }
 /* The tab bar kept it clear of an iPhone's home indicator. */

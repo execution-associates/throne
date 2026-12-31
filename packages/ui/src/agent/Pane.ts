@@ -29,6 +29,7 @@ import { FilesFace } from "../files/FilesFace.ts"
 import { touchKeyboard } from "../domain/sendKey.ts"
 import { Icon, type IconName } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
+import { agentsRoute, botsRoute, href } from "../routes.ts"
 import { type AppModel, shownWorld } from "../model.ts"
 import { AskCard } from "../now/Cards.ts"
 import { Badge } from "../ui/Badge.ts"
@@ -322,7 +323,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
   const size = Math.round((pane?.size ?? paneShare.initial) * 1000) / 10
   const dragging = model.drag?.id === page
   const kidOf = (tab: string) => kids.find((kid) => kid.address === addressOf(tab))
-  // A phone's terminal, the agent's own or a tab's, has no footer under it, and can have the page to itself (app.css hides the rest).
+  // A phone's terminal, the agent's own or a tab's, has no header or footer around it, and can have the page to itself (app.css hides the rest).
   const terminalShown =
     phone &&
     touchKeyboard() &&
@@ -372,6 +373,16 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
           )
           .attr("aria-label", "Agent and its tabs")
           .children(
+            // The header is away while a terminal shows, so its way back is here.
+            terminalShown &&
+              h.a
+                .key("back")
+                .class(
+                  "pane-switch-back grid size-control flex-none place-items-center rounded-control text-muted hover:bg-hover hover:text-strong",
+                )
+                .attr("href", href(page.startsWith("bot:") ? botsRoute : agentsRoute))
+                .attr("aria-label", page.startsWith("bot:") ? "Bots" : "Agents")
+                .children(Icon(h, "left")),
             // The tabs scroll on their own; + stays put at the right.
             h.div
               .class(
