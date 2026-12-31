@@ -300,6 +300,16 @@ test("Chrome gives it no site by itself, and each that the person lists by name"
   expect(await Bun.file(join(out, "background.js")).text()).not.toContain(played)
   // Only what it needs: no list of what is open in the tabs. The store takes no key.
   expect(manifest.permissions).not.toContain("tabs")
+  expect(manifest.permissions).toEqual([
+    "activeTab",
+    "scripting",
+    "storage",
+    "tabGroups",
+    "webRequest",
+    "sidePanel",
+  ])
+  expect(manifest.side_panel.default_path).toBe("panel.html")
+  expect(manifest.web_accessible_resources).toBeUndefined()
   expect(manifest.key).toBeString()
   await extension(out, ["https://throne.example"], {
     store: true,
