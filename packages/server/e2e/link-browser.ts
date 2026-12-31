@@ -210,6 +210,7 @@ export async function openInBrowser(
   more: (request: Request, url: URL) => Promise<Response | undefined> = async () => undefined,
   /** The one other origin that the site lets its page frame. */
   frames: () => string = () => "'none'",
+  adding = false,
 ) {
   const { relay, known, allowed, closed, out, feedback, site } = siteFor(more, frames)
   const mistakes: string[] = []
@@ -228,9 +229,20 @@ export async function openInBrowser(
   known.push(await register(page, "ada"))
 
   // In the browser: this one may use the relay, and a machine is connected with its code.
-  await page.goto(`${site}/open/`)
-  await shows(page, "Signed in as ada@example.test")
-  await press(page, "Use throne in this browser")
+  if (adding) {
+    await page.goto(`${site}/open/?add=1`)
+    await page.waitForSelector("#code")
+    await page.type("#code", "wrong")
+    await press(page, "Connect")
+    await shows(page, "No machine is waiting with that code")
+    await press(page, "Back to Machines")
+    await page.waitForFunction(() => location.pathname === "/machines")
+    await page.goto(`${site}/open/?add=1`)
+  } else {
+    await page.goto(`${site}/open/`)
+    await shows(page, "Signed in as ada@example.test")
+    await press(page, "Use throne in this browser")
+  }
   await shows(page, `throne join ${site}`)
   const joining = shell(s, "join", site)
   joining.type("yes")
@@ -246,12 +258,24 @@ export async function openInBrowser(
   assert.match(joining.said(), /A browser that calls itself "Chrome on Linux"/)
   assert.ok(joining.said().includes(six.join("  ")), "both screens show the same six words")
   await press(page, "They match")
+  if (adding) {
+    await shows(page, "Now confirm in the terminal")
+    await shows(page, "Type y and press Enter")
+    assert.deepEqual(await words(page), six)
+  }
   joining.type("y")
   await press(page, "Show your passkey")
   assert.equal(await joining.ended, 0, joining.said())
 
   // And opened, by the same tap.
   await isOpen(page)
+  if (adding) {
+    assert.equal(new URL(page.url()).search, "")
+    assert.match(
+      await page.evaluate(() => sessionStorage.getItem("throne-open-machine") ?? ""),
+      /^m_/,
+    )
+  }
   assert.equal(own.taps(), 1, "one tap lets a new browser in and opens it")
   /** One of throne's own pages, by the address it has there. */
   const go = (hash: string) => page.evaluate((to) => void (location.hash = to), hash)

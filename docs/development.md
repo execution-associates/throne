@@ -2334,6 +2334,7 @@ on` leaves only that one.
   leave` and a new `throne join`, so a site can tell that it knows the machine
   already. The number itself is not sent, and two sites cannot compare theirs.
   Nothing is let in by it.
+- **Adding a machine** (`/open/?add=1`). The browser signs in if needed, then asks for the terminal code even when a cloud machine is available. Back returns to `/machines`. After pairing, the new machine opens in front.
 - **Pairing** (`throne join <site>`, `managed/pairing.ts`) is decided at the
   machine's own shell. The code it shows is 128 bits of a hash of the machine's
   key and 32 random bytes. It is the handshake's pre-shared key
