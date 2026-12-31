@@ -474,6 +474,8 @@ export interface GateDeps {
  */
 export class PushGate {
   private readonly waiting = new Map<string, ReturnType<typeof setTimeout>>()
+  /** Those whose time has come, until they are told or held again: written down still, with no timer. */
+  private readonly telling = new Set<string>()
   private sweeping: Promise<void> | undefined
 
   constructor(private readonly deps: GateDeps) {}
@@ -508,6 +510,7 @@ export class PushGate {
       notice.tag,
       setTimeout(() => {
         this.waiting.delete(notice.tag)
+        this.telling.add(notice.tag)
         void (async () => {
           // Their quiet hours hold it; it is told as they end, if it still waits.
           const now = Date.now()
@@ -519,16 +522,21 @@ export class PushGate {
             await this.deps.held?.change((all) => void delete all[notice.tag])
             await this.send(kind, notice)
           }
-        })().catch(() => undefined)
+        })()
+          .catch(() => undefined)
+          .finally(() => this.telling.delete(notice.tag))
       }, wait),
     )
   }
 
   /** Waits again for what was held before a restart, or by the throne that ran the loops before. */
   async resume(): Promise<void> {
+    // One that is told while this reads was seen to already, whatever is read of it.
+    const mine = new Set([...this.waiting.keys(), ...this.telling])
     const held = (await this.deps.held?.change((all) => Object.values(all))) ?? []
     for (const { kind, notice, at } of held)
-      if (!this.waiting.has(notice.tag)) this.later(kind, notice, Math.max(0, at - Date.now()))
+      if (!mine.has(notice.tag) && !this.waiting.has(notice.tag) && !this.telling.has(notice.tag))
+        this.later(kind, notice, Math.max(0, at - Date.now()))
   }
 
   /** Lets go of its timers: what is held stays written down. */

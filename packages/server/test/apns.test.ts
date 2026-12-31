@@ -463,3 +463,31 @@ test("a notice that quiet hours hold is told after a restart", async () => {
   expect(told).toEqual(["ask:a1"])
   expect(await sentTags<Held>(db, "push_held").change((all) => Object.keys(all))).toEqual([])
 })
+
+test("a held notice whose time has come is told once, though what is held is taken up again just then", async () => {
+  const notice = { title: "t", body: "b", tag: "ask:a1", url: "/" }
+  const all: Record<string, Held> = { "ask:a1": { kind: "agent_question", notice, at: 0 } }
+  const told: string[] = []
+  const come = Promise.withResolvers<void>()
+  const go = Promise.withResolvers<void>()
+  const gate = new PushGate({
+    inbox: () => [{ kind: "ask", ask: { id: "a1" }, at: 0 } as never],
+    send: async (_kind, one) => told.push(one.tag),
+    close: async () => 0,
+    sent: { change: async (work) => work({}) },
+    held: { change: async (work) => work(all) },
+    settleMs: 1,
+    tellAt: async (_tag, now) => {
+      come.resolve()
+      await go.promise
+      return now
+    },
+  })
+  await gate.resume()
+  await come.promise
+  await gate.resume()
+  go.resolve()
+  await Bun.sleep(100)
+  expect(told).toEqual(["ask:a1"])
+  expect(all).toEqual({})
+})
