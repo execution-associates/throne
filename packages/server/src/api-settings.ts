@@ -145,6 +145,8 @@ export interface UiState {
   /** Folded sidebar sections and groups, by their key: only the folded are kept. */
   readonly folded: Readonly<Record<string, boolean>>
   readonly agentOrder?: "priority" | "grouped"
+  /** The person's own groups of Duet channels: each grouped channel's group, by name. */
+  readonly claudeGroups?: Readonly<Record<string, string>>
   /** The sidebar's sections, in the person's order. */
   readonly sectionOrder?: ReadonlyArray<string>
   /** The sidebar folded to its strip of icons. Absent while it is open. */
@@ -383,6 +385,7 @@ const ownUi = [
   "folded",
   "agentOrder",
   "sectionOrder",
+  "claudeGroups",
   "railFolded",
   "agentView",
   "newAgentView",
@@ -414,6 +417,9 @@ const readUiStateAt = async (store: Db, key: string): Promise<UiState> => {
         ? { agentOrder: parsed.agentOrder }
         : {}),
       ...(Array.isArray(parsed.sectionOrder) ? { sectionOrder: parsed.sectionOrder } : {}),
+      ...(typeof parsed.claudeGroups === "object" && parsed.claudeGroups !== null
+        ? { claudeGroups: parsed.claudeGroups }
+        : {}),
       ...(parsed.railFolded === true ? { railFolded: true } : {}),
       ...(typeof parsed.agentView === "object" && parsed.agentView !== null
         ? {
@@ -922,6 +928,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
         folded: optional(S.Record(S.String, S.Boolean)),
         agentOrder: optional(S.Literals(["priority", "grouped"])),
         sectionOrder: optional(S.Array(S.String)),
+        claudeGroups: optional(S.Record(S.String, S.NullOr(S.String))),
         railFolded: optional(S.Boolean),
         agentView: optional(S.Record(S.String, S.NullOr(S.Literals(["chat", "terminal"])))),
         newAgentView: optional(S.Literals(["chat", "terminal"])),
@@ -951,6 +958,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
         folded,
         agentOrder,
         sectionOrder,
+        claudeGroups,
         railFolded,
         agentView,
         newAgentView,
@@ -989,7 +997,15 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
             if (on) minimized.set(id, true)
           }
           const keptAsks = [...minimized].slice(-minimizedAsksLimit)
+          // One entry replaces that channel's group; a null one takes it out.
+          const groups = new Map(Object.entries(now.claudeGroups ?? {}))
+          for (const [chat, group] of Object.entries(claudeGroups ?? {})) {
+            if (group === null || group.trim() === "") groups.delete(chat)
+            else groups.set(chat, group.trim().slice(0, 60))
+          }
+          const keptGroups = [...groups].slice(-200)
           const next: UiState = {
+            ...(keptGroups.length > 0 ? { claudeGroups: Object.fromEntries(keptGroups) } : {}),
             folded: Object.fromEntries(
               Object.entries({ ...now.folded, ...folded }).filter(([, on]) => on),
             ),

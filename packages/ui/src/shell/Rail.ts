@@ -873,7 +873,9 @@ const SectionHead = (
       : null
   const head = h.div
     .class(
-      "rail-head group/row flex h-8 items-center gap-2 pr-2",
+      // Its section's head stays at the top while the section scrolls under it, to say
+      // which one is on screen and to fold it from there.
+      "rail-head group/row sticky top-0 z-20 flex h-8 items-center gap-2 pr-2",
       drag?.active === true && drag.name === key && "opacity-50",
       drop?.at === key && drop?.side === "before" && "border-t-2 border-accent",
       drop?.at === key && drop?.side === "after" && "border-b-2 border-accent",
@@ -1183,7 +1185,29 @@ const ClaudeGroup = (
           .attr("aria-hidden", "true")
           .children(Icon(h, "chevron", { small: true })),
       ),
-    open && ChatRows(h, model, live, place),
+    open &&
+      ChatRows(
+        h,
+        model,
+        live.filter((one) => kind !== "duet" || model.claudeGroups[one.id] === undefined),
+        place,
+      ),
+    // His own groups of channels, after those in none, as claude.ai lists them.
+    open &&
+      kind === "duet" &&
+      h.div.class("flex flex-col").children(
+        ...[...new Set(live.flatMap((one) => model.claudeGroups[one.id] ?? []))]
+          .toSorted((a, b) => a.localeCompare(b))
+          .map((group) =>
+            ChatGroup(
+              h,
+              model,
+              group,
+              live.filter((one) => model.claudeGroups[one.id] === group),
+              place,
+            ),
+          ),
+      ),
     open &&
       ArchivedChats(
         h,
@@ -1193,6 +1217,43 @@ const ClaudeGroup = (
         place,
       ),
   )
+}
+
+/** A group of Duet channels under its own fold, its menu to rename or undo it. */
+const ChatGroup = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  name: string,
+  chats: ReadonlyArray<Chat>,
+  place: Place,
+) => {
+  const section = `chatgroup:${name}`
+  const open = model.folded[section] !== true
+  return h.div
+    .key(section)
+    .class("flex flex-col")
+    .children(
+      h.button
+        .class(
+          "claude-chatgroup mx-row flex min-h-row cursor-pointer items-center gap-2 rounded-control pl-6 text-13 text-ink hover:bg-hover",
+        )
+        .attr("type", "button")
+        .attr("aria-expanded", open ? "true" : "false")
+        .on("click", AppMessage.ToggledRailSection({ section }))
+        .on("contextmenu", ({ x, y }) => AppMessage.OpenedMenu({ target: section, x, y }), {
+          preventDefault: true,
+        })
+        .children(
+          h.span
+            .class("grid place-items-center text-muted")
+            .children(Icon(h, "folder", { small: true })),
+          h.span.class("min-w-0 truncate-1").children(name),
+          // Closed, it still says something inside is unread.
+          !open && chats.some((one) => one.unread) && unreadDot(h),
+        ),
+      open &&
+        h.div.class("claude-grouped flex flex-col pl-4").children(ChatRows(h, model, chats, place)),
+    )
 }
 
 /** One chat's row; in Pinned it says whether it is a channel or a project. */

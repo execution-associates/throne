@@ -630,6 +630,12 @@ async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
       ["Good", "cmsg_1"],
     ],
   )
+  // His own groups of channels are kept with the UI's state, and taken out by null.
+  const grouped = async (claudeGroups: Record<string, string | null>) =>
+    (await s.api<{ claudeGroups?: Record<string, string> }>("ui-state", { claudeGroups }, "PATCH"))
+      .claudeGroups
+  assert.deepEqual(await grouped({ chan_doors: "Commercial" }), { chan_doors: "Commercial" })
+  assert.equal(await grouped({ chan_doors: null }), undefined)
   // Neither an agent's terminal nor a tool speaks as the person.
   for (const header of ["x-throne-terminal", "authorization"])
     assert.equal((await say("/chan_doors", "me too", { [header]: "t1" })).status, 403)

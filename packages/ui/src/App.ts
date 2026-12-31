@@ -1155,9 +1155,33 @@ const menuItemsOf = (
         model.pins.includes(chatPin(chat.id))
           ? { id: "unpin", label: "Unpin", danger: false }
           : { id: "pin", label: "Pin", danger: false },
+        ...(chat.kind === "duet"
+          ? [
+              ...[...new Set(Object.values(model.claudeGroups))]
+                .filter((group) => group !== model.claudeGroups[chat.id])
+                .toSorted((a, b) => a.localeCompare(b))
+                .map((group) => ({
+                  id: `group:${group}`,
+                  label: `Move to ${group}`,
+                  danger: false,
+                })),
+              { id: "newgroup", label: "New group…", danger: false },
+              ...(model.claudeGroups[chat.id] === undefined
+                ? []
+                : [{ id: "ungroup", label: "Remove from group", danger: false }]),
+            ]
+          : []),
       ],
     }
   }
+  if (kind === "chatgroup")
+    return {
+      label: id,
+      items: [
+        { id: "rename", label: "Rename…", danger: false },
+        { id: "dissolve", label: "Ungroup its channels", danger: false },
+      ],
+    }
   if (kind === "section")
     return {
       label: "Section",
@@ -1524,6 +1548,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   recordingShortcut: null,
   agentOrder: "priority",
   sectionOrder: [],
+  claudeGroups: {},
   uiStateRead: false,
   remote: {},
   sdkLive: {},
@@ -1853,6 +1878,18 @@ export const App = Html.component({
       return name === undefined
         ? $.set(base)
         : $.set({ ...base, renaming: { id: `machine:${id}`, draft: name } })
+    }
+    /** The channels of a group, and putting channels in one or (null) out of theirs. */
+    const inGroup = (name: string) =>
+      Object.keys(model.claudeGroups).filter((chat) => model.claudeGroups[chat] === name)
+    const groupChats = (base: AppModel, chats: ReadonlyArray<string>, group: string | null) => {
+      const change = Object.fromEntries(chats.map((chat) => [chat, group]))
+      const next = Object.fromEntries(
+        Object.entries({ ...base.claudeGroups, ...change }).flatMap(([chat, one]) =>
+          one === null ? [] : [[chat, one]],
+        ),
+      )
+      return $.set({ ...base, claudeGroups: next }).run(SaveUiState.make({ claudeGroups: change }))
     }
     /** The sidebar's sections in a new order, on screen at once and kept for every device. */
     const orderSections = (base: AppModel, shown: ReadonlyArray<string>) => {
@@ -3043,6 +3080,16 @@ export const App = Html.component({
           order.splice(to, 0, ...order.splice(at, 1))
           return orderSections({ ...model, menu: null }, order)
         }
+        if (kind === "chat" && message.id.startsWith("group:"))
+          return groupChats({ ...model, menu: null }, [id], message.id.slice("group:".length))
+        if (kind === "chat" && message.id === "ungroup")
+          return groupChats({ ...model, menu: null }, [id], null)
+        if (kind === "chat" && message.id === "newgroup")
+          return $.set({ ...model, menu: null, renaming: { id: `chatgroup-new:${id}`, draft: "" } })
+        if (kind === "chatgroup")
+          return message.id === "rename"
+            ? $.set({ ...model, menu: null, renaming: { id: `chatgroup:${id}`, draft: id } })
+            : groupChats({ ...model, menu: null }, inGroup(id), null)
         if (kind === "chat")
           return message.id === "open"
             ? $.set({ ...model, menu: null }).run(go(claudeRoute(id)))
@@ -3146,6 +3193,13 @@ export const App = Html.component({
       }
       case "SubmittedRename": {
         const renaming = model.renaming
+        if (renaming?.id.startsWith("chatgroup")) {
+          const name = renaming.draft.trim().slice(0, 60)
+          const closed = { ...model, renaming: null }
+          if (name === "") return $.set(closed)
+          const [what, of = ""] = renaming.id.split(/:(.*)/s)
+          return groupChats(closed, what === "chatgroup-new" ? [of] : inGroup(of), name)
+        }
         if (renaming?.id.startsWith("machine:"))
           return $.set({ ...model, renaming: null }).run(
             RenameMachine.make({
@@ -3925,6 +3979,7 @@ export const App = Html.component({
             panes,
             uiStateRead: true,
             sectionOrder: message.sectionOrder ?? model.sectionOrder,
+            claudeGroups: message.claudeGroups ?? model.claudeGroups,
             agentOrder: kept,
           }).run(SaveUiState.make({ agentOrder: kept }))
         }
@@ -3945,6 +4000,7 @@ export const App = Html.component({
           ...model,
           uiStateRead: true,
           sectionOrder: message.sectionOrder ?? model.sectionOrder,
+          claudeGroups: message.claudeGroups ?? model.claudeGroups,
           minimizedAsks: { ...message.minimizedAsks, ...minimizing },
           folded: pressed ? { ...message.folded, ...pressed.folded } : message.folded,
           agentOrder: (pressed && pressed.order) || (message.agentOrder ?? "priority"),
@@ -6485,11 +6541,18 @@ export const App = Html.component({
             })()
           : renameTarget(world, model.renaming.id)
     const ofMachine = model.renaming?.id.startsWith("machine:") === true
-    const renamingTitle = ofMachine
-      ? calledOf(world, model.renaming!.id.slice("machine:".length))
-      : renaming === undefined
-        ? undefined
-        : titleOf(renaming)
+    // A group of channels being made or renamed, in the same dialog.
+    const ofGroup = model.renaming?.id.startsWith("chatgroup") === true
+    const newGroup = model.renaming?.id.startsWith("chatgroup-new:") === true
+    const renamingTitle = ofGroup
+      ? newGroup
+        ? "New group"
+        : model.renaming!.id.slice("chatgroup:".length)
+      : ofMachine
+        ? calledOf(world, model.renaming!.id.slice("machine:".length))
+        : renaming === undefined
+          ? undefined
+          : titleOf(renaming)
     const deleting =
       model.deletingBot === null
         ? undefined
@@ -6998,7 +7061,7 @@ export const App = Html.component({
               .children(
                 dialog
                   .title(h.h2.class("text-18 font-medium text-strong wrap-anywhere"))
-                  .children(`Rename ${renamingTitle ?? ""}`),
+                  .children(newGroup ? "New group" : `Rename ${renamingTitle ?? ""}`),
                 h.div.class("relative").children(
                   dialog
                     .initialFocus(
@@ -7008,33 +7071,34 @@ export const App = Html.component({
                       ),
                     )
                     .attr("type", "text")
-                    .attr("aria-label", ofMachine ? "Name" : "Title")
-                    .attr("maxlength", ofMachine ? "60" : "80")
+                    .attr("aria-label", ofMachine || ofGroup ? "Name" : "Title")
+                    .attr("maxlength", ofMachine || ofGroup ? "60" : "80")
                     .attr("value", model.renaming?.draft ?? "")
                     // A shell's starts empty: its name now, faint, as the hint.
-                    .attr("placeholder", renamingTitle ?? "")
+                    .attr("placeholder", newGroup ? "Commercial" : (renamingTitle ?? ""))
                     .on("input", ({ value }) => AppMessage.TypedRename({ text: value })),
                   !ofMachine &&
+                    !ofGroup &&
                     NameWithAi(h, renamingTitle ?? "it").on("click", AppMessage.NamedWithAi()),
                 ),
                 h.p
                   .class("text-12 text-muted")
                   .children(
-                    ofMachine
-                      ? "Leave it empty for the name it gives itself."
-                      : "Leave it empty to show the title its program sets.",
+                    ofGroup
+                      ? "Channels in a group sit together under it in the sidebar."
+                      : ofMachine
+                        ? "Leave it empty for the name it gives itself."
+                        : "Leave it empty to show the title its program sets.",
                   ),
-                h.div
-                  .class("flex flex-wrap gap-2")
-                  .children(
-                    h.button
-                      .class("button button-primary", buttonClass("primary"))
-                      .attr("type", "submit")
-                      .children("Rename"),
-                    dialog
-                      .close(h.button.class("button", buttonClass("secondary")))
-                      .children("Cancel"),
-                  ),
+                h.div.class("flex flex-wrap gap-2").children(
+                  h.button
+                    .class("button button-primary", buttonClass("primary"))
+                    .attr("type", "submit")
+                    .children(newGroup ? "Create" : "Rename"),
+                  dialog
+                    .close(h.button.class("button", buttonClass("secondary")))
+                    .children("Cancel"),
+                ),
               ),
         }),
         Modal(h, {

@@ -1191,6 +1191,7 @@ const UiState = Schema.Struct({
   folded: Schema.Record(Schema.String, Schema.Boolean),
   agentOrder: Schema.optionalKey(Schema.Literals(["priority", "grouped"])),
   sectionOrder: Schema.optionalKey(Schema.Array(Schema.String)),
+  claudeGroups: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   railFolded: Schema.optionalKey(Schema.Boolean),
   agentView: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
@@ -1212,6 +1213,7 @@ export const LoadUiState = Command.make("app/LoadUiState", {}, () =>
         folded: state.folded,
         agentOrder: state.agentOrder ?? null,
         sectionOrder: state.sectionOrder ?? [],
+        claudeGroups: state.claudeGroups ?? {},
         railFolded: state.railFolded ?? false,
         agentView: state.agentView ?? {},
         ...(state.newAgentView ? { newAgentView: state.newAgentView } : {}),
@@ -1232,6 +1234,7 @@ export const SaveUiState = Command.make(
       folded: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
       agentOrder: Schema.optionalKey(Schema.Literals(["priority", "grouped"])),
       sectionOrder: Schema.optionalKey(Schema.Array(Schema.String)),
+      claudeGroups: Schema.optionalKey(Schema.Record(Schema.String, Schema.NullOr(Schema.String))),
     },
   },
   (change) =>

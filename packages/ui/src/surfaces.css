@@ -480,3 +480,8 @@
   background-color: var(--plate);
   box-shadow: var(--input-depth);
 }
+/* A sidebar section's head stays at the top as its rows scroll under it: the rail's own
+   colour, solid, so none of them shows through. */
+.rail-scroll .rail-head {
+  background-color: var(--ink-deep);
+}

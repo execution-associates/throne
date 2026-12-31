@@ -303,6 +303,8 @@ export const AppModel = Schema.Struct({
   agentOrder: Schema.Literals(["priority", "grouped"]),
   /** The sidebar's sections in the person's order, as kept; sectionOrderOf fills it out. */
   sectionOrder: Schema.Array(Schema.String),
+  /** The person's own groups of Duet channels, by channel. */
+  claudeGroups: Schema.Record(Schema.String, Schema.String),
   /** Each bot's picture's revision, bumped when it is set or removed here. */
   pictureRev: Schema.Record(Schema.String, Schema.Number),
   /** A session's claude.ai page, by terminal address, when its remote control is on; null when off. */
