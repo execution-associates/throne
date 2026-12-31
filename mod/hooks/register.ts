@@ -63,6 +63,7 @@ import {
   withAsksNote,
 } from "./asks"
 import { API_TOOLS, apiRequest } from "./api-tools"
+import { DISK_TIME_MS, diskPercent, diskWarnAt, diskWatch, parseDf, type DiskFolder } from "./disk"
 import { DOC_TOOLS, docRequest } from "./docs"
 import { draftBridge } from "./draft"
 import {
@@ -490,9 +491,76 @@ async function onWordsPane($: EngineInterface, e: any) {
   }) as any
 }
 
+// ---- a disk that is filling up (disk.ts)
+
+let disk: ReturnType<typeof diskWatch> | null = null
+
+/** The working, home and temp folders' filesystems, by `df`; a folder it can't tell is left out. */
+async function measureDisks($: EngineInterface, at: number): Promise<DiskFolder[]> {
+  const [cwd, home, tmp] = await Promise.all([
+    $.session.cwd().catch(() => ""),
+    trimmed($.env.get("HOME")),
+    trimmed($.env.get("TMPDIR")),
+  ])
+  const run = (argv: string[]) =>
+    $.process.run(argv, { timeoutMs: DISK_TIME_MS, env: { LC_ALL: "C" } })
+  const measured = await Promise.all(
+    [
+      ["working folder", cwd],
+      ["home folder", home],
+      ["temp folder", tmp || "/tmp"],
+    ].map(async ([role = "", path = ""]) => {
+      try {
+        if (!path) return null
+        const df = await run(["df", "-Pk", "--", path])
+        const found = df.exitCode === 0 ? parseDf(df.stdout) : undefined
+        if (!found) return null
+        // Asked only of a full one: a read-only volume is full by its nature.
+        const full = (diskPercent(found.used, found.available) ?? 0) >= at
+        const writable = !full || (await run(["test", "-w", path])).exitCode === 0
+        return { ...found, role, path, writable }
+      } catch {
+        return null
+      }
+    }),
+  )
+  return measured.filter((one) => one !== null)
+}
+
+/** The note for a disk that reached a new level, or none. Only a session of throne's is told. */
+async function diskNote($: EngineInterface): Promise<string | undefined> {
+  try {
+    if (!local && !(await ownTerminal($))) return undefined
+    if (!disk) {
+      const at = diskWarnAt(await $.env.get("THRONE_DISK_WARN"))
+      disk ??= diskWatch(() => measureDisks($, at), at)
+    }
+    return await disk.check()
+  } catch {
+    return undefined
+  }
+}
+
+/** A long turn hears it too, after a tool's result. Subagents are not each told. */
+async function onDiskToolRun($: EngineInterface, e: any, next: any) {
+  const ran = await next(e)
+  if (e.agentId !== undefined || ran?.deny !== undefined) return ran
+  const note = await diskNote($)
+  return note ? { ...ran, context: [...(ran.context ?? []), note] } : ran
+}
+
+async function onDiskCompact(_$: EngineInterface, e: any, next: any) {
+  const compacted = await next(e)
+  if (e.agentId === undefined && e.trigger !== "precompute") disk?.forget()
+  return compacted
+}
+
 /** An ask settled elsewhere reaches the session as a typed line: the band follows it. */
 async function onPromptSubmit($: EngineInterface, e: any, next: any) {
-  const named = mentionContext(e.text).filter((note) => !e.context?.includes(note))
+  const full = e.command ? undefined : await diskNote($)
+  const named = [...mentionContext(e.text), ...(full ? [full] : [])].filter(
+    (note) => !e.context?.includes(note),
+  )
   if (named.length > 0) e = { ...e, context: [...(e.context ?? []), ...named] }
   if (local && typeof e.text === "string" && INBOX_MARK.test(e.text)) {
     void reloadAsks($)
@@ -1128,7 +1196,8 @@ async function startDrafts($: EngineInterface, e: { isInteractive?: boolean }): 
 
 /** Clear and resume change the conversation, not the terminal. No new session.start follows. */
 async function onSessionEnd($: EngineInterface, e: any, next: any) {
-  if (e.reason !== "clear" && e.reason !== "resume") {
+  if (e.reason === "clear" || e.reason === "resume") disk?.forget()
+  else {
     stopDrafts()
     mirrorLook?.cancel()
     mirrorLook = null
@@ -1745,6 +1814,7 @@ async function onPaneClose($: EngineInterface, e: any, next: any) {
 async function onSessionStart($: EngineInterface, e: any, next: any) {
   title = ""
   chat = false
+  disk = null
   connectorDownAt = 0
   connectorName = null
   connectorRefusal = ""
@@ -1884,6 +1954,8 @@ export const register: Register = (on) => {
   for (const component of PROMPT_SLOTS) on("ui.render", { component, plugin: "*" }, onAnyPrompt)
   on("ui.blit", onAnyBlit)
   on("ui.close", onPaneClose)
+  on("tool.run", onDiskToolRun)
+  on("session.compact", onDiskCompact)
   on("tool.run", { tool: "mcp__throne__open_file" }, onOpenFile)
   for (const tool of DOC_TOOLS) on("tool.run", { tool: "mcp__throne__" + tool.name }, onDocTool)
   for (const tool of API_TOOLS) on("tool.run", { tool: "mcp__throne__" + tool.name }, onApiTool)

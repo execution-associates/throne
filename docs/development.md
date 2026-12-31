@@ -1039,6 +1039,8 @@ granted to each caller.
   answered there), and an agent's own `ask_user`, `archive_self`, `delete_self`,
   `open_file`, `open_page`, `share`, `unshare`, `list_shares`, `send_page`, `page_events` and `page_state`,
   and the routes of `mod/hooks/api-tools.ts` (`search_log`, `read_log`), which omp's extension offers too.
+  Both warn an agent whose disk is filling up (`mod/hooks/disk.ts`, one source for the levels and words: the mod
+  measures with `df`, omp's extension with `statfs`; 85%, or `THRONE_DISK_WARN`, a percentage or `off`).
   It needs nothing set:
   it reaches the throne on its machine (`THRONE_URL`, set on agents on throne's
   machine, else the loopback, asked once), and from any other machine files a

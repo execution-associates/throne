@@ -1,7 +1,9 @@
 // Loaded by omp, not the server. Only the main session owns the socket. Keep
 // one reply in memory so a newly opened Chat (or a restarted throne) can join
 // midway. No provider traffic, credentials or tool results cross the socket.
-import { chmodSync, rmSync } from "node:fs"
+import { chmodSync, constants, rmSync } from "node:fs"
+import { access, stat, statfs } from "node:fs/promises"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
@@ -245,6 +247,63 @@ const validDocRevision = ({ text, revision }) =>
 const docRevisionHint =
   "Read the Doc first with read_doc and pass its positive integer revision with text"
 
+/** The working, home and temp folders' filesystems; a folder statfs can't tell is left out. */
+async function measureDisks(cwd) {
+  const measure = async ([role, path]) => {
+    try {
+      const [one, { dev }] = await Promise.all([statfs(path), stat(path)])
+      // Asked only when it counts: a read-only volume is full by its nature.
+      const writable = await access(path, constants.W_OK).then(
+        () => true,
+        () => false,
+      )
+      return {
+        id: String(dev),
+        role,
+        path,
+        used: (one.blocks - one.bfree) * one.bsize,
+        available: one.bavail * one.bsize,
+        writable,
+      }
+    } catch {
+      return null
+    }
+  }
+  const all = Promise.all(
+    [
+      ["working folder", cwd],
+      ["home folder", homedir()],
+      ["temp folder", tmpdir()],
+    ].map(measure),
+  )
+  // A mount that hangs does not hold the turn.
+  const found = await Promise.race([all, delay(DISK_TIME_MS, [], { ref: false })])
+  return found.filter((one) => one !== null)
+}
+
+/** The disk warning (disk.ts, embedded above), with the next turn and after a tool's result. */
+function registerDisk(pi) {
+  let cwd = process.cwd()
+  const watch = diskWatch(() => measureDisks(cwd), diskWarnAt(process.env.THRONE_DISK_WARN))
+  const check = async (ctx) => {
+    if (ctx?.agent?.kind !== "main") return
+    cwd = ctx.cwd || cwd
+    return watch.check()
+  }
+  pi.on("before_agent_start", async (_, ctx) => {
+    const content = await check(ctx)
+    if (content) return { message: { customType: "throne-disk", content, display: false } }
+  })
+  pi.on("tool_result", async (_, ctx) => {
+    const additionalContext = await check(ctx)
+    if (additionalContext) return { additionalContext }
+  })
+  for (const event of ["session_start", "session_switch", "session_clear", "session_compact"])
+    pi.on(event, (_, ctx) => {
+      if (ctx?.agent?.kind === "main") watch.forget()
+    })
+}
+
 // DOC_TOOLS and API_TOOLS are embedded alongside this source by prepareOmpExtension.
 function registerRoutes(pi, url, terminal) {
   const z = pi.zod
@@ -320,6 +379,7 @@ export default function throne(pi) {
   registerPages(pi, url, terminal, sessionId)
   registerRoutes(pi, url, terminal)
   registerDrafts(pi, url, terminal)
+  registerDisk(pi)
 
   // A role's model is this session's: its preset and provider may set another than the config does.
   const roleLine = (ctx, role) => {

@@ -73,6 +73,8 @@ function world(
     mirror?: { run: string; watched: boolean; down?: boolean }
     /** What its chat has queued, as one text, or null. */
     queued?: string | null
+    /** How full `df` says the filesystems are, in percent, and the commands run. */
+    disk?: { percent: number; ran: string[][] }
     /** The draft bridge's throne: the requests it answers in turn, and the box. */
     drafts?: {
       box: { text: string; cursor: number }
@@ -117,10 +119,18 @@ function world(
   on("session.start", async (_$: any, e: any) => ({ cwd: e.cwd }))
   on("session.id", async () => ({ value: SESSION }))
   on("session.cwd", async () => ({ value: "/home/t/src/site" }))
-  on("process.run", async () => ({
+  const df = (argv: readonly string[]) => {
+    if (!o.disk || (argv[0] !== "df" && argv[0] !== "test")) return undefined
+    o.disk.ran.push([...argv])
+    if (argv[0] === "test") return ""
+    const tmp = argv[3] === "/tmp"
+    const used = tmp ? 10 : o.disk.percent
+    return `Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 104857600 ${used * 1048576} ${(100 - used) * 1048576} ${used}% ${tmp ? "/tmp" : "/"}\n`
+  }
+  on("process.run", async (_$: any, e: any) => ({
     value: {
       exitCode: 0,
-      stdout: "box.example.test\n",
+      stdout: df(e.argv) ?? "box.example.test\n",
       stderr: "",
       isStdoutTruncated: false,
       isStderrTruncated: false,
@@ -1541,4 +1551,47 @@ describe("what other mods draw at the prompt, mirrored to throne", () => {
     expect(told("/api/mod-commands")).toHaveLength(2)
     await ui.unmount()
   })
+})
+
+test("a disk that is filling up is said with the prompt and after a tool, to the main agent", async ($, on) => {
+  const disk = { percent: 87, ran: [] as string[][] }
+  world(on, { throne: true, env: { HC_TERMINAL_ID: "t7" }, disk })
+  let context: readonly string[] = []
+  on("prompt.submit", async (_$: any, e: any) => {
+    context = e.context ?? []
+    return { text: e.text }
+  })
+  on("tool.run", async () => ({ result: {} }))
+  await $.session.start({ cwd: "/home/t/src/site", surface: "terminal", isInteractive: true })
+  const submit = () => $.prompt.submit({ text: "go on", wait: false })
+  const said = () => context.find((one) => one.startsWith("[throne disk]"))
+  await submit()
+  expect(said()).toContain(
+    "The disk of your working folder and home folder (/home/t/src/site) is 87% full, 13 GB left.",
+  )
+  expect(said()?.includes("temp folder")).toBe(false)
+  expect(disk.ran.filter((argv) => argv[0] === "df").length).toBe(3)
+  // Told once, and measured no more often than once a minute.
+  disk.percent = 99
+  await submit()
+  expect(said()).toBe(undefined)
+  const tool = await $.tool.run({ tool: "Bash", command: "ls" } as any)
+  expect((tool as any).context).toBe(undefined)
+  expect(disk.ran.filter((argv) => argv[0] === "df").length).toBe(3)
+})
+
+test("a long turn hears of a full disk after a tool; a subagent's tools do not", async ($, on) => {
+  const disk = { percent: 96, ran: [] as string[][] }
+  world(on, { throne: true, env: { HC_TERMINAL_ID: "t7" }, disk })
+  on("tool.run", async () => ({ result: {} }))
+  await $.session.start({ cwd: "/home/t/src/site", surface: "terminal", isInteractive: true })
+  const run = async (agentId?: string) =>
+    (await $.tool.run({ tool: "Bash", command: "ls", ...(agentId ? { agentId } : {}) } as any)) as {
+      context?: string[]
+    }
+  expect((await run("a1")).context).toBe(undefined)
+  expect((await run()).context?.[0]).toContain("Don't start anything large.")
+  expect((await run()).context).toBe(undefined)
+  // A full one is asked whether it can be written at all.
+  expect(disk.ran.some((argv) => argv[0] === "test" && argv[1] === "-w")).toBe(true)
 })
