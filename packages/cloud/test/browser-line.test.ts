@@ -142,6 +142,7 @@ function far(hook: (message: Message) => unknown = () => undefined) {
         put: (key: string, value: unknown) => void kv.set(key, value),
         delete: (key: string) => kv.delete(key),
       },
+      getAlarm: async () => alarm.at,
       setAlarm: async (at: number) => void (alarm.at = at),
       deleteAlarm: async () => void (alarm.at = null),
       deleteAll: async () => kv.clear(),
@@ -687,4 +688,16 @@ test("a press reads the new window even when Chrome takes longer to protect it t
   await it.browser.go("a", "https://shop.example/")
   expect(await it.browser.press("a", 1)).toEqual({ page: "PAGE https://shop.example/hidden" })
   expect(it.sent.some((one) => one.method === "Runtime.runIfWaitingForDebugger")).toBe(true)
+})
+
+test("a shutdown during a network stop leaves only one closure to retry", async () => {
+  const it = far()
+  await it.browser.go("a", "https://shop.example/")
+  it.run.closeSession.mockImplementation(async () => {
+    throw new Error("offline")
+  })
+  it.emit({ method: "Network.webSocketCreated", params: { url: "wss://throne.example/socket" } })
+  await it.browser.shut()
+  await comes(() => it.kv.has("left"))
+  expect(it.kv.get("left")).toHaveLength(1)
 })
