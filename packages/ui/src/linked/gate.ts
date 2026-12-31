@@ -194,6 +194,67 @@ let drawn: Node | undefined
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+const askPasskey = (name: string, wait: HTMLElement, go: () => Promise<void>) => {
+  const wrong = problem()
+  const press = button(
+    "Show your passkey",
+    () => {
+      press.disabled = true
+      wrong.textContent = ""
+      void go().then(
+        () => (wait.textContent = "The machine is checking it…"),
+        (error: unknown) => {
+          press.disabled = false
+          wrong.textContent = said(error)
+        },
+      )
+    },
+    true,
+  )
+  show(
+    "page",
+    title(`${name} asks for your passkey`),
+    words(
+      "It keeps the passkey's public half, and asks for it each time this browser opens it. So nobody opens your machine with a copy of this browser.",
+    ),
+    wrong,
+    element("div", { className: "row" }, press),
+    wait,
+  )
+}
+
+export const setupMachine = async (
+  query: URLSearchParams,
+  setup: (query: URLSearchParams, tap: Parameters<Host["paired"]>[0]) => Promise<Chosen | void>,
+) => {
+  const wait = element("p", { role: "status" })
+  show("page", title(query.has("prepare") ? "Preparing this browser…" : "Connecting…"), wait)
+  try {
+    return await setup(query, (go) => askPasskey("Your new machine", wait, go))
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : ""
+    const message =
+      reason === "missing-order"
+        ? "Open this link in the browser and account you used to order your machine."
+        : reason === "invalid-order"
+          ? "This setup link is invalid. Open the order from your account."
+          : ["no-passkey", "old-browser", "signed-out", "unreachable"].includes(reason)
+            ? said(error)
+            : "We couldn't finish setup. Check your connection and try again."
+    show(
+      "page",
+      title("Setup paused"),
+      element("p", { className: "bad", role: "alert", textContent: message }),
+      element(
+        "div",
+        { className: "row" },
+        button("Try again", () => location.reload(), true),
+        button("Your machines", () => location.replace("/open")),
+      ),
+    )
+  }
+}
+
 /** Resolves with the machine the person opens. */
 export const choose = (
   app: Host,
@@ -420,33 +481,7 @@ export const choose = (
         wait,
       )
       const tap = (go: () => Promise<void>) => {
-        if (screen !== at) return
-        const wrong = problem()
-        const press = button(
-          "Show your passkey",
-          () => {
-            press.disabled = true
-            wrong.textContent = ""
-            void go().then(
-              () => (wait.textContent = "The machine is checking it…"),
-              (error: unknown) => {
-                press.disabled = false
-                wrong.textContent = said(error)
-              },
-            )
-          },
-          true,
-        )
-        show(
-          "page",
-          title(`${met.name} asks for your passkey`),
-          words(
-            "It keeps the passkey's public half, and asks for it each time this browser opens it. So nobody opens your machine with a copy of this browser.",
-          ),
-          wrong,
-          element("div", { className: "row" }, press),
-          wait,
-        )
+        if (screen === at) askPasskey(met.name, wait, go)
       }
       void app.paired(tap).then(
         (machine) => screen === at && open(machine),

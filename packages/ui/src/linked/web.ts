@@ -43,6 +43,7 @@ import {
 } from "./host.ts"
 import {
   dropMachine,
+  dropOrder,
   dropToken,
   dropTickets,
   keepMachine,
@@ -50,8 +51,11 @@ import {
   keepToken,
   machinesOf,
   newOwnKey,
+  orderOf,
   type OwnKey,
+  type PendingOrder,
   place,
+  prepareOrder,
   takeTicket,
   tokenOf,
   usable,
@@ -299,8 +303,10 @@ const sign = async (challenge: string, ids: ReadonlyArray<string>): Promise<Pass
   }
 }
 
-/** A pairing whose words are on both screens. */
+/** One handshake, until both ends have kept their keys. */
 interface Meeting {
+  readonly order?: string
+  readonly user: string
   readonly line: Line
   readonly secure: Secure
   readonly machine: {
@@ -315,8 +321,13 @@ let meeting: Meeting | undefined
 const pair: Host["pair"] = async (typed) => {
   const code = readCode(typed)
   if (!code) throw new Error("wrong-code")
+  return meet(code, await newOwnKey())
+}
+
+const meet = async (code: string, own: OwnKey, pending?: PendingOrder) => {
+  const account = here()
+  if (pending && pending.user !== account) throw new Error("other-account")
   const { room, key } = codeParts(code)
-  const own = await newOwnKey()
   const held = await usable(own)
   let line: Line
   try {
@@ -339,10 +350,10 @@ const pair: Host["pair"] = async (typed) => {
     if (!reply) throw new Error("wrong-code")
     const { message, remote } = handshake.read(reply)
     const offer = fromJson<PairingOffer>(message)
-    if (!commits(code, remote, fromBase64url(offer.opening)))
+    if (pending ? offer.opening !== "" : !commits(code, remote, fromBase64url(offer.opening)))
       throw new Error("The machine that answered is not the one with that code.")
     // Before anything is kept, and before the machine is told who this is.
-    const name = place(await machinesOf(here()), {
+    const name = place(await machinesOf(account), {
       id: offer.machine,
       name: offer.name,
       key: remote,
@@ -350,7 +361,14 @@ const pair: Host["pair"] = async (typed) => {
     await handshake.prepare()
     const { secure, last } = handshake.finish(toJson({ name: browserName(), kind: "browser" }))
     line.send(last)
-    meeting = { line, secure, own, machine: { id: offer.machine, name, key: remote } }
+    meeting = {
+      line,
+      secure,
+      own,
+      user: account,
+      ...(pending ? { order: pending.order } : {}),
+      machine: { id: offer.machine, name, key: remote },
+    }
     return {
       name,
       words: sixWords({ machineKey: remote, appKey: held.public, binding: secure.binding }),
@@ -382,6 +400,7 @@ const paired: Host["paired"] = async (tap) => {
   let kept = false
   try {
     let next = await told()
+    if (at.order && next.t !== "passkey") throw refused(next)
     if (next.t === "passkey") {
       const { challenge } = next
       // The machine checks these against what the passkey signs, so a wrong one lets nobody in.
@@ -401,24 +420,31 @@ const paired: Host["paired"] = async (tap) => {
       next = await told()
     }
     if (next.t !== "agreed") throw refused(next)
-    const { machine, own } = at
-    await json(
-      "/api/link/app/machines",
-      await authorized(post({ id: machine.id, name: machine.name, tokenHash: next.tokenHash })),
+    const { machine, own, order } = at
+    if (here() !== at.user) throw new Error("other-account")
+    const claim = await authorized(
+      post({ id: machine.id, name: machine.name, tokenHash: next.tokenHash, order }),
     )
-    await keepMachine({ user: here(), ...machine, own })
+    const register = () => json("/api/link/app/machines", claim)
+    await register().catch((error: unknown) => {
+      if (!order || !(error instanceof Error) || error.message !== "unreachable") throw error
+      return register()
+    })
+    await keepMachine({ user: at.user, ...machine, own })
     kept = true
     say(at, { t: "kept" })
     const done = await told()
     if (done.t !== "done") throw refused(done)
     kept = false
+    if (order) await dropOrder(at.user, order)
     // Asked for once there is something to lose: some browsers clear what a site kept.
     void navigator.storage?.persist?.().catch(() => false)
     const { ticket } = done
     return { id: machine.id, name: machine.name, ...(ticket ? { ticket } : {}) }
   } finally {
     // The machine did not take it after all.
-    if (kept) await dropMachine(here(), at.machine.id)
+    // Enrolment is one-shot. If the last reply was lost, this may be our only way back in.
+    if (kept && !at.order) await dropMachine(at.user, at.machine.id)
     meeting = undefined
     at.line.close()
   }
@@ -614,6 +640,43 @@ const cloud: CloudSite = {
   Socket,
 }
 
+const registerBrowser = async (one: User) => {
+  const made = toBase64url(randomBytes(32))
+  await json("/api/link/browser", post({ request: tokenHash(made), name: browserName() }))
+  await keepToken({ user: one.id, token: made })
+}
+
+/** Only the site's explicit setup links can enter the wordless pairing flow. */
+export const setupOrder = async (query: URLSearchParams, tap: Parameters<Host["paired"]>[0]) => {
+  const prepare = query.has("prepare")
+  const order = query.get(prepare ? "prepare" : "enrol")
+  if (!order || query.size !== 1 || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(order))
+    throw new Error("invalid-order")
+  const one = await user()
+  if (!one) return toSignIn()
+  if (prepare) {
+    const { own, secret } = await prepareOrder(one.id, order)
+    const fragment = new URLSearchParams({
+      browserKey: toBase64url((await usable(own)).public),
+      secret,
+      room: codeParts(secret).room,
+    })
+    return location.replace(`/start/setup?order=${order}#${fragment}`)
+  }
+  const pending = await orderOf(one.id, order)
+  if (!pending) throw new Error("missing-order")
+  if (!(await tokenOf(one.id))) await registerBrowser(one)
+  try {
+    await meet(pending.secret, pending.own, pending)
+    await answer(true)
+    return await paired(tap)
+  } catch (error) {
+    // A revoked relay token should not strand this order on every retry.
+    if (error instanceof Error && error.message === "signed-out") await dropToken(one.id)
+    throw error
+  }
+}
+
 export const web: Host = {
   name: "browser",
   feedback,
@@ -623,9 +686,7 @@ export const web: Host = {
     start: async () => {
       const one = await user()
       if (!one) return toSignIn()
-      const made = toBase64url(randomBytes(32))
-      await json("/api/link/browser", post({ request: tokenHash(made), name: browserName() }))
-      await keepToken({ user: one.id, token: made })
+      await registerBrowser(one)
     },
   },
   state: async () => {

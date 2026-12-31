@@ -7,14 +7,14 @@
 // there it is kept locked in another, which Safari does keep. A script of this page could copy that one
 // and, with a ticket kept here, come back from elsewhere without the passkey until the machine's times
 // run out (docs/development.md, Keys).
-import { type HeldKey, heldKey } from "@throne/link"
+import { type HeldKey, heldKey, randomBytes, toBase64url } from "@throne/link"
 
 export interface KeptMachine {
   /** The site's account it is in. */
   readonly user: string
   readonly id: string
   readonly name: string
-  /** The machine's public key, pinned when the six words were compared. */
+  /** The machine's public key, pinned at pairing. */
   readonly key: Uint8Array<ArrayBuffer>
   readonly own: OwnKey
 }
@@ -34,19 +34,20 @@ export interface KeptToken {
 
 const database = () =>
   new Promise<IDBDatabase>((resolve, reject) => {
-    const asked = indexedDB.open("throne-open", 2)
+    const asked = indexedDB.open("throne-open", 3)
     asked.onupgradeneeded = ({ oldVersion }) => {
       if (oldVersion < 1) {
         asked.result.createObjectStore("machines", { keyPath: ["user", "id"] })
         asked.result.createObjectStore("tokens", { keyPath: "user" })
       }
       if (oldVersion < 2) asked.result.createObjectStore("tickets", { autoIncrement: true })
+      if (oldVersion < 3) asked.result.createObjectStore("orders", { keyPath: ["user", "order"] })
     }
     asked.onsuccess = () => resolve(asked.result)
     asked.onerror = () => reject(asked.error ?? new Error("this browser keeps nothing"))
   })
 
-type Store = "machines" | "tokens" | "tickets"
+type Store = "orders" | "machines" | "tokens" | "tickets"
 const run = async <T>(
   name: Store,
   mode: IDBTransactionMode,
@@ -83,6 +84,33 @@ export const keepToken = (token: KeptToken) =>
   run<unknown>("tokens", "readwrite", (store) => store.put(token))
 export const dropToken = (user: string) =>
   run<unknown>("tokens", "readwrite", (store) => store.delete(user))
+
+export interface PendingOrder {
+  readonly user: string
+  readonly order: string
+  readonly own: OwnKey
+  readonly secret: string
+}
+export const orderOf = (user: string, order: string) =>
+  run<PendingOrder | undefined>("orders", "readonly", (store) => store.get([user, order]))
+export const dropOrder = (user: string, order: string) =>
+  run<unknown>("orders", "readwrite", (store) => store.delete([user, order]))
+
+/** Two tabs can prepare the same order. Only the first key written may go to setup. */
+export const prepareOrder = async (user: string, order: string): Promise<PendingOrder> => {
+  const existing = await orderOf(user, order)
+  if (existing) return existing
+  const own = await newOwnKey()
+  const pending = { user, order, own, secret: toBase64url(randomBytes(32)) }
+  try {
+    await run("orders", "readwrite", (store) => store.add(pending))
+  } catch (error) {
+    if ((error as DOMException).name !== "ConstraintError") throw error
+  }
+  const kept = await orderOf(user, order)
+  if (!kept) throw new Error("missing-order")
+  return kept
+}
 
 /**
  * What the machine gave this browser to come back with, for a page loaded anew: each good for
