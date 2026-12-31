@@ -489,6 +489,12 @@ export class Agents {
     return { model: id, effort, inherited: effortFor(selected, fallback) ?? "" }
   }
 
+  /** A saved preference can outlive its account. Explicit requests still have to name a usable model. */
+  private defaultModel(saved?: string) {
+    const id = saved && this.accounts.aliases.resolve(saved)
+    return id && this.accounts.find(id) ? id : this.accounts.models[0]?.id
+  }
+
   private served(one: ThroneAction): ThroneAction {
     const run = one.run as (args: Record<string, unknown>) => unknown
     if (one.name === "set_agent_defaults")
@@ -498,7 +504,8 @@ export class Agents {
           const args: { claudeModel?: string | null; claudeEffort?: string | null } = given
           if (args.claudeModel === undefined && args.claudeEffort === undefined) return run(args)
           const saved = await this.defaults.read()
-          const model = args.claudeModel === undefined ? saved.claudeModel : args.claudeModel
+          const model =
+            args.claudeModel === undefined ? this.defaultModel(saved.claudeModel) : args.claudeModel
           const choice = this.choice(model ?? "", args.claudeEffort ?? "", saved.claudeEffort)
           return run({
             ...args,
@@ -522,7 +529,7 @@ export class Agents {
           const input: { model?: string; effort?: string } = args
           const saved = await this.defaults.read()
           const first = this.accounts.models[0]!.id
-          const usual = saved.claudeModel || first
+          const usual = this.defaultModel(saved.claudeModel) ?? first
           const choice = this.choice(input.model ?? usual, input.effort ?? "", saved.claudeEffort)
           const model = choice.model || first
           const effort =
