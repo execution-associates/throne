@@ -1,20 +1,20 @@
 // The site's part of a request, for a test: it says whose it is, which the site does after a sign-in.
 import { WorkerEntrypoint } from "cloudflare:workers"
 import { connect } from "cloudflare:sockets"
-import { machineUrl, openUrl } from "../src/address.ts"
+import { accountOf, machineUrl, openUrl } from "../src/address.ts"
 import { times } from "../src/browser/browser.ts"
 import { outside } from "../src/shell/relay.ts"
 import type { Asked, Spent } from "../src/agents/model.ts"
 import type { OwnTerms } from "../src/limits.ts"
 import { Net as Real } from "../src/jobs/host.ts"
-import { Guard as RealGuard } from "../src/guard.ts"
+import { reached } from "./reached.ts"
+import { Box as RealBox } from "../src/worker.ts"
+import { boxOf } from "../src/box/box.ts"
+import { how } from "./box.ts"
+import { held, turns, waitingNow } from "../src/box/net.ts"
+export { BoxNet, StandBox } from "./box.ts"
+import { Guard as RealGuard } from "../src/worker.ts"
 export { AgentHost, Browser, Door, Host, Measured } from "../src/worker.ts"
-/** A guard that a test can have begun anew, as a deploy does. */
-export class Guard extends RealGuard {
-  crash(): void {
-    this.ctx.abort("begun anew")
-  }
-}
 
 // The shell's internet: three names, and one server behind each public address, the test's own.
 outside.addresses = async (name) =>
@@ -45,15 +45,7 @@ outside.dial = (address, port) => {
  */
 export class Net extends Real {
   protected override out(url: URL, init: RequestInit): Promise<Response> {
-    const { HOSTS, OUTSIDE } = this.env as unknown as Env
-    const path = url.pathname + url.search
-    if (OUTSIDE && url.hostname.endsWith(".example.org"))
-      return fetch(`${OUTSIDE}/web/${url.hostname}${path}`, init)
-    if (!url.hostname.endsWith(".example"))
-      return Promise.resolve(new Response("a test asks nobody outside", { status: 599 }))
-    const headers = new Headers(init.headers)
-    headers.set("x-test-host", url.host)
-    return fetch(HOSTS + path, { ...init, headers })
+    return reached(url, init, this.env as never)
   }
 }
 
@@ -65,9 +57,11 @@ interface Env {
     rest(account: string, on: boolean): Promise<void>
     everything(account: string): Promise<Response>
     forget(account: string): Promise<void>
+    endContainers(account: string): Promise<void>
     network(account: string, on: boolean): Promise<void>
   }
-  readonly GUARDS: { getByName(name: string): { crash(): Promise<void> } }
+  readonly GUARDS: DurableObjectNamespace<Guard>
+  readonly BOXES: DurableObjectNamespace<{ fall(): Promise<void> }>
   readonly HOSTS: string
   readonly SITE: string
   readonly PAGES?: string
@@ -79,6 +73,21 @@ interface Env {
   readonly CHROME?: string
   readonly TIMES?: string
 }
+/** One whose machine falls over as it stands, as where it is moved or has no memory left. */
+export class Guard extends RealGuard {
+  crash(): void {
+    this.ctx.abort("begun anew")
+  }
+  fall(): void {
+    this.ctx.facets.abort("throne", new Error("the test had it fall"))
+  }
+}
+/** One that is begun anew beside its container, as at a deploy. */
+export class Box extends RealBox {
+  fall(): void {
+    this.ctx.abort("the test had it fall")
+  }
+}
 /** What the site does with a whole machine. */
 const does: Record<string, (door: Env["DOOR"], whose: string) => Promise<Response>> = {
   machine: async (door, whose) => new Response(await door.machine(whose)),
@@ -86,6 +95,7 @@ const does: Record<string, (door: Env["DOOR"], whose: string) => Promise<Respons
   rest: async (door, whose) => (await door.rest(whose, true), new Response("rests")),
   go: async (door, whose) => (await door.rest(whose, false), new Response("goes on")),
   forget: async (door, whose) => (await door.forget(whose), new Response("forgotten")),
+  "end-containers": async (door, whose) => (await door.endContainers(whose), new Response("ended")),
   "net-off": async (door, whose) => (await door.network(whose, false), new Response("off")),
   "net-on": async (door, whose) => (await door.network(whose, true), new Response("on")),
 }
@@ -108,6 +118,29 @@ export default {
     }
     const what = does[request.headers.get("x-test-does") ?? ""]
     if (whose && what) return what(env.DOOR, whose)
+    // What of the containers' web is held now, and was at the most since it was asked last (box/net.ts).
+    if (request.headers.has("x-test-held")) {
+      const { now, top, most } = held
+      held.top = now
+      return Response.json({ now, top, most, waiting: waitingNow() })
+    }
+    // How many may wait for the web and how long, from here on (box/net.ts).
+    if (request.headers.has("x-test-turns"))
+      return Response.json(Object.assign(turns, JSON.parse(request.headers.get("x-test-turns")!)))
+    // How the stand-ins of containers are from here on (box.ts).
+    if (request.headers.has("x-test-how"))
+      return Response.json(Object.assign(how, JSON.parse(request.headers.get("x-test-how")!)))
+    if (whose && request.headers.get("x-test-does") === "fall-box") {
+      const machine = env.GUARDS.idFromName(accountOf(whose)).toString()
+      await env.BOXES.getByName(boxOf(machine, request.headers.get("x-test-run")!))
+        .fall()
+        .catch(() => undefined)
+      return new Response("fell")
+    }
+    if (whose && request.headers.get("x-test-does") === "fall") {
+      await env.GUARDS.getByName(accountOf(whose)).fall()
+      return new Response("fell")
+    }
     if (new URL(request.url).pathname === "/")
       return new Response("<!doctype html><title>throne</title>", {
         headers: { "content-type": "text/html" },
@@ -151,6 +184,15 @@ export class TestMeter extends WorkerEntrypoint<Env> {
   }
   async limited(of: object) {
     await this.tell("limited", of)
+  }
+  containers(of: object) {
+    return this.tell("containers", of)
+  }
+  containing(of: object) {
+    return this.tell("containing", of)
+  }
+  async contained(of: object) {
+    await this.tell("contained", of)
   }
 }
 /** One from before there were limits to report. */

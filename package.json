@@ -21,6 +21,8 @@
     "scenes": "cd packages/ui && bunx vite build --logLevel error && bun scripts/scenes.ts",
     "look": "cd packages/ui && bun scripts/look.ts",
     "build:open": "cd packages/ui && THRONE_LINKED=open bunx vite build --bypass-lock -c vite.linked.ts --logLevel error",
+    "container:build": "bun packages/cloud/scripts/container.ts build",
+    "container:test": "bun packages/cloud/scripts/container.ts test",
     "build:cloud": "bun packages/cloud/scripts/bundle.ts",
     "build:share": "scripts/isb.ts exec dev -- bash -c 'cd packages/share && bun run build'",
     "check": "bun infra/verify/verify.ts check",

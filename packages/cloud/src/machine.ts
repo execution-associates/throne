@@ -47,6 +47,8 @@ export interface Env {
   readonly SHELL: string
   /** Whether it reaches the internet. */
   readonly SHELL_NET: boolean
+  /** Whether jobs run programs, in containers of their own. */
+  readonly BOXES: boolean
   /** Whether its agents have a browser. */
   readonly BROWSER: boolean
   /** Where its pages' frames are loaded from; SITE where they have no place of their own. */
@@ -317,6 +319,8 @@ export class Machine extends DurableObject<Env> {
       log,
       beside: this.parts.beside,
       host: this.env.HOST,
+      programs: this.env.BOXES,
+      files: () => this.parts.files,
       site: this.env.SITE,
       most: this.most,
       full: () => this.full(),

@@ -220,15 +220,13 @@ test("the browser is open so long a day, and its person hears before that is ove
 /** Limits with a meter that says `terms`, and is down where they are "down". */
 const metered = (first: unknown, most: object = {}) => {
   const meter = { terms: first, asked: 0 }
-  const it = counting(most, storage(), {
-    limited: async () => {},
-    browser: async (of: object) => {
-      expect(of).toEqual({ machine: "m1" })
-      meter.asked++
-      if (meter.terms === "down") throw new Error("the meter is down")
-      return meter.terms
-    },
-  })
+  const says = async (of: object) => {
+    expect(of).toEqual({ machine: "m1" })
+    meter.asked++
+    if (meter.terms === "down") throw new Error("the meter is down")
+    return meter.terms
+  }
+  const it = counting(most, storage(), { limited: async () => {}, browser: says, containers: says })
   return { ...it, meter }
 }
 const day = (n: number, month = 0) => Date.UTC(2026, month, n, 12)
@@ -329,6 +327,59 @@ test("switched off, it closes though it is open; what the meter said last holds 
     until,
   }
   expect((await it.limits.browserToday()).most).toBe(50)
+})
+
+test("containers: what the meter said last holds for an hour, a 0 until it says otherwise, and a month is said once", async () => {
+  const until = Date.UTC(2026, 1, 1)
+  const terms = { limits: { container_minutes: 10 }, since: Date.UTC(2026, 0, 1), until }
+  const it = metered(terms, { container_minutes: 20, container_run_minutes: 60 })
+  it.clock.now = day(5)
+  const runs = async (name: string, ms: number) => {
+    const box = await it.limits.boxOpens(name)
+    if ("limit" in box) return box.limit
+    it.clock.now += ms
+    it.limits.boxEnded(box.id)
+    return Math.round((box.until - it.clock.now + ms) / 60_000)
+  }
+  expect(await runs("a", minutes(8))).toBe(10)
+  expect(it.told).toEqual([])
+  expect(await runs("b", minutes(0.5))).toBe(2)
+  it.clock.now = day(6)
+  expect(await runs("c", minutes(0.5))).toBe(2)
+  // At 80 % once, and not again each day.
+  expect(it.told).toEqual([
+    expect.objectContaining({
+      limit: "container_minutes",
+      nearly: true,
+      why: "Jobs have run programs here for 8 of the 10 minutes that they may. After that they can't until February 1.",
+    }),
+  ])
+  it.told.length = 0
+  for (const n of [6, 7]) {
+    it.clock.now = day(n) + minutes(10)
+    expect(await runs("d", 0)).toBe("container_minutes")
+  }
+  expect(it.told).toHaveLength(1)
+  // Nobody answers: that holds for an hour, and then LIMITS.
+  it.meter.terms = "down"
+  it.clock.now += minutes(59)
+  expect(await it.limits.mayBox()).toMatchObject({ limit: "container_minutes", until })
+  it.clock.now += minutes(2)
+  expect(await it.limits.mayBox()).toBeNull()
+  // What is switched off stays so, however long nobody answers.
+  it.meter.terms = { ...terms, limits: { container_minutes: 0 } }
+  expect(await it.limits.mayBox()).toMatchObject({ limit: "container_minutes" })
+  it.meter.terms = "down"
+  it.clock.now += minutes(600)
+  expect((await it.limits.mayBox())?.why).toContain("may run no programs here now")
+  it.meter.terms = null
+  expect(await it.limits.mayBox()).toBeNull()
+  // The site had them ended, and the meter can't be asked just then: what it said before holds no more.
+  it.meter.terms = "down"
+  it.limits.boxesOff()
+  expect((await it.limits.mayBox())?.why).toContain("may run no programs here now")
+  it.meter.terms = null
+  expect(await it.limits.mayBox()).toBeNull()
 })
 
 test("what computes is set aside whole, then counts as long as it took, then as it is measured", () => {
@@ -1364,3 +1415,65 @@ test("a guard that is begun anew ends nothing that is open, and the cut that com
   await until(async () => !wire.open, 3000)
   console.log(`the cut arrived after ${Date.now() - began} ms`)
 }, 60_000)
+
+test("simultaneous runs reserve each place only once, even without a meter", async () => {
+  for (const places of [1, 5]) {
+    const { limits } = counting({ containers_at_once: places, container_minutes: 600 })
+    const results = await Promise.all(
+      Array.from({ length: places + 1 }, (_, n) => limits.boxOpens(`job-${n}`)),
+    )
+    expect(results.filter((one) => "id" in one)).toHaveLength(places)
+    expect(results).toContainEqual(
+      expect.objectContaining({ limit: "containers_at_once", soon: true }),
+    )
+  }
+})
+
+test("a missing reservation method cannot admit a run that needs a reservation", async () => {
+  const { limits } = metered({ limits: { container_room: 1 }, since: 0, until: null })
+  expect(await limits.boxOpens("one")).toMatchObject({ limit: "container_minutes", soon: true })
+})
+
+test("a lifetime allowance stays spent when old container records expire", async () => {
+  const it = metered({ limits: { container_minutes: 60 }, since: 0, until: null })
+  for (const name of ["a", "b"]) {
+    const box = await it.limits.boxOpens(name)
+    if ("limit" in box) throw new Error(box.why)
+    it.clock.now += minutes(30)
+    it.limits.boxEnded(box.id)
+  }
+  it.clock.now += minutes(401 * 24 * 60)
+  await it.limits.tellBoxes()
+  expect(it.kept.sql.exec("SELECT id FROM limits_boxes").toArray()).toEqual([])
+  expect(await it.limits.mayBox()).toMatchObject({ limit: "container_minutes" })
+  it.meter.terms = {
+    limits: { container_minutes: 60 },
+    since: it.clock.now,
+    until: it.clock.now + minutes(30 * 24 * 60),
+  }
+  expect(await it.limits.mayBox()).toBeNull()
+})
+
+test("a restart while reserving room cannot turn a pending request into permission", async () => {
+  const kept = storage()
+  const asking = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<string | null>()
+  const meter = {
+    containers: async () => ({ limits: { container_room: 1 }, since: 0, until: null }),
+    containing: async () => {
+      asking.resolve()
+      return answer.promise
+    },
+  }
+  const before = counting({}, kept, meter).limits
+  const one = before.boxOpens("job")
+  await asking.promise
+  const pending = before.boxesOpen()[0]!
+  expect(before.boxStands(pending.id)).toBe(false)
+  expect(await before.boxOpens("job")).toMatchObject({ soon: true })
+  const after = counting({}, kept, { ...meter, containing: async () => "full" }).limits
+  expect(await after.boxOpens("job")).toMatchObject({ why: "full" })
+  answer.resolve(null)
+  await one
+  expect(after.boxStands(pending.id)).toBe(false)
+})

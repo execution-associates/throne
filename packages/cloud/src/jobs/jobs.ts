@@ -39,9 +39,14 @@ import type { Decision } from "../../../server/src/decisions/rules.ts"
 import { Flows } from "./flows.ts"
 import type { Host } from "./host.ts"
 import { answerWith } from "./process.ts"
+import { type BoxHost, Programs } from "../box/programs.ts"
+import type { FileStore } from "../files/store.ts"
+import { filesOf } from "../../../server/src/jobs/spec.ts"
 
-const note =
-  "This throne is in the cloud, so of what is said below of a machine this is otherwise: a job is a script, or a pipeline of scripts, schedules, events and webhooks (no service, no Duet, no project). It runs in an isolate of its own, with no disk, no programs (Command) and nothing of Bun's; it has effect, throne, its own files and Node's modules that need none of those (crypto, path, buffer, url, zlib). fetch reaches public addresses only. A save checks its syntax, its imports and its contract, not its types: check those before. What stays in memory may be there or not in a later run, so keep nothing there. agent starts one of Throne's own agents in the cloud, in no repository. tellBot reaches the bots here."
+const withPrograms =
+  "Command.run([program, ...args], {cwd, env, stdin, log, files, keep}) runs a program in a Linux container that the run has for itself: Debian with Node, Python and uv, git, ffmpeg, ImageMagick, sqlite3, curl and jq, root in it, begun at its first program and gone with the run or as soon as the run stops to wait (sleep, waitFor, a call of another job). It works in /work, where the job's own files are, so `python3 clean.py` runs a clean.py saved beside main.ts. Of the machine's files it has those named in files, and keeps those named in keep, both by their whole paths in /files (a file or a folder); nothing else of a container is kept. It reaches the web by HTTP and HTTPS alone, and what goes by HTTPS passes throne's own handler readable, where it is neither kept nor logged. How long containers run is limited, for each and by the month. Command.unit is not here."
+const noteOf = (programs: boolean) =>
+  `This throne is in the cloud, so of what is said below of a machine this is otherwise: a job is a script, or a pipeline of scripts, schedules, events and webhooks (no service, no Duet, no project). It runs in an isolate of its own, with no disk and nothing of Bun's. ${programs ? withPrograms : "It runs no programs: Command is not here."} A script itself has effect, throne, its own files and Node's modules that need none of those (crypto, path, buffer, url, zlib). fetch reaches public addresses only. A save checks its syntax, its imports and its contract, not its types: check those before. What stays in memory may be there or not in a later run, so keep nothing there. agent starts one of Throne's own agents in the cloud, in no repository. tellBot reaches the bots here.`
 
 const nobody = (what: string) => async () => {
   throw new Error(`${what} are not in the cloud yet`)
@@ -62,7 +67,15 @@ export interface JobsDeps {
   readonly sealer: Seal
   readonly secrets: Pick<AgentSecrets, "values">
   readonly log: EventLog
-  readonly host: Pick<Host, "lookAt" | "read" | "part" | "check" | "may" | "mayRun" | "atLimit">
+  readonly host: Pick<
+    Host,
+    "lookAt" | "read" | "part" | "check" | "may" | "mayRun" | "atLimit" | "mayBox"
+  > &
+    BoxHost
+  /** Whether jobs run programs here at all. */
+  readonly programs: boolean
+  /** The machine's files, which a program is given and leaves. */
+  readonly files: () => FileStore
   /** What this machine may (limits.ts). */
   readonly most: Most
   /** Why nothing more can be kept now. */
@@ -226,12 +239,26 @@ export class Jobs {
       under: (work) => deps.hold(this.changing(() => writing("own", work))),
       log: say,
     })
+    const programs = new Programs({
+      host: deps.host,
+      files: deps.files(),
+      jobFiles: async (id) => {
+        const run = await store.run(id)
+        if (!run) throw new Error("there is no such run")
+        return filesOf(await store.specAt(run.job_id, run.revision))
+      },
+    })
+    if (deps.programs)
+      deps.hold(
+        programs.tidy().catch((error: unknown) => say(`jobs: what was half kept stays: ${error}`)),
+      )
     answerWith(
       (request, op) =>
         writing(op === "step/end" || op === "done" ? "kept" : "own", () =>
           runner.serveSdk(request, op),
         ),
       deps.most.part_minutes,
+      Object.assign(programs, { hold: deps.hold }),
     )
     this.flows = new Flows({
       db,
@@ -239,12 +266,26 @@ export class Jobs {
       atOnce: deps.most.runs_at_once,
       noPlace: () => deps.hold(deps.host.atLimit("runs_at_once").catch(() => undefined)),
       may: async (run, begins) =>
-        this.noRoom() ?? (await deps.host.mayRun(run, begins, await this.codeOf(run))),
+        this.noRoom() ??
+        (begins && (await this.runsPrograms(run)) ? await this.mayBox() : null) ??
+        (await deps.host.mayRun(run, begins, await this.codeOf(run))),
+      mayBox: () => this.mayBox(),
       mayBegin: async () => this.noRoom() ?? (await deps.host.may("run")),
       mayCompute: async () => this.noRoom() ?? (await deps.host.may("compute")),
       hold: deps.hold,
       changed: () => this.look(),
       log: say,
+      // Also one that no script of this machine's was at: it waited, or the machine that ran it is gone.
+      ended: (run) => {
+        if (deps.programs)
+          deps.hold(
+            programs
+              .over(run, true)
+              .catch((error: unknown) =>
+                say(`jobs: the container of ${run} was not ended: ${error}`),
+              ),
+          )
+      },
     })
     const { flows } = this
     runner.control = {
@@ -334,7 +375,7 @@ export class Jobs {
       alerts: this.alerts,
       bind: beside.bindHooks,
       hookNames: beside.hookNames,
-      here: { note, refuses: refused },
+      here: { note: noteOf(deps.programs), refuses: refused },
     }).map((one) =>
       one.method === "GET"
         ? one
@@ -406,6 +447,21 @@ export class Jobs {
     if (!told.has(how.trigger_kind)) return
     const no = this.noRoom() ?? (await this.deps.host.may("run"))
     if (no && !no.soon) throw new JobError(no.why, 429)
+  }
+  /** Whether its code runs programs, as far as that can be read in it. */
+  private async runsPrograms(id: string): Promise<boolean> {
+    const run = await this.store.run(id)
+    if (!run) return false
+    const { settings: _, ...spec } = await this.store.specAt(run.job_id, run.revision)
+    return Object.values(filesOf(spec)).some((text) => /\bCommand\s*\.\s*run\b/.test(text))
+  }
+  /**
+   * Why a run that runs programs waits before it begins. Where nothing says that it will be otherwise
+   * later, or it can't be asked, it begins, and its first program says why it isn't run.
+   */
+  private async mayBox(): Promise<Refusal | null> {
+    const no = await this.deps.host.mayBox().catch(() => null)
+    return no !== null && no.until !== null ? no : null
   }
   /** What a run's script is loaded under, so that one that was loaded today goes on (limits.ts). */
   private async codeOf(id: string): Promise<string | undefined> {

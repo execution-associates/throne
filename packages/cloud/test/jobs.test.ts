@@ -111,7 +111,7 @@ test("what cannot be in the cloud is refused in plain words, as it is saved or a
     /main\.ts: node:fs needs a machine: a job in the cloud has no disk/,
   )
   expect(await says(with_(`import { spawn } from "child_process"\nvoid spawn`))).toContain(
-    "starts no programs",
+    "Command.run",
   )
   expect(await says(with_(`import { Database } from "bun:sqlite"\nvoid Database`))).toContain(
     "does not run on Bun",
@@ -144,7 +144,7 @@ test("what cannot be in the cloud is refused in plain words, as it is saved or a
     ),
   )
   for (const [which, why] of [
-    ["shell", "a job in the cloud starts no programs"],
+    ["shell", "this throne has no containers for programs"],
     ["file", "a job in the cloud has no disk"],
     ["bot", "there is no bot named jess"],
     ["secret", "the secret NOPE is not among this job's settings"],
