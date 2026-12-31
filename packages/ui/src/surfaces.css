@@ -65,7 +65,7 @@
   background-color: var(--plate);
   box-shadow:
     0 0 0 1px var(--box-edge),
-    0 4px 20px rgb(0 0 0 / 3.5%);
+    var(--input-depth);
 }
 .app[data-scheme="dark"] .compose-box {
   background-color: color-mix(in srgb, var(--fg) 9%, var(--plate));
@@ -77,12 +77,25 @@
   --box-edge: color-mix(in srgb, var(--fg) 26%, transparent);
 }
 
-/* A field is a well: filled, with a line that comes up strong while it is typed in. */
+/* What every input stands on the page by, as claude.ai's do: one wide soft shadow. A dark
+   page takes more of it to show. */
+:root,
+.app {
+  --input-depth: 0 4px 20px rgb(0 0 0 / 7.5%);
+}
+.app[data-scheme="dark"] {
+  --input-depth: 0 4px 20px rgb(0 0 0 / 30%);
+}
+
+/* A field is filled, with a line that comes up strong while it is typed in. */
 .field {
   background-color: var(--well);
+  box-shadow: var(--input-depth);
 }
 .field:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--white);
+  box-shadow:
+    inset 0 0 0 1px var(--white),
+    var(--input-depth);
 }
 
 @media (width < 860px) {

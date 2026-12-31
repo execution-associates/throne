@@ -7,7 +7,6 @@ import { pageClass, Problem } from "../jobs/parts.ts"
 import { claudeRoute, href } from "../routes.ts"
 import { Bar } from "../ui.ts"
 import { Button } from "../ui/Button.ts"
-import { fieldClass } from "../ui/Field.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Prose } from "../ui/Prose.ts"
 import { chatMark, unreadDot } from "./mark.ts"
@@ -421,10 +420,12 @@ export const ClaudePage = Html.component({
             .on("submit", M.ClickedSend(), { preventDefault: true })
             .children(
               model.unsent !== "" && Problem(h, model.unsent),
-              h.div.class("flex items-end gap-2").children(
+              h.div.class("compose-box flex items-end gap-2 rounded-box p-2").children(
                 h.textarea
-                  .class(fieldClass("claude-input min-h-row flex-1 resize-none py-2"))
-                  .attr("rows", "2")
+                  .class(
+                    "claude-input compose-field min-h-control min-w-0 flex-1 resize-none border-0 bg-transparent px-2 text-14 text-strong placeholder:text-muted focus:outline-none",
+                  )
+                  .attr("rows", "1")
                   .attr(
                     "aria-label",
                     thread === "" ? "Message" : task ? "Reply to task" : "Reply in thread",
