@@ -430,7 +430,7 @@ const paired: Host["paired"] = async (tap) => {
       if (!order || !(error instanceof Error) || error.message !== "unreachable") throw error
       return register()
     })
-    await keepMachine({ user: at.user, ...machine, own })
+    await keepMachine({ user: at.user, ...machine, own, ...(order ? { order } : {}) })
     kept = true
     say(at, { t: "kept" })
     const done = await told()
@@ -664,6 +664,19 @@ export const setupOrder = async (query: URLSearchParams, tap: Parameters<Host["p
     return location.replace(`/start/setup?order=${order}#${fragment}`)
   }
   const pending = await orderOf(one.id, order)
+  // A lost final reply can leave the machine enrolled and its invitation spent.
+  // Check the pinned machine itself before discarding a still-live invitation.
+  const saved = (await machinesOf(one.id)).find((machine) => machine.order === order)
+  if (saved && (await tokenOf(one.id))) {
+    const session = await sessions(saved.id)({ plain: () => {}, over: () => {} }).catch(
+      () => undefined,
+    )
+    if (session) {
+      session.close()
+      await dropOrder(one.id, order)
+      return { id: saved.id, name: saved.name }
+    }
+  }
   if (!pending) throw new Error("missing-order")
   if (!(await tokenOf(one.id))) await registerBrowser(one)
   try {

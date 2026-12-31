@@ -10,6 +10,7 @@
 import { type HeldKey, heldKey, randomBytes, toBase64url } from "@throne/link"
 
 export interface KeptMachine {
+  readonly order?: string
   /** The site's account it is in. */
   readonly user: string
   readonly id: string

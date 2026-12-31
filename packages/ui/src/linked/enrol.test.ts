@@ -9,11 +9,13 @@ import {
   type PairingSaid,
   Responder,
   type Secure,
+  sessionPattern,
+  sessionPrologue,
   toBase64url,
   toJson,
 } from "@throne/link"
 import { setupMachine } from "./gate.ts"
-import { orderOf, type PendingOrder, usable } from "./keep.ts"
+import { keepMachine, type KeptMachine, orderOf, type PendingOrder, usable } from "./keep.ts"
 import { setupOrder } from "./web.ts"
 
 const order = "50e91a24-6811-42ba-a672-3a4e08e90369"
@@ -46,6 +48,7 @@ const site = vi.hoisted(() => {
 // happy-dom has no IndexedDB. Model the unique keys and structured cloning at its boundary.
 const storage = () => {
   const orders = new Map<string, PendingOrder>()
+  const machines = new Map<string, KeptMachine>()
   return {
     open() {
       const request = {
@@ -64,7 +67,15 @@ const storage = () => {
                       ? { token: "token" }
                       : structuredClone(orders.get(JSON.stringify(key))),
                 }),
-                getAll: () => ({ result: [] }),
+                getAll: () => ({ result: structuredClone([...machines.values()]) }),
+                put(value: KeptMachine) {
+                  machines.set(value.id, structuredClone(value))
+                  return { result: value.id }
+                },
+                delete(key: unknown) {
+                  orders.delete(JSON.stringify(key))
+                  return { result: undefined }
+                },
                 add(value: PendingOrder) {
                   const key = JSON.stringify([value.user, value.order])
                   if (orders.has(key)) change.error = new DOMException("taken", "ConstraintError")
@@ -166,4 +177,38 @@ test("a peer with the order secret cannot skip the browser passkey step", async 
   expect(messages).toEqual([{ t: "same" }])
   expect(site.fetch.mock.calls.map(([path]) => path)).toEqual(["/api/me", "/api/me"])
   expect((await orderOf("owner", order))?.secret).toBe(pending.secret)
+})
+
+test("a lost final setup reply reopens the pinned machine without repeating enrolment", async () => {
+  await setupOrder(prepare, vi.fn())
+  const pending = (await orderOf("owner", order))!
+  await keepMachine({
+    order,
+    user: "owner",
+    id: machine,
+    key: keys.public,
+    name: "home",
+    own: pending.own,
+  })
+  const peer = new Responder(sessionPattern, {
+    staticKeypair: keys,
+    prologue: sessionPrologue(machine),
+  })
+  let offered = false
+  let secure: Secure | undefined
+  site.sockets.mockImplementation((url, socket) => {
+    expect(url.pathname).toBe("/api/link/app/connect")
+    socket.send = (data) => {
+      const bytes = data as Uint8Array
+      if (offered) secure = peer.finish(bytes).secure
+      else {
+        offered = true
+        const reply = peer.reply(bytes, new Uint8Array())
+        socket.dispatchEvent(new MessageEvent("message", { data: reply }))
+      }
+    }
+  })
+  await expect(setupOrder(enrol, vi.fn())).resolves.toEqual({ id: machine, name: "home" })
+  expect(secure?.remote).toEqual((await usable(pending.own)).public)
+  expect(await orderOf("owner", order)).toBeUndefined()
 })
