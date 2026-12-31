@@ -399,18 +399,26 @@ export class Shell {
           (got) => (got as { can?: unknown } | null)?.can !== false,
           // One that has nothing to say to that is awake all the same.
           (error: unknown) =>
-            error instanceof PageQuiet || error instanceof PageLeft ? undefined : true,
+            error instanceof PageQuiet || error instanceof PageLeft ? error : true,
         ),
       ]),
     )
+    let left: PageLeft | undefined
     let unable: Offer | undefined
     for (const one of order) {
       const can = await answers.get(one.page)
+      if (can instanceof PageLeft) left = can
+      if (can instanceof ShellError) continue
       // Theirs is asked even if it can't: it says so, and why.
       if (can || (can === false && agent === undefined && one === first)) return one
       if (can === false) unable ??= one
     }
     if (unable) return unable
+    // A reload can take the page during the probe, before terminal.run. Let starts ask the
+    // replacement, just as it does when the page leaves during terminal.run.
+    if (left) throw left
+    // The old socket may still look open even though a new page joined during the probe.
+    if ((await pages()).some((one) => !answers.has(one.page))) throw new PageLeft()
     throw new ShellError(
       `Throne is open in ${[...new Set(order.map((one) => one.label))].join(" and in ")}, but doesn't answer there: the device may be asleep. Ask them to open Throne there, or anywhere else.`,
       "unavailable",
