@@ -290,7 +290,8 @@ const opened = async (path = "/agents"): Promise<Page> => {
   page.on("pageerror", (error) => wrong.push(String(error)))
   page.on("console", (one) => {
     const text = one.text().slice(0, 300)
-    if (text.startsWith("shell:")) lines.push(`${new Date().toISOString().slice(14, 23)} ${text}`)
+    if (text.startsWith("shell:") || one.type() === "error")
+      lines.push(`${new Date().toISOString().slice(14, 23)} ${text}`)
     if (process.env.SAY) console.log("page:", text)
   })
   await page.evaluateOnNewDocument(() => {
@@ -342,7 +343,7 @@ const shows = (page: Page, what: RegExp, ms = startMs) =>
   }, ms).catch(async () => {
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/stuck.png` })
     throw new Error(
-      `the screen never showed ${what}:\n${await screen(page)}\n${await page.evaluate(() => document.body.innerText)}`,
+      `the screen never showed ${what}:\n${await screen(page)}\n${await page.evaluate(() => document.body.innerText)}\n${[...wrong, ...lines.slice(-30)].join("\n")}`,
     )
   })
 const terminals = async (who = ann) =>
