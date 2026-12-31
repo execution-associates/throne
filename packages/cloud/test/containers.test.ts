@@ -188,6 +188,46 @@ test("cut off while a program goes on, the run finds it again and starts it no s
   expect(output).toBe("begun 1\ndone\n")
 }, 90_000)
 
+test("a retry rejoins its own program and leaves its edited inputs alone", async () => {
+  await write(ann, "/files/retry", "original")
+  await make(
+    ann,
+    "retry-cut",
+    `const said = yield* Step.run("count", { retries: 1, backoff: "50 millis" },
+    Command.run(["count", "9000", "/files/retry"], { log: true, files: ["/files/retry"], keep: ["/files/retry"] }))
+  return said.out`,
+  )
+  const id = await begun(ann, "retry-cut")
+  await until(async () =>
+    ((await ann.ask("GET", `/api/runs/${id}/log`)).body.log as string).includes("begun 2"),
+  )
+  await doors(ann, "fall")
+  expect((await ended(ann, id)).output).toBe("begun 2\ndone\n")
+  expect(await file(ann, "/files/retry")).toBe("edited")
+}, 90_000)
+
+test("concurrent starts take at most eight places", async () => {
+  const result = await does(
+    ann,
+    `return yield* Effect.all(Array.from({ length: 10 }, (_, i) =>
+    all(Command.run(["count", "4000", "", String(i)]))), { concurrency: 10 })`,
+  )
+  expect(
+    result.filter((one: { failed?: string }) => one.failed?.includes("at most 8")),
+  ).toHaveLength(2)
+}, 60_000)
+
+test("a lost reply to a replacement starts it only once", async () => {
+  await stands({ replacement: 2 })
+  try {
+    expect(await does(ann, `return (yield* Command.run(["count", "500"])).out`)).toBe(
+      "begun 1\ndone\n",
+    )
+  } finally {
+    await stands({ replacement: 0 })
+  }
+}, 60_000)
+
 test("it ends with its run, as the run waits, and when it is cancelled; what waited has a new one", async () => {
   expect(
     await does(

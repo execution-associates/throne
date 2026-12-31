@@ -250,6 +250,10 @@ export class Box extends DurableObject<Env> {
 
   // ---- programs ------------------------------------------------------------------------------
 
+  /** A recovered script must leave the program's working files as it found them. */
+  has(id: string): boolean {
+    return this.kv.get(`program:${id}`) !== undefined
+  }
   /**
    * Starts a program, once: asked again by the same id, that one goes on, or has ended. One that a
    * container was lost with is "lost", once, and is not started again by itself. `anew`: the one before
@@ -262,23 +266,26 @@ export class Box extends DurableObject<Env> {
     anew: boolean,
     asked: ReadableStream<Uint8Array>,
   ): Promise<"started" | "lost" | "stopped" | { readonly why: string }> {
-    return this.asks(async () => {
-      const { state } = this
-      if (!state || state.over || !this.container.running) throw new Error("there is no container")
-      const had = this.kv.get<number>(`program:${id}`)
-      if (!anew && had !== undefined && had !== state.begun) {
-        this.kv.delete(`program:${id}`)
-        return "lost"
-      }
-      if (anew) await this.run([tool, "forget", id])
-      if (this.killed.has(turn)) return "stopped"
-      this.kv.put(`program:${id}`, state.begun)
-      const { code, err } = await this.run([tool, "start", id], asked)
-      if (code !== 0) return { why: `it could not be started: ${tail(err)}` }
-      // Too soon to be ended there as that was asked for.
-      if (this.killed.has(turn)) await this.run([tool, "kill", id])
-      return "started"
-    })
+    return this.inTurn(() =>
+      this.asks(async () => {
+        const { state } = this
+        if (!state || state.over || !this.container.running)
+          throw new Error("there is no container")
+        const had = this.kv.get<number | { begun: number; turn: string }>(`program:${id}`)
+        const begun = typeof had === "number" ? had : had?.begun
+        // A lost reply repeats the same turn. Forgetting twice would kill its replacement.
+        const replace = anew && (typeof had === "number" || had?.turn !== turn)
+        if (!replace && begun !== undefined && begun !== state.begun) return "lost"
+        if (replace) await this.run([tool, "forget", id])
+        if (this.killed.has(turn)) return "stopped"
+        this.kv.put(`program:${id}`, { begun: state.begun, turn })
+        const { code, err } = await this.run([tool, "start", id], asked)
+        if (code !== 0) return { why: `it could not be started: ${tail(err)}` }
+        // Too soon to be ended there as that was asked for.
+        if (this.killed.has(turn)) await this.run([tool, "kill", id])
+        return "started"
+      }),
+    )
   }
   /** What a program says from so many bytes of each way on, and how it ended (hearing.ts). */
   follow(id: string, out: number, err: number): Promise<ReadableStream<Uint8Array>> {

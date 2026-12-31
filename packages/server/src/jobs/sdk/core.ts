@@ -691,6 +691,9 @@ interface Place {
   readonly near: string
   /** Inside a step's fn. A replay skips what is made there with its step, so it has no turn. */
   readonly nested: boolean
+  /** Only failed tries advance the program identity. An interrupted try resumes in place. */
+  readonly programAttempt?: number
+  programs?: number
   /** How many calls of each name were made from here. */
   readonly made: Map<string, number>
   /** The places the script has been to in this part. */
@@ -743,9 +746,11 @@ export const __place = {
   },
   /** What a program that is run from there is known by: it is no call of throne's, and moves nothing on. */
   program(from: Place, argv: ReadonlyArray<string>): string {
-    const nth = (from.made.get("program") ?? 0) + 1
-    from.made.set("program", nth)
-    return idOf(from.id, "program", nth, ...argv)
+    const nth = (from.programs ?? 0) + 1
+    from.programs = nth
+    return from.programAttempt && from.programAttempt > 1
+      ? idOf(from.id, "program", nth, from.programAttempt, ...argv)
+      : idOf(from.id, "program", nth, ...argv)
   },
 }
 export type __Place = Place
@@ -754,13 +759,13 @@ const idOf = (...parts: ReadonlyArray<string | number>) =>
 
 /** A place of its own inside another: the calls made in it are after no other's. */
 const placeIn = (
-  { been }: Pick<Place, "been">,
+  { been, programAttempt = 1 }: Pick<Place, "been" | "programAttempt">,
   nested: boolean,
   ...parts: ReadonlyArray<string | number>
 ): Place => {
   const id = idOf(...parts)
   been.add(id)
-  return { id, near: id, nested, made: new Map(), been }
+  return { id, near: id, nested, made: new Map(), been, programAttempt }
 }
 /** The key of the nth call of a name: at most the 200 characters throne keeps. */
 const keyFor = (name: string, n: number | "") =>
@@ -982,6 +987,7 @@ export async function __begin(
       id,
       near: kept || old ? id : from.near,
       nested: from.nested,
+      programAttempt: from.programAttempt ?? 1,
       made: new Map(),
       been,
     })
@@ -1041,12 +1047,14 @@ export async function __begin(
     if (service) return direct(options, fn)
     inFlight++
     const tell = <A>(work: () => Promise<A>) => (made.nested ? work() : inTurn(made.key, work))
-    const inside = placeIn({ been }, true, made.id, "in")
     try {
-      const begun = await call<{ done: boolean; output?: T; error?: string; attempt: number }>(
-        "step/begin",
-        { ...made, kind: "step" },
-      )
+      const begun = await call<{
+        done: boolean
+        output?: T
+        error?: string
+        attempt: number
+        programAttempt?: number
+      }>("step/begin", { ...made, kind: "step" })
       if (begun.done) {
         return await tell(async () => {
           if (begun.error !== undefined) throw new Error(begun.error)
@@ -1056,6 +1064,8 @@ export async function __begin(
       const most = Math.min(Math.max(options.retries ?? 0, 0), 10) + 1
       for (let attempt = begun.attempt; ; attempt++) {
         try {
+          const programAttempt = (begun.programAttempt ?? 1) + attempt - begun.attempt
+          const inside = placeIn({ been, programAttempt }, true, made.id, "in")
           const work = Promise.resolve().then(() => place.run(inside, fn))
           const output = await (options.timeout_seconds
             ? Promise.race([

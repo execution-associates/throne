@@ -11,6 +11,7 @@ import { Hearing, mostSaid } from "./hearing.ts"
 export type BoxHost = Pick<
   Host,
   | "boxOpen"
+  | "boxHas"
   | "boxPut"
   | "boxFilled"
   | "boxStart"
@@ -154,7 +155,13 @@ export class Programs {
       if (part.aborted || this.ended.has(turn)) throw new Failed("it was stopped")
     }
     // Before a container is begun for it, which costs time and money.
-    const files = await this.wanted(paths(body.files, "files"))
+    const { host } = this.deps
+    const inputs = paths(body.files, "files")
+    const recovering =
+      inputs.length > 0 &&
+      !this.hearing.one(run, name) &&
+      (await sure(() => host.boxHas(run, name), wanted))
+    const files = recovering ? [] : await this.wanted(inputs)
     paths(body.keep, "keep")
     let no = await this.opened(run, wanted)
     // Asked again here for a while, and by the script after: neither is counted as its own time.
@@ -166,43 +173,46 @@ export class Programs {
       if (no.soon) return { waits: true, why: no.why }
       throw new Failed(no.why)
     }
-    const { host } = this.deps
-    for (const file of files)
-      await sure(() => host.boxPut(run, file.path, this.reading(file)), wanted)
-    const { hearing } = this
-    const before = hearing.one(run, name)
-    if (before) {
-      // Its end was asked for, and this is another try: what is left of it is not waited for in vain.
-      for (const late = Date.now() + 10_000; this.ended.has(before.turn) && !before.over;) {
-        if (Date.now() > late) throw new Error("the one before it has not ended yet")
-        await new Promise((done) => setTimeout(done, 50))
+    // Reserve a place through the start reply, so concurrent starts cannot take the same place.
+    return this.inTurn(run, async () => {
+      wanted()
+      const { hearing } = this
+      const before = hearing.one(run, name)
+      if (before) {
+        // Its end was asked for, and this is another try: what is left of it is not waited for in vain.
+        for (const late = Date.now() + 10_000; this.ended.has(before.turn) && !before.over;) {
+          if (Date.now() > late) throw new Error("the one before it has not ended yet")
+          await new Promise((done) => setTimeout(done, 50))
+        }
+        // Only one that failed is started again.
+        if (before.turn === turn || !before.over || before.over.code === 0) {
+          before.turn = turn
+          return { begun: true } as const
+        }
       }
-      // Only one that failed is started again.
-      if (!before.over || before.over.code === 0) {
-        before.turn = turn
-        return { begun: true }
-      }
-    }
-    if (hearing.going(run) >= mostPrograms)
-      throw new Failed(`a run has at most ${mostPrograms} programs at the same time`)
-    const asked = JSON.stringify({ ...program, most: mostSaid })
-    const how = await sure(
-      () => host.boxStart(run, name, turn, before !== undefined, streamOf(asked)),
-      wanted,
-    )
-    if (how === "started") hearing.began(run, name, turn)
-    else
-      hearing.failed(
-        run,
-        name,
-        turn,
-        how === "lost"
-          ? { code: 137, why: "The container that it ran in was lost with it." }
-          : how === "stopped"
-            ? { code: 137, why: "it was stopped" }
-            : { code: 1, why: how.why },
+      if (hearing.going(run) >= mostPrograms)
+        throw new Failed(`a run has at most ${mostPrograms} programs at the same time`)
+      for (const file of files)
+        await sure(() => host.boxPut(run, file.path, this.reading(file)), wanted)
+      const asked = JSON.stringify({ ...program, most: mostSaid })
+      const how = await sure(
+        () => host.boxStart(run, name, turn, before !== undefined, streamOf(asked)),
+        wanted,
       )
-    return { begun: true }
+      if (how === "started") hearing.began(run, name, turn)
+      else
+        hearing.failed(
+          run,
+          name,
+          turn,
+          how === "lost"
+            ? { code: 137, why: "The container that it ran in was lost with it." }
+            : how === "stopped"
+              ? { code: 137, why: "it was stopped" }
+              : { code: 1, why: how.why },
+        )
+      return { begun: true } as const
+    })
   }
   /** Has a container there with the job's files in it; whoever comes meanwhile waits until they are. */
   private opened(run: string, wanted: () => void) {
@@ -333,7 +343,11 @@ export class Programs {
     this.told.delete(run)
     await host.boxEnd(run, whole)
     // And what was just beginning, before the next part of the run begins anything.
-    if (this.turns.has(run)) await this.inTurn(run, () => host.boxEnd(run, whole))
+    if (this.turns.has(run))
+      await this.inTurn(run, () => {
+        this.hearing.end(run)
+        return host.boxEnd(run, whole)
+      })
   }
   /** What a machine that fell had not kept whole. */
   async tidy(): Promise<void> {

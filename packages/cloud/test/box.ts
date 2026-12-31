@@ -21,7 +21,14 @@ const read = (from: ReadableStream<Uint8Array> | undefined) =>
   from ? new Response(from).arrayBuffer().then((all) => new Uint8Array(all)) : new Uint8Array()
 
 /** What a test has them do: how long one takes to begin, how often ending one fails, and one that is gone without a word. */
-export const how = { beginMs: 0, failsToEnd: 0, vanish: false, hollow: false, begun: 0 }
+export const how = {
+  beginMs: 0,
+  failsToEnd: 0,
+  vanish: false,
+  hollow: false,
+  begun: 0,
+  replacement: 0,
+}
 
 class Stand implements Container {
   private there = false
@@ -195,6 +202,8 @@ class Stand implements Container {
         // Says how often it was begun in this container.
         const n = Number(text.decode(this.files.get("/count") ?? bytes.encode("0"))) + 1
         this.files.set("/count", bytes.encode(String(n)))
+        if (second && n === 1) return 1
+        if (second) this.files.set(second, bytes.encode("edited"))
         to.out += `begun ${n}\n`
         await wait(Number(first))
         to.out += "done\n"
@@ -282,6 +291,14 @@ class Stand implements Container {
 /** By the objects' ids: a container goes on when its object is begun anew. */
 const stands = new Map<string, Stand>()
 export class StandBox extends Real {
+  override async start(...args: Parameters<Real["start"]>) {
+    if (!how.replacement) return super.start(...args)
+    // The transport delivers a replacement but drops its first reply.
+    args[2] = true
+    const result = await super.start(...args)
+    if (--how.replacement) throw new Error("lost start reply")
+    return result
+  }
   fall(): void {
     this.ctx.abort("the test had it fall")
   }
