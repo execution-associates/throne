@@ -76,15 +76,16 @@ granted to each caller.
     is told where to set one. What the deployment's own provider says of a mistake stays in the guard,
     which says it in Throne's words (`model.ts`), and so do its models' names, the ids of calls and why an
     answer stopped; what was kept before that is put right once (`agents/named.ts`).
-  - A provider's limit on requests at once is the key's, so all machines share it, and a machine knows of
-    no other. At it (429, 503, 529, or words such as "Concurrency limit reached" with any status) a call
-    is no answer and is told to `METER` as nothing used, and it is asked again (`agents/line.ts`): after
-    a pause that doubles, by chance a little longer or shorter, for ten minutes for an agent that the
-    person wrote to and thirty for all else. A machine asks six at a time, fewer while it is turned away,
-    and puts first what the person waits for, then agents that go on by themselves, then rules' questions
-    and the summing up of conversations. Between machines that order holds only by the length of the
-    pauses. A deployment needs a limit from its provider for as many as are at work at the same moment:
-    waiting keeps a machine awake, and is slow.
+  - An optional `MODEL_QUEUE` shares the pace of included models across machines. The guard asks
+    `getByName("included").wait` with a call id, machine id and whether a person is waiting for the
+    answer. Only a grant allows a hold. Stop cancels the ticket. A 429 releases the hold for zero,
+    tells the queue how long to pause and joins it again with a fresh id. After two minutes the
+    person can continue the conversation by writing again. Accounts of the person's own bypass it.
+    An optional `MODEL_GATEWAY` selects a dedicated gateway for the binding. Each request skips
+    response caching and turns off logging. Check storage and export settings before deployment.
+    A machine also limits concurrent calls (`agents/line.ts`). It puts a person's questions first,
+    followed by background agents, then rules and summaries. Without a shared queue, busy calls
+    retry with increasing pauses for up to ten minutes for a person and thirty for background work.
   - `bots/bots.ts`: a bot is a lasting agent (`cloud_bots`) with throne's own records (`server/src/bots.ts`)
     and chat (`packages/chat`, its store, door and jobs). What reaches it is a row and an alarm, so an
     idle one costs nothing. It has a folder, `/files/bots/<name>`: `CLAUDE.md` is what it is told,

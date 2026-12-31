@@ -552,3 +552,96 @@ test("retired judges resolve once without revealing the binding", () => {
   expect(view.decides).toEqual(["m"])
   expect(JSON.stringify(view)).not.toContain("private")
 })
+
+test("a refusal releases its hold before the shared line retries with a fresh id", async () => {
+  const holds: Asked[] = []
+  const waits: { id: string; machine: string; foreground: boolean }[] = []
+  const pauses: number[] = []
+  const options: unknown[] = []
+  const config: ModelEnv = {
+    ...bound(async (_, _body, settings) => {
+      options.push(settings.gateway)
+      return options.length === 1
+        ? new Response("private", { status: 429, headers: { "retry-after": "7" } })
+        : Response.json({
+            choices: [{ message: { content: "ready" }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 41, completion_tokens: 2 },
+          })
+    }),
+    MODEL_GATEWAY: "dedicated",
+    MODEL_QUEUE: {
+      getByName: () => ({
+        wait: async (ticket) => {
+          waits.push(ticket)
+          expect(holds).toHaveLength(waits.length - 1)
+          expect(spent).toHaveLength(waits.length - 1)
+          return true
+        },
+        busy: async (ms) => {
+          pauses.push(ms)
+        },
+        cancel: async () => {},
+      }),
+    },
+    METER: {
+      ...env.METER!,
+      may: async (one) => {
+        holds.push(one)
+        return null
+      },
+    },
+  }
+  const answer = await askBound(config, { ...call("initial"), foreground: true })
+  expect(await answer.text()).toContain("ready")
+  expect(waits[0]).toEqual({ id: "initial", machine: "machine", foreground: true })
+  expect(waits[1]!.id).not.toEqual("initial")
+  expect(holds.map((one) => one.id)).toEqual(waits.map((one) => one.id))
+  expect(pauses).toEqual([7000])
+  expect(spent.map((one) => one.tokens)).toEqual([
+    { input: 0, output: 0, cache_read: 0, cache_write: 0 },
+    { input: 41, output: 2, cache_read: 0, cache_write: 0 },
+  ])
+  const privateCall = { id: "dedicated", skipCache: true, collectLog: false }
+  expect(options).toEqual([privateCall, privateCall])
+})
+
+test("expiry or stop while waiting costs nothing and does not send the prompt", async () => {
+  const cancelled: string[] = []
+  const holds: Asked[] = []
+  let calls = 0
+  const stop = new AbortController()
+  const config: ModelEnv = {
+    ...bound(async () => {
+      calls++
+      return new Response()
+    }),
+    METER: {
+      ...env.METER!,
+      may: async (one) => {
+        holds.push(one)
+        return null
+      },
+    },
+    MODEL_QUEUE: {
+      getByName: () => ({
+        wait: async (ticket) => {
+          if (ticket.id === "expires") return false
+          queueMicrotask(() => stop.abort())
+          return new Promise<boolean>(() => {})
+        },
+        busy: async () => {},
+        cancel: async (id) => {
+          cancelled.push(id)
+        },
+      }),
+    },
+  }
+  const expired = await askBound(config, call("expires"))
+  expect(expired.status).toBe(408)
+  expect(await expired.text()).toContain("continue")
+  expect((await askBound(config, call("cancelled"), stop)).status).toBe(499)
+  expect(cancelled).toEqual(["cancelled"])
+  expect(holds).toEqual([])
+  expect(spent).toEqual([])
+  expect(calls).toBe(0)
+})

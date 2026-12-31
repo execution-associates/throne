@@ -12,13 +12,26 @@ import type { Ledger } from "./ledger.ts"
 import { inTime, Late } from "./time.ts"
 import { SseReader } from "./sse.ts"
 
+/** One line across machines. It sees no prompt, price or answer. */
+export interface ModelQueue {
+  wait(ticket: { id: string; machine: string; foreground: boolean }): Promise<boolean>
+  cancel(id: string): Promise<void>
+  busy(afterMs: number): Promise<void>
+}
+
 export interface ModelEnv {
+  readonly MODEL_QUEUE?: { getByName(name: string): ModelQueue }
+  readonly MODEL_GATEWAY?: string
   /** A keyless, streaming chat model. Only the guard receives this binding. */
   readonly AI?: {
     run(
       id: string,
       body: Json,
-      options: { returnRawResponse: true; signal: AbortSignal },
+      options: {
+        returnRawResponse: true
+        signal: AbortSignal
+        gateway?: { id: string; skipCache: true; collectLog: false }
+      },
     ): Promise<Response>
   }
   /** The Messages base address, without `/v1/messages`. Takes precedence over AI. */
@@ -119,6 +132,7 @@ export function effortFor(model: ModelView | undefined, effort: string): string 
 }
 
 export interface ModelCall {
+  readonly foreground?: boolean
   readonly id: string
   readonly agent: string
   readonly model: string
@@ -303,11 +317,14 @@ export interface Calling {
   readonly stop: AbortController
   /** It is over, and what it used is on the books. */
   readonly over: () => void
+  readonly waiting?: (queued: boolean) => void
+  /** A refused attempt releases its hold. The next has its own id in the ledger. */
+  readonly attempt?: (id: string) => void
   readonly waits?: typeof waits
 }
 
 async function askBinding(
-  ai: NonNullable<ModelEnv["AI"]>,
+  env: ModelEnv,
   spec: ModelSpec,
   call: ModelCall,
   asked: Asked,
@@ -338,7 +355,12 @@ async function askBinding(
   delete body.model
   const quit = new AbortController()
   const ended = AbortSignal.any([signal, quit.signal])
-  const answer = await ai.run(spec.binding!, body, { returnRawResponse: true, signal: ended })
+  const gateway = env.MODEL_GATEWAY?.trim()
+  const answer = await env.AI!.run(spec.binding!, body, {
+    returnRawResponse: true,
+    signal: ended,
+    ...(gateway ? { gateway: { id: gateway, skipCache: true, collectLog: false } } : {}),
+  })
   if (signal.aborted) {
     void answer.body?.cancel().catch(() => undefined)
     throw new Error("it was stopped")
@@ -364,13 +386,88 @@ export async function askModel(
   call: ModelCall,
   calling: Calling,
 ): Promise<Response> {
-  const { machine, ledger, net, stop, waits: wait = waits } = calling
   const spec = specs(env).find((one) => one.id === call.model)
-  const base = env.MODEL_URL
   if (!spec) {
     calling.over()
     return refusal(`there is no model ${call.model} here`, 404)
   }
+  const deadline = Date.now() + 120_000
+  const { signal } = calling.stop
+  let current = call
+  for (;;) {
+    // No hold while waiting, including after a refusal. The original id still stops every attempt.
+    if (env.MODEL_QUEUE) {
+      const granted = await waitForModel(env.MODEL_QUEUE, current, calling, deadline)
+      if (!granted || signal.aborted) {
+        calling.over()
+        return signal.aborted
+          ? refusal("it was stopped", 499)
+          : refusal(
+              "The included model is still busy. Your conversation is saved. Send another message to continue.",
+              408,
+            )
+      }
+    }
+    const result = await attempt(env, current, calling, spec)
+    if (result instanceof Response) return result
+    current = { ...call, id: crypto.randomUUID() }
+    calling.attempt?.(current.id)
+  }
+}
+
+async function waitForModel(
+  namespace: NonNullable<ModelEnv["MODEL_QUEUE"]>,
+  call: ModelCall,
+  calling: Calling,
+  deadline: number,
+) {
+  const { signal } = calling.stop
+  const remaining = deadline - Date.now()
+  if (signal.aborted || remaining <= 0) return false
+  let queue: ModelQueue | undefined
+  let shown = false
+  const timer = setTimeout(() => {
+    shown = true
+    calling.waiting?.(true)
+  }, 250)
+  try {
+    queue = namespace.getByName("included")
+    return await inTime(
+      queue.wait({ id: call.id, machine: calling.machine, foreground: call.foreground === true }),
+      remaining,
+      signal,
+    )
+  } catch {
+    // Use the original stub for ordered delivery unless the connection has already failed.
+    if (queue) {
+      const withdraw = async (line: ModelQueue) => line.cancel(call.id)
+      void withdraw(queue)
+        .catch(() => withdraw(namespace.getByName("included")))
+        .catch(() => undefined)
+    }
+    return false
+  } finally {
+    clearTimeout(timer)
+    if (shown) calling.waiting?.(false)
+  }
+}
+
+function retryDelay(header: string | null) {
+  if (!header) return 3_000
+  const delay = /^\d+(?:\.\d+)?$/.test(header)
+    ? Number(header) * 1000
+    : Date.parse(header) - Date.now()
+  return Number.isFinite(delay) ? Math.max(1_000, delay) : 3_000
+}
+
+async function attempt(
+  env: ModelEnv,
+  call: ModelCall,
+  calling: Calling,
+  spec: ModelSpec,
+): Promise<Response | "retry"> {
+  const { machine, ledger, net, stop, waits: wait = waits } = calling
+  const base = env.MODEL_URL
   const { price } = spec
   // No text is more tokens than it has bytes, and none costs more than one written to the cache.
   const bytes = new TextEncoder().encode(call.body).byteLength
@@ -431,7 +528,7 @@ export async function askModel(
     // The guard sets the held cap last. Even a body with its own max_tokens cannot override it.
     if (!base) {
       answer = await inTime(
-        askBinding(env.AI!, spec, call, asked, stop.signal, wait),
+        askBinding(env, spec, call, asked, stop.signal, wait),
         wait.first,
         stop.signal,
       )
@@ -472,6 +569,24 @@ export async function askModel(
       late ? "the model did not answer in time" : "the model could not be reached",
       502,
     )
+  }
+  if (env.MODEL_QUEUE && answer.status === 429) {
+    void answer.body?.cancel().catch(() => undefined)
+    const after = retryDelay(answer.headers.get("retry-after"))
+    // Tell everybody to wait, and settle the refusal for zero before rejoining the line.
+    const pause = async () => env.MODEL_QUEUE!.getByName("included").busy(after)
+    const [paused] = await Promise.all([
+      inTime(pause(), 5000, stop.signal).then(
+        () => true,
+        () => false,
+      ),
+      ledger.spent(call.id, nothing(), false),
+    ])
+    if (paused) return "retry"
+    calling.over()
+    return stop.signal.aborted
+      ? refusal("it was stopped", 499)
+      : refusal("The included model is busy. Send another message to continue.", 408)
   }
   if (!answer.ok || !answer.body) {
     const said = (await inTime(answer.json(), 10_000).catch(() => undefined)) as
