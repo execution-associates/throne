@@ -62,6 +62,10 @@ export interface RunSummary {
   readonly trigger_id: string | null
   readonly trigger_kind: string
   readonly status: RunStatus
+  /** A scheduler hold takes precedence over any step that put the script to sleep. */
+  readonly held_for?: string
+  /** The last step started may already have finished on another branch. */
+  readonly waiting_step?: string
   readonly step: string | null
   readonly started_at: number
   readonly ended_at: number | null
@@ -198,6 +202,8 @@ const runOf = (row: Record<string, unknown>): RunSummary => ({
   trigger_id: (row.trigger_id as string | null) ?? null,
   trigger_kind: String(row.trigger_kind),
   status: row.status as RunStatus,
+  ...(row.held_for ? { held_for: String(row.held_for) } : {}),
+  ...(row.waiting_step ? { waiting_step: String(row.waiting_step) } : {}),
   step: (row.step as string | null) ?? null,
   started_at: Number(row.started_at),
   ended_at: num(row.ended_at),
@@ -246,9 +252,24 @@ export class JobStore {
     private readonly now: () => number = Date.now,
     /** Seals an HMAC webhook's secret, which must be read back to check a signature. */
     private readonly sealer?: Seal,
-    /** The shortest time between two firings of a schedule, where there is one. */
-    private readonly limits: { readonly leastSeconds?: number } = {},
+    private readonly limits: {
+      /** The shortest time between two firings of a schedule, where there is one. */
+      readonly leastSeconds?: number
+      readonly cloudFlows?: boolean
+      /** A job was made: it works for whoever made it (people.ts). */
+      readonly made?: (id: string) => Promise<void>
+    } = {},
   ) {}
+
+  /** Only cloud machines have a flow scheduler. Read holds alongside the run, including
+   * those on resumption, when the run still carries its previous step and status. */
+  private get runColumns() {
+    return `r.*, j.name AS job,
+      CASE WHEN r.status = 'waiting' THEN (SELECT step FROM job_run_steps
+        WHERE run_id = r.id AND status = 'waiting'
+        ORDER BY CASE WHEN kind = 'wait' THEN 0 ELSE 1 END, began_seq LIMIT 1) END AS waiting_step
+      ${this.limits.cloudFlows ? ", CASE WHEN r.ended_at IS NULL THEN (SELECT held_for FROM job_flows WHERE run = r.id) END AS held_for" : ""}`
+  }
 
   /** Refuses a schedule that fires more often than it may. */
   private seldom(config: ScheduleConfig): void {
@@ -290,7 +311,7 @@ export class JobStore {
     const spec = this.checked(input.spec)
     const id = `job_${randomUUID().replace(/-/g, "").slice(0, 16)}`
     const at = this.now()
-    return this.db.tx(async () => {
+    const made = await this.db.tx(async () => {
       if (await this.db.get("SELECT 1 FROM jobs WHERE name = ?", name)) {
         throw new JobError(`a job is already named ${name}`, 409)
       }
@@ -315,6 +336,8 @@ export class JobStore {
       )
       return (await this.get(id))!
     })
+    await this.limits.made?.(id)
+    return made
   }
 
   private checked(spec: JobSpec): JobSpec {
@@ -547,7 +570,7 @@ export class JobStore {
     ).map(triggerOf)
     const recent = (
       await this.db.all<Record<string, unknown>>(
-        `SELECT r.*, j.name AS job FROM (
+        `SELECT ${this.runColumns} FROM (
            SELECT *, row_number() OVER (PARTITION BY job_id ORDER BY started_at DESC, n DESC) AS k FROM job_runs
          ) r JOIN jobs j ON j.id = r.job_id WHERE r.k <= 5 ORDER BY r.started_at DESC`,
       )
@@ -1010,7 +1033,7 @@ export class JobStore {
 
   async run(id: string): Promise<RunSummary | undefined> {
     const row = await this.db.get<Record<string, unknown>>(
-      "SELECT r.*, j.name AS job FROM job_runs r JOIN jobs j ON j.id = r.job_id WHERE r.id = ?",
+      `SELECT ${this.runColumns} FROM job_runs r JOIN jobs j ON j.id = r.job_id WHERE r.id = ?`,
       id,
     )
     return row ? runOf(row) : undefined
@@ -1031,7 +1054,7 @@ export class JobStore {
   /** Runs that webhooks began and nothing launched: throne stopped between the two. */
   async leftQueued(before: number): Promise<ReadonlyArray<RunSummary>> {
     const rows = await this.db.all<Record<string, unknown>>(
-      `SELECT r.*, j.name AS job FROM job_runs r JOIN jobs j ON j.id = r.job_id
+      `SELECT ${this.runColumns} FROM job_runs r JOIN jobs j ON j.id = r.job_id
        WHERE r.status = 'queued' AND r.trigger_kind = 'webhook' AND r.started_at < ? ORDER BY r.started_at`,
       before,
     )
@@ -1093,7 +1116,7 @@ export class JobStore {
     const limit = Math.min(Math.max(filter.limit ?? 100, 1), 500)
     return (
       await this.db.all<Record<string, unknown>>(
-        `SELECT r.*, j.name AS job FROM job_runs r JOIN jobs j ON j.id = r.job_id
+        `SELECT ${this.runColumns} FROM job_runs r JOIN jobs j ON j.id = r.job_id
          ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
          ORDER BY r.started_at DESC, r.n DESC LIMIT ${limit}`,
         ...params,
@@ -1125,7 +1148,7 @@ export class JobStore {
   live(): Promise<ReadonlyArray<RunSummary>> {
     return this.db
       .all<Record<string, unknown>>(
-        `SELECT r.*, j.name AS job FROM job_runs r JOIN jobs j ON j.id = r.job_id
+        `SELECT ${this.runColumns} FROM job_runs r JOIN jobs j ON j.id = r.job_id
          WHERE r.status IN ('queued','running','waiting') ORDER BY r.started_at`,
       )
       .then((rows) => rows.map(runOf))
@@ -1251,6 +1274,16 @@ export class JobStore {
       from: row.call_from ?? "",
       here: Number(row.back) === 0,
     }))
+  }
+
+  /** Only an explicit failure starts fresh programs. An interrupted try resumes its own. */
+  async programAttempt(runId: string, step: string): Promise<number> {
+    const row = await this.db.get<{ failed: number }>(
+      "SELECT count(*)::int AS failed FROM job_run_steps WHERE run_id = ? AND step = ? AND status = 'failed'",
+      runId,
+      step,
+    )
+    return 1 + Number(row?.failed ?? 0)
   }
 
   /** A step's latest try. */
@@ -1411,7 +1444,7 @@ export class JobStore {
   async children(runId: string): Promise<ReadonlyArray<RunSummary>> {
     return (
       await this.db.all<Record<string, unknown>>(
-        `SELECT r.*, j.name AS job FROM job_runs r JOIN jobs j ON j.id = r.job_id
+        `SELECT ${this.runColumns} FROM job_runs r JOIN jobs j ON j.id = r.job_id
          WHERE r.parent_id = ? ORDER BY r.started_at, r.id`,
         runId,
       )

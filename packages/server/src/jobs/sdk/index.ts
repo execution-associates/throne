@@ -4,6 +4,7 @@
 // and gives: TypeScript checks the wiring by it as the file is saved, throne
 // checks that every job still keeps it, and values are checked by it as they
 // come and go. Copied into each job's folder, beside what it is made on (core.ts), which only this file may use.
+import { existsSync } from "node:fs"
 import {
   Cause,
   Context,
@@ -20,6 +21,7 @@ import {
 import {
   __place,
   type __Place,
+  type __Programs,
   type AgentOptions,
   pipeline as wired,
   type Condition,
@@ -64,6 +66,10 @@ const Here = Context.Reference<{ place: __Place }>("throne/Here", {
   defaultValue: () => ({ place: __place.start }),
 })
 const places = new WeakMap<Fiber.Fiber<unknown, unknown>, __Place>()
+/** Where this run's programs run, when that is not beside the script. */
+const Elsewhere = Context.Reference<__Programs | undefined>("throne/Elsewhere", {
+  defaultValue: () => undefined,
+})
 
 /** A call of the runtime's, made from this fiber's place, which it moves on. */
 const made = <A>(
@@ -375,7 +381,17 @@ interface CommandOptions {
   readonly stdin?: string
   /** Each line it writes goes into the run's log as it comes. */
   readonly log?: boolean
+  /**
+   * The files, or folders, that it needs, by their whole paths. One that is missing fails it before it
+   * begins. In the cloud, where it runs in a container, they are brought there from the machine's /files.
+   */
+  readonly files?: ReadonlyArray<string>
+  /** Those that it leaves behind, missing ones being a failure. In the cloud they are kept, in /files. */
+  readonly keep?: ReadonlyArray<string>
 }
+/** The first of these paths where nothing is. */
+const missing = (paths: ReadonlyArray<string> = []): string | undefined =>
+  paths.find((path) => !existsSync(path))
 /** All a stream says, each line of it logged as it comes when that is asked. */
 const heard = async (stream: ReadableStream<Uint8Array>, log: boolean): Promise<string> => {
   if (!log) return new Response(stream).text()
@@ -400,6 +416,27 @@ const command = (
   Effect.gen(function* () {
     const failed = (code: number, message: string) =>
       new CommandFailed({ command: argv[0] ?? "", code, message: message.trim().slice(-2000) })
+    const elsewhere = yield* Elsewhere
+    if (elsewhere) {
+      const here = yield* Here
+      const { log, ...given } = options
+      const id = yield* Effect.withFiber<string>((fiber) =>
+        Effect.succeed(__place.program(places.get(fiber) ?? here.place, argv)),
+      )
+      const { out, err, code, why } = yield* Effect.tryPromise({
+        try: (signal) =>
+          elsewhere(
+            { id, argv, ...given, ...(log === true ? { said: (text) => console.log(text) } : {}) },
+            signal,
+          ),
+        catch: (error) => failed(1, said(error)),
+      })
+      if (code !== 0 || why !== undefined)
+        return yield* failed(code || 1, why ?? (err.trim() || out))
+      return { out, err }
+    }
+    const none = missing(options.files)
+    if (none !== undefined) return yield* failed(1, `there is no ${none}`)
     const { out, err, code } = yield* Effect.callback<
       { out: string; err: string; code: number },
       CommandFailed
@@ -424,6 +461,8 @@ const command = (
       }
     })
     if (code !== 0) return yield* failed(code, err.trim() || out)
+    const left = missing(options.keep)
+    if (left !== undefined) return yield* failed(1, `it left no ${left}`)
     return { out, err }
   })
 
@@ -531,6 +570,7 @@ const finish = async (effect: Effect.Effect<unknown, unknown, Run>, run: Runtime
   const exit = await Effect.runPromiseExit(
     effect.pipe(
       Effect.provideService(Run, run),
+      Effect.provideService(Elsewhere, run.__programs),
       Effect.provideService(Here, { place: __place.start }),
     ),
   )

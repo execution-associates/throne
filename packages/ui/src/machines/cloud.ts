@@ -68,7 +68,9 @@ export const openCloud = (
           ? now.at === "open"
             ? { at: "open", machine: id, version: "" }
             : { at: now.at }
-          : { at: "lost", why: now.at === "refused" ? now.why : "unreachable" },
+          : now.at === "refused"
+            ? { at: "switched_off" }
+            : { at: "lost", why: "unreachable" },
       machine,
       host,
       { opened: shown, unlock: site.unlock, leave: on.leave },
@@ -100,20 +102,28 @@ export const openCloud = (
     all.put({ ...self, reach: reach() ?? self.reach })
   }
   /** Asks the site how it stands. */
-  const look = async () => {
+  const check = async () => {
     try {
       const now = await site.about()
       if (now && now.id !== id) return another()
       if (reach()?.at === "locked") return
       if (!now) {
         // Theirs is gone or switched off, or whoever is signed in now has none: a request tells.
+        // Ask as the page does when opening. The site tells an older HEAD probe to reload
+        // even for the same person, which would lose the page and the reason it closed.
         const said = await site.fetch(`${prefix}/api/offers`, {
-          method: "HEAD",
+          cache: "no-store",
+          signal: AbortSignal.timeout(20_000),
           headers: { [names]: id },
         })
-        if (said.headers.get(siteSays) === "another_machine") return another()
-        if (said.headers.get(siteSays) === "signed_out") return signedOut()
-        return reached({ at: "refused", why: "Switched off for now" })
+        void said.body?.cancel()
+        const reason = said.headers.get(siteSays)
+        if (reason === "another_machine") return another()
+        if (reason === "signed_out") return signedOut()
+        if (reach()?.at === "locked") return
+        if (reason === "locked") return reached({ at: "locked" })
+        if (reason === "not_found") return reached({ at: "refused", why: "Switched off for now" })
+        return reached({ at: "offline", since: heard })
       }
       times = now.times
       if (now.open) await learn()
@@ -124,9 +134,16 @@ export const openCloud = (
       if (reach()?.at !== "locked") reached({ at: "offline", since: heard })
     }
   }
+  // Many requests can fail at once when the machine is switched off.
+  let checking: Promise<void> | undefined
+  const look = () =>
+    (checking ??= check().finally(() => {
+      checking = undefined
+    }))
   /** Somebody else is signed in here now. */
   const another = () => {
-    reached({ at: "refused", why: "Another account is signed in" })
+    over = true
+    reached({ at: "locked" })
     startAnew()
   }
   const signedOut = () => {
@@ -141,11 +158,11 @@ export const openCloud = (
     if (said === "signed_out") return signedOut()
     if (said === "locked") return reached({ at: "locked" })
     if (said === "away") return reached({ at: "offline", since: heard })
-    if (said === "not_found") void look()
+    if (said === "not_found" && reach()?.at !== "refused") void look()
   }
   const words: Readonly<Record<string, string>> = {
     locked: `${name} is locked.`,
-    signed_out: `${name} is locked.`,
+    signed_out: "You are no longer signed in.",
     slow_down: `${name} is asked too much at once. Try again in a minute.`,
     too_much_open: "Too much is open at once. Close a page and try again.",
     too_large: "That is too big for a cloud machine: 32 MB at most.",
@@ -233,7 +250,7 @@ export const openCloud = (
           } else {
             void answer.body?.cancel()
             // A machine without this stream says so, and is not asked for it again.
-            if (answer.status < 500) code = 1008
+            if (answer.status < 500 && !answer.headers.has(siteSays)) code = 1008
           }
         } catch {}
         if (!over.signal.aborted) hear({ type: "close", code })

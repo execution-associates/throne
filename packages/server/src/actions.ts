@@ -12,6 +12,8 @@
 import { personActions } from "@throne/chat-server"
 import { Schema } from "effect"
 import type { Tool, ToolAnswer } from "./mcp.ts"
+import { mayChangeAccess } from "./people.ts"
+import { actionsHere, changesAccess, refusedHere } from "./people-routes.ts"
 
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 
@@ -203,6 +205,13 @@ export function decodeArgs(one: ThroneAction, raw: Record<string, unknown>): unk
 }
 
 export async function runAction(one: ThroneAction, raw: Record<string, unknown>): Promise<unknown> {
+  const no = refusedHere(actionsHere, one.name)
+  if (no) throw new ActionError(no, 403)
+  if (changesAccess.has(one.name) && !mayChangeAccess())
+    throw new ActionError(
+      "Others use this machine too, so only its owner changes who has access, signed in through Cloudflare Access: not an agent, a bot or a page that no sign-in proves.",
+      403,
+    )
   return (one.run as (args: unknown) => unknown)(decodeArgs(one, raw))
 }
 

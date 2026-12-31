@@ -3,7 +3,13 @@
 import { Database } from "bun:sqlite"
 import { afterEach, beforeEach, expect, jest, test } from "bun:test"
 import { Ledger } from "../src/agents/ledger.ts"
-import { askModel, type ModelCall, type ModelEnv, type Spent } from "../src/agents/model.ts"
+import {
+  askModel,
+  type Asked,
+  type ModelCall,
+  type ModelEnv,
+  type Spent,
+} from "../src/agents/model.ts"
 import { personsPage } from "../src/address.ts"
 import { joinLive, stream, tellLive } from "../src/agents/pages.ts"
 
@@ -70,6 +76,42 @@ const asking = (
   })
   return { stop, answer }
 }
+
+test("the guard enforces the held maximum even if the request body and model defaults say more", async () => {
+  const holds: Asked[] = []
+  const { ledger } = books()
+  const model = {
+    id: "m",
+    max_tokens: 4096,
+    request: { max_tokens: 9000 },
+    price: { input: 0, cache_write: 0, cache_read: 0, output: 1 },
+  }
+  const given = { ...call("held"), body: '{"max_tokens":999999,"messages":[]}' }
+  let sent: unknown
+  const answer = await askModel({ ...env, MODELS: JSON.stringify([model]) }, given, {
+    machine: "machine",
+    ledger: {
+      may: async (ask) => {
+        holds.push(ask)
+        return ask.shortened ? ledger.may(ask) : { left: 256 / 1e6, reason: "Too little left." }
+      },
+      spent: (...args) => ledger.spent(...args),
+      seen: (...args) => ledger.seen(...args),
+    },
+    net: {
+      fetch: async (request) => {
+        sent = await request.json()
+        return Response.json({}, { status: 400 })
+      },
+    },
+    stop: new AbortController(),
+    over: () => {},
+  })
+  expect(answer.status).toBe(400)
+  expect(holds.map((one) => one.max_tokens)).toEqual([4096, 256])
+  expect(sent).toMatchObject({ max_tokens: 256 })
+  expect(spent).toMatchObject([{ max_tokens: 256, most: 256 / 1e6 }])
+})
 
 test("a provider that does not begin, and one that falls silent, are left, and what they had is counted", async () => {
   const { ledger } = books()

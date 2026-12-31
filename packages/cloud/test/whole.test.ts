@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test"
 import { createECDH, randomBytes } from "node:crypto"
 import { app, said, send, signsIn, stands, start as agent, tool, until } from "./agent.ts"
-import { meter, release, requests, script, vars } from "./outside.ts"
+import { meter, type ModelRequest, release, script, vars } from "./outside.ts"
 import { as, base, onDisk, start, stop, useMachines } from "./running.ts"
 
 useMachines({ ...vars, PAGES: "apart" })
@@ -197,11 +197,28 @@ test("a deleted account's machine is empty, and stays shut; the others are as th
 
 test("what a machine was in the middle of ends with it, and what a model used is told first", async () => {
   // Everything that holds something open: an agent's answer, a page's streams, a doc's live editing.
-  let hangs = true
-  script("a long answer", () => (hangs ? { hang: "It begins" } : "Done now."))
+  // A saved prompt does not mean the model has been reached. Other accounts have made
+  // requests too. Follow just this script, and wait for the agent to receive its partial answer.
+  const hanging = (word: string) => {
+    const arrived = Promise.withResolvers<ModelRequest>()
+    script("a long answer", (request) => {
+      arrived.resolve(request)
+      return { hang: word }
+    })
+    return async (address: string) => {
+      const request = await arrived.promise
+      await until(async () => {
+        const { body } = await cy.ask("GET", `/api/terminals/${address}/stream`)
+        return body.busy && JSON.stringify(body.events).includes(word)
+      })
+      const hold = meter.asked.findLast((one) => one.agent === address)
+      expect(hold).toBeDefined()
+      return { request, id: hold!.id }
+    }
+  }
+  const first = hanging("Beginning")
   const address = await agent(cy, "a long answer")
-  await until(async () => (await said(cy, address)).includes("a long answer") && requests.at(-1))
-  const asked = requests.at(-1)!
+  const asked = await first(address)
   const headers = { "x-test-account": "account-cy-33", "x-test-person": "1" }
   const listens = () =>
     Promise.all(
@@ -241,29 +258,29 @@ test("what a machine was in the middle of ends with it, and what a model used is
   const spent = meter.spent.length
   expect((await site("account-cy-33", "rest")).status).toBe(200)
   // Told by now, once, though the answer never ended.
-  expect(meter.spent.slice(spent)).toMatchObject([{ agent: address, cut: true }])
-  await until(async () => asked.gone)
+  expect(meter.spent.slice(spent)).toMatchObject([
+    { id: asked.id, agent: address, cut: true, tokens: { cache_read: 1000, output: 3 } },
+  ])
+  await until(async () => asked.request.gone)
   await ends(streams)
   await closed
   expect([(await framed()).status, (await post()).status]).toEqual([503, 503])
   for (const one of await listens()) expect(one.status).toBe(503)
   release()
-  await Bun.sleep(1000)
-  expect(meter.spent.length).toBe(spent + 1)
-
-  hangs = false
+  script("a long answer", ["Done now."])
   // Let go on, the turn that was cut off is taken up again.
   await site("account-cy-33", "go")
   await stands(cy, address, "done")
   expect(await said(cy, address)).toContain("Done now.")
+  expect(meter.spent.filter((one) => one.id === asked.id)).toHaveLength(1)
   frame = await shown()
   expect((await framed()).status).toBe(200)
 
   // The same for good; a meter that can't be told has the site ask again, and nothing is left of it.
-  hangs = true
-  const before = requests.length
+  const second = hanging("Continuing")
   await send(cy, address, "a long answer")
-  await until(async () => requests.length > before && (await said(cy, address)).length > 0)
+  const resumed = await second(address)
+  expect(resumed.id).not.toBe(asked.id)
   const last = await listens()
   const told = meter.spent.length
   meter.down = true
@@ -274,9 +291,11 @@ test("what a machine was in the middle of ends with it, and what a model used is
   expect(onDisk("cloud_agents").some((one) => one.address === address)).toBe(false)
   meter.down = false
   expect((await site("account-cy-33", "forget")).status).toBe(200)
-  expect(meter.spent.length).toBe(told + 1)
+  expect(meter.spent.slice(told)).toMatchObject([
+    { id: resumed.id, agent: address, cut: true, tokens: { cache_read: 1000, output: 3 } },
+  ])
+  await until(async () => resumed.request.gone)
   release()
-  await Bun.sleep(500)
   expect((await site("account-cy-33", "forget")).status).toBe(200)
   expect(meter.spent.length).toBe(told + 1)
 }, 90_000)

@@ -2,6 +2,7 @@
 // the server has it, the request is a 404, read here as `absent`, and the
 // section that asked says "not available yet". The rest of Settings calls
 // the functions in ../client.ts.
+import { linkControls } from "../linked/marker.ts"
 import { Meeting } from "@throne/protocol"
 import { Schema } from "effect"
 import { type Answer, request } from "../api.ts"
@@ -421,8 +422,26 @@ export const ServerSettings = Schema.Struct({
 export type ServerSettings = typeof ServerSettings.Type
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings)
 
+async function accessByOwner(
+  action: string,
+  args: Record<string, unknown> = {},
+): Promise<Reply<ServerSettings>> {
+  try {
+    return { ok: true, value: decodeServerSettings(await linkControls()!.owner!(action, args)) }
+  } catch {
+    return {
+      ok: false,
+      absent: false,
+      reason: "Check your passkey and the Access settings, then try again.",
+    }
+  }
+}
+
 /** `GET /api/server-settings` (get_server_settings). */
-export const loadServerSettings = () => send(decodeServerSettings)("GET", "/api/server-settings")
+export const loadServerSettings = () =>
+  linkControls()?.owner
+    ? accessByOwner("access_view")
+    : send(decodeServerSettings)("GET", "/api/server-settings")
 
 /**
  * `PUT /api/server-settings` (set_server_settings), or for the Access settings
@@ -434,11 +453,15 @@ export const loadServerSettings = () => send(decodeServerSettings)("GET", "/api/
  * makes its own Access application, then sets the team, audience and port.
  */
 export const connectAccess = () =>
-  send(decodeServerSettings)("POST", "/api/server-settings/access/connect", {})
+  linkControls()?.owner
+    ? accessByOwner("connect_access")
+    : send(decodeServerSettings)("POST", "/api/server-settings/access/connect", {})
 
 export const saveServerSettings = (access: boolean, settings: Readonly<Record<string, string>>) =>
-  send(decodeServerSettings)(
-    "PUT",
-    access ? "/api/server-settings/access" : "/api/server-settings",
-    { settings },
-  )
+  access && linkControls()?.owner
+    ? accessByOwner("set_access_settings", { settings })
+    : send(decodeServerSettings)(
+        "PUT",
+        access ? "/api/server-settings/access" : "/api/server-settings",
+        { settings },
+      )

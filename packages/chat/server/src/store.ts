@@ -209,6 +209,7 @@ const RESERVED_META = new Set([
   "person",
   "person_id",
   "is_owner",
+  "may_direct",
   "message_id",
   "sent_at",
   "reply_token",
@@ -516,6 +517,31 @@ export class Store {
    * Takes a bot away from a person: what they had queued for it is dropped and
    * the bot's open asks of them are withdrawn. Nobody is told.
    */
+  /** A bot's open asks of one person become another's, in that one's conversation with it. */
+  async handOverAsks(from: string, to: string, botName: string): Promise<void> {
+    const bot = await this.botByName(botName)
+    const moved = await this.tx(async () => {
+      const open = await this.db.all<{ id: string }>(
+        "SELECT id FROM chat_asks WHERE person_id = ? AND bot_id = ? AND state = 'open' AND category <> 'permission'",
+        from,
+        bot.id,
+      )
+      if (open.length === 0) return open
+      const thread = await this.conversationOf(to, bot.id)
+      for (const { id } of open)
+        // Without its dedupe key, which the other may hold for an ask of their own.
+        await this.db.run(
+          "UPDATE chat_asks SET person_id = ?, thread_id = ?, dedupe_key = NULL, revision = revision + 1, updated_at = ? WHERE id = ?",
+          to,
+          thread,
+          this.iso(),
+          id,
+        )
+      return open
+    })
+    for (const { id } of moved) await this.announceAsk(id)
+  }
+
   async revokeGrant(person: string, botName: string): Promise<void> {
     const p = await this.personByRef(person)
     const bot = await this.botByName(botName)
@@ -784,7 +810,7 @@ export class Store {
     return await this.botInfos(personId)
   }
 
-  private async personSettings(personId: string): Promise<PersonSettings> {
+  async personSettings(personId: string): Promise<PersonSettings> {
     const p = await this.db.get<{
       time_zone: string | null
       quiet_start: number | null
@@ -1438,6 +1464,10 @@ export class Store {
       person_id: e.person_id,
       person: cleanAttr(personName),
       is_owner: isOwner ? "true" : "false",
+      // Somebody the machine's owner let in to use it as their own: said of them, never as is_owner.
+      ...(!isOwner && (await this.setting(`direct:${e.person_id}`)) === "1"
+        ? { may_direct: "true" }
+        : {}),
     }
     if (e.kind === "message") {
       if (!e.message_id) return null
@@ -1929,10 +1959,11 @@ export class Store {
       const conversation = await this.conversationOf(to.id, botId)
       const cleaned = options.map((o, index) => {
         const label = oneLine(o.label)
-        if (o.url === undefined || o.url === "") return { id: o.id, label }
+        const whole = { id: o.id, label, ...(o.grants === undefined ? {} : { grants: o.grants }) }
+        if (o.url === undefined || o.url === "") return whole
         const url = askUrlOf(o.url)
         if (!url.ok) throw invalid(`Option ${index + 1}: ${url.reason}.`)
-        return { id: o.id, label, url: url.url }
+        return { ...whole, url: url.url }
       })
       const now = this.iso()
       if (req.dedupe_key !== undefined) {

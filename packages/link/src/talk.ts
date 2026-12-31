@@ -56,6 +56,7 @@ export type PairingTold =
 
 /** A session: the first thing the machine says on it. */
 export interface SessionOpened {
+  readonly sharing?: boolean
   readonly t: "opened"
   readonly session: string
   /** Epoch ms, by the machine's clock, and how long that is from now. */
@@ -73,6 +74,22 @@ export interface SessionOpened {
   readonly ticket?: string
   readonly spare?: string
 }
+/**
+ * Opening an invitation (server, managed/guests.ts). The app's last handshake message carries
+ * `{ t: "join" }`; then it proves the invitation's secret, an HMAC-SHA256 of the channel's binding
+ * under it, shows its passkey over a challenge of the machine's, and waits for the owner.
+ */
+export type JoinSaid =
+  | { readonly t: "join"; readonly mac: string }
+  | {
+      readonly t: "join-proof"
+      readonly passkey: { readonly id: string; readonly publicKey: string }
+      readonly proof: PasskeyProof
+    }
+export type JoinTold =
+  | { readonly t: "join-prove"; readonly challenge: string }
+  | { readonly t: "waiting"; readonly name?: string; readonly admitted?: boolean }
+
 /** Before that, to a browser: the passkey that opens it, over this channel and no other. */
 export interface SessionProve {
   readonly t: "prove"
@@ -113,7 +130,7 @@ export type TimesSaid =
 export type TimesTold =
   | { readonly t: "times-prove"; readonly challenge: string; readonly passkey: string }
   | { readonly t: "times-set"; readonly times: Times }
-  | { readonly t: "times-refused"; readonly why: "passkey" | "browsers-only" | "bad" }
+  | { readonly t: "times-refused"; readonly why: "passkey" | "browsers-only" | "bad" | "owner" }
 
 /** Letting another browser or phone in, from a browser that is open, with a fresh tap. */
 export type InviteSaid =

@@ -36,6 +36,7 @@ export const ReadBuiltIns = Command.make("connections/ReadBuiltIns", {}, () =>
 )
 
 const about: Record<BuiltIn, string> = {
+  "own-chrome": "Sites you allow in this browser",
   browser: "Where your agents open websites",
   calendar: "The next meeting, on Now",
   cloudflare: "Sharing Pages and Docs",
@@ -68,7 +69,7 @@ export const BuiltIns = Html.component({
           .children("Built into Throne"),
         h.ul.key("rows").children(
           rows.map(({ id, title }) => {
-            const set = id === "browser" ? true : standing?.[id]
+            const set = id === "browser" ? true : id === "own-chrome" ? null : standing?.[id]
             return h.li.key(id).children(
               h.a
                 .class(

@@ -182,6 +182,7 @@ export function listenToPage(
   emit: (body: string, eventId?: string) => void,
   state?: (input: StateRequest) => void,
   viewer: Viewer | Promise<Viewer> = { role: "owner" },
+  ready?: () => void,
 ) {
   const mounted = { ...args, token: frameIds.get(frame) ?? frameToken() }
   frameIds.set(frame, mounted.token)
@@ -232,6 +233,7 @@ export function listenToPage(
         ports.get(frame)?.close()
         ports.set(frame, event.data.port)
       }
+      ready?.()
       const version = ++documentVersion
       const hello = (person: Viewer) => {
         if (frames.get(frame) !== mounted || documentVersion !== version) return

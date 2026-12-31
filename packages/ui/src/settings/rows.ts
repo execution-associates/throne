@@ -163,6 +163,10 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     ...page("connections", "browser", "Your agents' browser", ["Forget sign-ins"]),
     needs: "GET browser",
   },
+  {
+    ...page("connections", "own-chrome", "Your own Chrome", ["Extension"]),
+    needs: "GET own-chrome",
+  },
   page("connections", "calendar", "Calendar", ["CalDAV address", "Login"]),
   page("connections", "cloudflare", "Cloudflare", [
     "Sharing token",
@@ -174,6 +178,7 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
   // Only on a page that can take in more machines (`shown` leaves it out elsewhere).
   row("server", "beside", "Your machines", ["Add a machine", "Another Throne", "Main machine"]),
   row("server", "machines", "Machines", ["Add a machine", "ssh target"]),
+  row("server", "owner", "Your name", ["First name"]),
   row("server", "remote", "Remote access", ["Public host name", "Set up with Cloudflare"]),
   row("server", "admins", "Admins", ["Who reaches everything"]),
   row("server", "process", "This process", ["Port", "Listeners"]),

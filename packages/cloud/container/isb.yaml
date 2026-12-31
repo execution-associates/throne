@@ -1,0 +1,18 @@
+# A virtual machine with a Docker of its own, for what needs one: building the container of jobs'
+# programs, and testing it (scripts/container.ts). Cloudflare's local runtime can't have its containers
+# inside a sandbox that is a container itself, and the host's Docker is not given to any.
+name: throne-container
+services:
+  dev:
+    container_name: "${THRONE_SANDBOX:?not set. Use `bun run container:build`}-vm"
+    image: images:debian/13
+    type: vm
+    cpus: 4
+    mem_limit: 8g
+    expires: 2d
+    labels: { owner: throne, throne.checkout: "${THRONE_CHECKOUT:?}" }
+    volumes:
+      - "../../..:/home/dev/throne"
+    ready: [running, default_route]
+    working_dir: /home/dev/throne
+    command: ["sleep", "infinity"]

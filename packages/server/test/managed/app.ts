@@ -78,7 +78,9 @@ export async function pairWith(
     compare = () => true,
     app = newKeyPair(),
     browser,
+    enrol = false,
   }: {
+    enrol?: boolean
     name?: string
     compare?: (words: ReadonlyArray<string>) => boolean | Promise<boolean>
     app?: KeyPair
@@ -101,7 +103,7 @@ export async function pairWith(
     if (!reply) throw new Error("no machine with that code")
     const { message, remote } = handshake.read(reply)
     const offer = fromJson<PairingOffer>(message)
-    if (!commits(code, remote, fromBase64url(offer.opening)))
+    if (enrol ? offer.opening !== "" : !commits(code, remote, fromBase64url(offer.opening)))
       throw new Error("not the code's machine")
     const { secure, last } = handshake.finish(
       toJson({ name, ...(browser ? { kind: "browser" } : {}) }),
@@ -162,8 +164,17 @@ export class TestApp {
     {
       as = id,
       prove,
+      says,
+      told,
+      ready: opened,
     }: {
       as?: string
+      /** What the handshake's last message carries. */
+      says?: Uint8Array
+      /** Every control message, with the channel it came on. */
+      told?: (message: Control, app: TestApp) => void
+      /** Once the channel is sealed, before anything comes back on it. */
+      ready?: (app: TestApp) => void
       /** A browser's answer to what it is asked before it is let in; undefined says nothing. */
       prove?: (asked: SessionProve, app: TestApp) => SessionShown | undefined
     } = {},
@@ -180,7 +191,7 @@ export class TestApp {
     const reply = await coming.next()
     if (!reply) throw new Error("refused")
     handshake.read(reply)
-    const { secure, last } = handshake.finish(none)
+    const { secure, last } = handshake.finish(says ?? none)
     socket.send(last)
     const ready = Promise.withResolvers<void>()
     const over = Promise.withResolvers<number>()
@@ -188,6 +199,7 @@ export class TestApp {
     const mux = new Mux((plain) => socket.send(secure.seal(plain)), {
       control: (message) => {
         one.app!.said.push(message)
+        told?.(message, one.app!)
         if (message.t === "opened") ready.resolve()
         if (message.t === "prove") {
           const shown = prove?.(message as unknown as SessionProve, one.app!)
@@ -201,6 +213,7 @@ export class TestApp {
     })
     const made = (one.app = new TestApp(socket, mux, over.promise))
     made.binding = secure.binding
+    opened?.(made)
     void (async () => {
       for (;;) {
         const sealed = await coming.next()

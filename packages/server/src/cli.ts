@@ -28,7 +28,9 @@ if (
     "mcp",
     "pane",
     "join",
+    "enrol",
     "leave",
+    "people",
     "devices",
   ].includes(command)
 ) {
@@ -79,9 +81,9 @@ if (process.argv[2] === "pane") {
   await runPane(process.argv.slice(3))
 }
 
-// `throne join`, `leave` and `devices`: which apps may open this machine through a
+// `throne join`, `enrol`, `leave` and `devices`: which apps may open this machine through a
 // relay, decided at this machine's own shell (managed/cli.ts).
-if (process.argv[2] === "join" || process.argv[2] === "leave" || process.argv[2] === "devices") {
+if (command && ["join", "enrol", "leave", "devices", "people"].includes(command)) {
   adoptFolders()
   const { runLinkCli } = await import("./managed/cli.ts")
   process.exit(await runLinkCli(process.argv.slice(2)))

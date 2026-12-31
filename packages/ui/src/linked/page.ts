@@ -18,7 +18,7 @@ import { openLinks } from "../machines/links.ts"
 import { Machines, steady } from "../machines/machines.ts"
 import { setAdd } from "../machines/commands.ts"
 import { choose, letAssistantIn, nameIt, uncover } from "./gate.ts"
-import type { Host } from "./host.ts"
+import type { Chosen, Host } from "./host.ts"
 
 /** The machine this tab has open, for when it is loaded anew. */
 const openKey = "throne-open-machine"
@@ -60,7 +60,7 @@ const followDownloads = () =>
   )
 
 /** Shows a machine's throne in this page, once the person has chosen and opened one. */
-export const start = async (host: Host) => {
+export const start = async (host: Host, enrolled?: Chosen) => {
   ;(globalThis as { __throneLinked?: boolean }).__throneLinked = true
   Reflect.deleteProperty(window, "PushManager")
   atmosphere()
@@ -77,13 +77,14 @@ export const start = async (host: Host) => {
   const last = sessionStorage.getItem(openKey)
   const given = await host.cloud?.about().catch(() => null)
   const machine =
-    given && (last === null || last === given.id)
+    enrolled ??
+    (given && (last === null || last === given.id)
       ? undefined
       : await choose(
           host,
           last || null,
           given ? { words: `Open ${given.name}`, press: () => undefined } : undefined,
-        ).catch(() => undefined)
+        ).catch(() => undefined))
   sessionStorage.setItem(openKey, machine?.id ?? given!.id)
   const leave = () => {
     // Empty: this tab has none open, and shows the list.

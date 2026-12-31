@@ -55,6 +55,9 @@ export interface Asked {
   readonly model: string
   /** About how many tokens it sends. */
   readonly about: number
+  /** Understands a refused hold with a remaining balance. Only the retry is shortened. */
+  readonly shortens?: true
+  readonly shortened?: true
   /** How many it may write in answer. */
   readonly max_tokens: number
   /** The most it can cost in dollars, to put aside before it is made; null where it has no price. */
@@ -72,7 +75,13 @@ export interface Meter {
    * Why this call may not be made, in words for the person; null when it may. As `closed` it is said of
    * the whole machine, such as one that is switched off: then no account of the person's own helps either.
    */
-  may(asked: Asked): Promise<string | { readonly closed: string } | null>
+  may(asked: Asked): Promise<
+    | string
+    | { readonly closed: string }
+    // No hold. Dollars available after outstanding holds, and what to say if even a short answer won't fit.
+    | { readonly left: number; readonly reason: string }
+    | null
+  >
   spent(spent: Spent): Promise<void>
 }
 
@@ -277,16 +286,18 @@ export async function askModel(
   const { price } = spec
   // No text is more tokens than it has bytes, and none costs more than one written to the cache.
   const bytes = new TextEncoder().encode(call.body).byteLength
-  const asked: Asked = {
+  const about = Math.ceil(call.body.length / 4)
+  // The meter also estimates bytes from `about`, rounded up to a multiple of four.
+  const input = price ? Math.max(bytes, about * 4) * Math.max(price.input, price.cache_write) : 0
+  let asked: Asked = {
     id: call.id,
     machine,
     agent: call.agent,
     model: call.model,
-    about: Math.ceil(call.body.length / 4),
+    about,
+    shortens: true,
     max_tokens: spec.max_tokens,
-    most: price
-      ? (bytes * Math.max(price.input, price.cache_write) + spec.max_tokens * price.output) / 1e6
-      : null,
+    most: price ? (input + spec.max_tokens * price.output) / 1e6 : null,
   }
   const count = new Count()
   let ended: Promise<void> | undefined
@@ -294,10 +305,34 @@ export async function askModel(
     (ended ??= ledger.spent(call.id, tokens(), cut).finally(calling.over))
   const nothing = () => new Count().tokens()
 
-  const no = await ledger.may(asked)
+  let no = await ledger.may(asked)
+  if (
+    no &&
+    typeof no === "object" &&
+    "left" in no &&
+    price &&
+    price.output > 0 &&
+    !stop.signal.aborted
+  ) {
+    // A balance is only a hint. Another call can spend it first. Only a new hold permits the request.
+    const limit = Math.floor((no.left * 1e6 - input) / price.output)
+    if (Number.isSafeInteger(limit) && limit >= 256 && limit < spec.max_tokens) {
+      asked = {
+        ...asked,
+        shortened: true,
+        max_tokens: limit,
+        most: (input + limit * price.output) / 1e6,
+      }
+      no = await ledger.may(asked)
+    }
+  }
   if (no !== null) {
     calling.over()
-    return typeof no === "string" ? refusal(no, 402) : refusal(no.closed, closedStatus)
+    if (typeof no !== "string" && "closed" in no) return refusal(no.closed, closedStatus)
+    const error = typeof no === "string" ? no : no.reason
+    // A legacy meter only has words. An outage or a request that is too large is not exhaustion.
+    const exhausted = typeof no === "string" ? /\bused up\b/i.test(no) : no.left <= 0
+    return Response.json({ error, exhausted }, { status: 402 })
   }
   if (stop.signal.aborted) {
     await end(nothing, false)
@@ -305,14 +340,15 @@ export async function askModel(
   }
   let answer: Response
   try {
-    // Beside what the machine sent, so that all of it is not taken apart and put together again.
-    const beside = JSON.stringify({
+    // The guard sets the held cap last. Even a body with its own max_tokens cannot override it.
+    const body = JSON.stringify({
+      ...JSON.parse(call.body),
       ...spec.request,
       ...(call.effort && spec.efforts?.includes(call.effort)
         ? { output_config: { effort: call.effort } }
         : {}),
       model: spec.id,
-      max_tokens: spec.max_tokens,
+      max_tokens: asked.max_tokens,
       stream: true,
     })
     answer = await inTime(
@@ -325,7 +361,7 @@ export async function askModel(
             "anthropic-version": "2023-06-01",
             "x-api-key": env.MODEL_KEY ?? "",
           },
-          body: `${beside.slice(0, -1)},${call.body.slice(1)}`,
+          body,
         }),
       ),
       wait.first,
@@ -395,7 +431,12 @@ export async function askModel(
         await ended
       },
     }),
-    { headers: { "content-type": "text/event-stream" } },
+    {
+      headers: {
+        "content-type": "text/event-stream",
+        ...(asked.shortened ? { "x-throne-shortened": "1" } : {}),
+      },
+    },
   )
 }
 

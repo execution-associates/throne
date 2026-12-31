@@ -1,3 +1,4 @@
+import { needsAnswer, waitReason } from "../jobs/spec.ts"
 import { GroupName, Kicker } from "../ui/Kicker.ts"
 import { ariaKeys, keyLabel, withKey, withKeyInBrackets } from "../domain/shortcuts.ts"
 import type { View } from "effect/ui"
@@ -902,7 +903,7 @@ const NowLink = (h: Html.H<AppMessage>, needs: number, here: boolean) =>
 export const jobsMark = (model: AppModel): { readonly count: number; readonly failed: boolean } => {
   const runs = model.jobRuns
   if (runs === null) return { count: 0, failed: false }
-  const waiting = runs.live.filter((one) => one.status === "waiting").length
+  const waiting = runs.live.filter(needsAnswer).length
   return { count: runs.failed + waiting, failed: runs.failed > 0 }
 }
 
@@ -1009,7 +1010,7 @@ const RunningRows = (h: Html.H<AppMessage>, model: AppModel, place: Place) =>
         key: run.id,
         hook: "rail-run",
         href: href(runRoute(run.id)),
-        mark: Mark(h, run.status === "waiting" ? "needs-you" : "working"),
+        mark: Mark(h, needsAnswer(run) ? "needs-you" : "working"),
         title: h.span
           .class("flex min-w-0 items-baseline gap-2")
           .children(
@@ -1017,8 +1018,8 @@ const RunningRows = (h: Html.H<AppMessage>, model: AppModel, place: Place) =>
             MachineLabel(h, model, run.id),
           ),
         titleText: `${shownName(run.job)} #${run.n}`,
-        second: run.status === "waiting" ? "waiting" : (run.step ?? "starting"),
-        secondTone: run.status === "waiting" ? "accent" : "muted",
+        second: waitReason(run) ?? run.step ?? "starting",
+        secondTone: needsAnswer(run) ? "accent" : "muted",
         meta: elapsed(Math.max(0, model.now - run.started_at)),
         here: place.kind === "run" && place.id === run.id,
         gutter: true,
@@ -1444,7 +1445,7 @@ const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     id: run.id,
     href: href(runRoute(run.id)),
     label: `${shownName(run.job)} #${run.n}`,
-    mark: run.status === "waiting" ? ("needs-you" as const) : ("working" as const),
+    mark: needsAnswer(run) ? ("needs-you" as const) : ("working" as const),
     here: place.kind === "run" && place.id === run.id,
   }))
   return StripMenu(

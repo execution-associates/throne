@@ -82,6 +82,8 @@ const story = (
   agentView: Record<string, "chat" | "terminal"> = {},
   /** False: what throne keeps of the appearance is still on its way. */
   looks = true,
+  /** False: so is the sidebar's state. */
+  sidebar = true,
 ) =>
   Effect.map(Story.make(App, { route, now: 0 }), (s) => {
     s.resolve(LoadSeen, AppMessage.LoadedSeen({ marks: 0, seen }))
@@ -89,7 +91,6 @@ const story = (
       .resolve(LoadBots, AppMessage.LoadedBots({ bots: [] }))
       .resolve(LoadParked, AppMessage.LoadedParked({ parked: [] }))
       .resolve(LoadProjects, AppMessage.LoadedProjects({ projects: [] }))
-      .resolve(LoadUiState, AppMessage.LoadedUiState({ folded: {}, agentOrder: null, agentView }))
       .resolve(LoadModels, Component.noop)
       .resolve(LoadProviders, Component.noop)
       .resolve(LoadMachines, AppMessage.LoadedMachines({ machines: [] }))
@@ -99,6 +100,9 @@ const story = (
       .resolve(LoadSetupNeed, Component.noop)
     if (looks) s.resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
     else s.keepPending(LoadAppearance)
+    if (sidebar)
+      s.resolve(LoadUiState, AppMessage.LoadedUiState({ folded: {}, agentOrder: null, agentView }))
+    else s.keepPending(LoadUiState)
     if (s.pending.some((run) => run.command.name === RenderTexture.name))
       s.resolve(RenderTexture, Component.noop)
     return s
@@ -2165,6 +2169,21 @@ describe("the app", () => {
       s.resolve(RenderTexture, AppMessage.TexturesDrawn({ key, grain: "" }))
       assert.strictEqual(s.model.fx.key, "")
       assert.isFalse(s.pending.some((one) => one.command.name === RenderTexture.name))
+    }),
+  )
+
+  it.effect("the sidebar folded and put in order before its state is read stays so", () =>
+    Effect.gen(function* () {
+      const s = yield* story(undefined, undefined, undefined, undefined, false)
+      s.send(AppMessage.ToggledRailSection({ section: "bots" })).keepPending(LoadUiState)
+      s.resolve(SaveUiState, Component.noop)
+      s.send(AppMessage.ToggledAgentOrder()).keepPending(LoadUiState)
+      s.resolve(SaveUiState, Component.noop)
+      // Asked for before either was kept.
+      const old = AppMessage.LoadedUiState({ folded: { done: true }, agentOrder: "priority" })
+      s.resolve(LoadUiState, old)
+      assert.deepStrictEqual(s.model.folded, { done: true, bots: true })
+      assert.strictEqual(s.model.agentOrder, "grouped")
     }),
   )
 

@@ -1,7 +1,10 @@
 import { afterEach, expect, test, vi } from "vitest"
-import { oneAtATime } from "./client.ts"
+import { answerAsk, answerAsks, oneAtATime, queueToTerminal, sendToTerminal } from "./client.ts"
 
-afterEach(() => void vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
 test("what is read again and again is asked for once at a time, and anew once it has come", async () => {
   vi.useFakeTimers()
@@ -30,4 +33,23 @@ test("what is read again and again is asked for once at a time, and anew once it
   expect(asked).toHaveLength(4)
   asked[3]!.resolve(2)
   expect(await beside).toBe(2)
+})
+
+test("what the page says of the person's own Chrome is in the address it sends to", async () => {
+  const asked: string[] = []
+  vi.stubGlobal("fetch", async (url: string | URL | Request) => {
+    asked.push(String(url instanceof Request ? url.url : url))
+    return Response.json({})
+  })
+  for (const lets of [true, false, undefined]) {
+    asked.length = 0
+    await sendToTerminal("t1", "x", true, undefined, lets)
+    await queueToTerminal("t1", "x", undefined, lets)
+    await answerAsk("a1", { choice: "yes" }, lets)
+    await answerAsks([{ ask: "a1", choice: "yes" }], lets)
+    expect(asked.map((one) => new URL(one, "http://page").search)).toEqual(
+      // Not 1: a page from before it marked its buttons says that, and it lets nothing.
+      Array(4).fill(lets === undefined ? "" : `?own_chrome=${lets ? 2 : 0}`),
+    )
+  }
 })

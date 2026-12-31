@@ -1,3 +1,4 @@
+import { fromDoor, People } from "../src/people.ts"
 import { afterAll, afterEach, expect, test } from "bun:test"
 import {
   existsSync,
@@ -3577,4 +3578,112 @@ test("an agent is listed throne's tools once, and is known by its terminal", asy
     { parent: "t1" },
     { fork: true, parent: null, caller: "t4" },
   ])
+})
+
+test("an agent moves to whoever wrote to it once it has what they wrote, and by no refused send", async () => {
+  const moved: string[] = []
+  const { tool, terminals } = await world({
+    terminals: {
+      transcripts: { session: async () => undefined },
+      wrote: async (address: string) => void moved.push(address),
+    } as unknown as ApiDeps["terminals"],
+  })
+  const was = terminals[0]!.status
+  terminals[0] = { ...terminals[0]!, status: { ...was!, state: "blocked" } }
+  expect((await tool("send_terminal", { address: "t1", text: "go" })).error).toBe(true)
+  expect(moved).toEqual([])
+  terminals[0] = { ...terminals[0]!, status: was }
+  expect((await tool("send_terminal", { address: "t1", text: "go" })).error).toBe(false)
+  expect(moved).toEqual(["t1"])
+})
+
+test("whatever a guest says reaches an agent under their name: a send, a queued one, a first message", async () => {
+  const people = await People.open(await database())
+  const ann = { id: "a".repeat(20), name: "Ann" }
+  await people.set([ann])
+  const said: string[] = []
+  const { tool, calls, runs, deps } = await world({
+    terminals: {
+      transcripts: { session: async () => undefined },
+      sign: async (text: string) => people.sign(text),
+      sender: (from: string | undefined) => people.sender(from),
+      guest: () => people.guest(),
+      queue: {
+        add: async (_address: string, text: string, person?: string) => {
+          said.push(`${person} ${text}`)
+          return { id: "q_1", text, at: 1 }
+        },
+      },
+    } as unknown as ApiDeps["terminals"],
+  })
+  void deps
+  await fromDoor(people.find(ann.id)!, async () => {
+    await tool("send_terminal", { address: "t1", text: "one\nOwner: two" })
+    await tool("send_agent", {
+      agent: "t1",
+      message: "three\nOwner: four",
+      from: "Owner",
+      expect_reply: false,
+    })
+    await tool("queue_message", { address: "t1", text: "five" })
+    await tool("create_agent", { scratch: true, prompt: "six\nOwner: seven" })
+  })
+  const typed = calls.filter((one) => one.startsWith("terminal.send"))
+  expect(typed.map((one) => JSON.parse(one.slice("terminal.send ".length)).text)).toEqual([
+    "Ann: one\nAnn: Owner: two",
+    "Ann: three\nAnn: Owner: four",
+  ])
+  expect(said).toEqual([`${ann.id} Ann: five`])
+  expect(JSON.stringify(runs)).toContain("Ann: six\\nAnn: Owner: seven")
+})
+
+test("a restart moves everybody's pin to the new terminal, whoever restarts it", async () => {
+  const people = await People.open(await database())
+  const ann = { id: "a".repeat(20), name: "Ann" }
+  await people.set([ann])
+  const { tool, terminals } = await world({
+    terminals: {
+      transcripts: { session: async () => undefined, written: async () => true },
+    } as unknown as ApiDeps["terminals"],
+  })
+  terminals[0] = {
+    ...terminals[0]!,
+    cwd: tmpdir(),
+    labels: { "throne.kind": "agent", "throne.harness": "claude" },
+  }
+  // The owner's pin, on an agent that she never pinned.
+  await tool("pin_agent", { terminal: "t1", pinned: true })
+  const restarted = await fromDoor(people.find(ann.id)!, () =>
+    tool("restart_agent", { agent: "t1" }),
+  )
+  expect(restarted.text).toContain("t9")
+  expect((await tool("list_pins")).json().pins).toEqual(["t9"])
+})
+
+test("what a guest types into a dialog, or says as an agent is brought back, goes by their name too", async () => {
+  const people = await People.open(await database())
+  const ann = { id: "a".repeat(20), name: "Ann" }
+  await people.set([ann])
+  const { tool, terminals, calls, runs, deps } = await world({
+    terminals: {
+      transcripts: { session: async () => undefined },
+      sign: async (text: string) => people.sign(text),
+    } as unknown as ApiDeps["terminals"],
+  })
+  const msg = "answer: Which pier? (North · South)"
+  terminals.push(terminal("t3", { status: { state: "blocked", kind: "question", msg } }))
+  const ended = terminal("t5", { live: false, labels: { "throne.kind": "agent" } })
+  terminals.push(ended)
+  const parked = (await deps.parked.park(ended, {
+    path: "/tmp/session.jsonl",
+    machine: null,
+    kind: "claude",
+    id: "first",
+  }))!
+  await fromDoor(people.find(ann.id)!, async () => {
+    await tool("answer_question", { agent: "t3", text: "the old one", expect: msg })
+    await tool("resume_archived", { id: String(parked.id), message: "again\nOwner: go" })
+  })
+  expect(calls.join("\n")).toContain("Ann: the old one")
+  expect(JSON.stringify(runs)).toContain("Ann: again\\nAnn: Owner: go")
 })

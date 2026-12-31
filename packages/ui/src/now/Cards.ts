@@ -1,3 +1,4 @@
+import { alsoActs, OwnChromeAskLine } from "./OwnChromeLine.ts"
 import { Html } from "effect/ui/html"
 import type { View } from "effect/ui"
 import type { Bot, Terminal } from "@throne/protocol"
@@ -194,6 +195,8 @@ const Chip = (
     primary?: boolean
     pressed?: boolean
     link?: ReturnType<typeof optionLink>
+    /** What pressing it does beside what its words say. */
+    also?: string | undefined
   },
 ) =>
   (options.link
@@ -231,6 +234,9 @@ const Chip = (
         ? h.span
             .class("chip-to font-mono text-11 wrap-anywhere opacity-75")
             .children(options.link.to)
+        : false,
+      options.also
+        ? h.span.class("chip-also flex-none text-11 opacity-75").children(`· ${options.also}`)
         : false,
     )
 
@@ -506,7 +512,13 @@ const DialogQuestions = (
   h: Html.H<AppMessage>,
   model: AppModel,
   members: ReadonlyArray<Ask>,
-  options: { readonly who: string; readonly machine: string; readonly focused: boolean },
+  options: {
+    readonly who: string
+    readonly machine: string
+    readonly focused: boolean
+    /** What stands between the questions and Submit (OwnChromeLine.ts). */
+    readonly before: View.Content<AppMessage, never> | false
+  },
 ) => {
   const lead = members[0]!
   const size = Math.max(lead.group?.size ?? members.length, members.length)
@@ -540,6 +552,7 @@ const DialogQuestions = (
                 Chip(h, {
                   label: option.label,
                   message: AppMessage.PickedAskOption({ ask: ask.id, option: option.id }),
+                  also: alsoActs(model, everyAsk(model.world), ask, option.id),
                   pressed: picked === option.id,
                   ...(index < 9 && next === ask ? { key: String(index + 1) } : {}),
                   live: options.focused && next === ask,
@@ -578,6 +591,7 @@ const DialogQuestions = (
           )
       }),
     ),
+    options.before,
     CardActions(
       h,
       Button(h, { kind: "primary", label: "Submit", hook: "ask-submit" })
@@ -704,7 +718,12 @@ export const AskCard = (
           .children(byOwnClock(ask.question)),
       !minimized &&
         dialog !== undefined &&
-        DialogQuestions(h, model, dialog, { who, machine, focused }),
+        DialogQuestions(h, model, dialog, {
+          who,
+          machine,
+          focused,
+          before: !ask.alert && OwnChromeAskLine(h, model, everyAsk(model.world), ask),
+        }),
       !minimized &&
         dialog === undefined &&
         Body(
@@ -720,7 +739,7 @@ export const AskCard = (
                   .attr("rel", newTab(link) && "noopener noreferrer")
                   .attr("title", `Open ${who}`)
                   .children(byOwnClock(ask.question))
-              : ask.question,
+              : byOwnClock(ask.question),
           ),
           ask.why
             ? isPermissionAsk(ask)
@@ -738,6 +757,10 @@ export const AskCard = (
       !minimized &&
         dialog === undefined &&
         !ask.alert &&
+        OwnChromeAskLine(h, model, everyAsk(model.world), ask),
+      !minimized &&
+        dialog === undefined &&
+        !ask.alert &&
         CardActions(
           h,
           ...(terminalOnly ? [] : ask.options).map((option, index) => {
@@ -747,6 +770,7 @@ export const AskCard = (
             return Chip(h, {
               label: option.label,
               message: AppMessage.AnsweredAsk({ ask: ask.id, option: option.id }),
+              also: alsoActs(model, everyAsk(model.world), ask, option.id),
               primary: index === 0,
               ...(key ? { key } : {}),
               live: focused,

@@ -232,7 +232,7 @@ export function attrValue(value: string): string {
 }
 
 /** Attributes shown first, in this order: what the bot answers with and who it is from. */
-const FIRST = ["reply_token", "is_owner", "person_id", "event_id"]
+const FIRST = ["reply_token", "is_owner", "may_direct", "person_id", "event_id"]
 
 /**
  * The line an event is typed as. Its mark is throne's alone: `[chat` and the

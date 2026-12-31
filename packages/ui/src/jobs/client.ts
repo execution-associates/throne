@@ -27,6 +27,8 @@ export const RunSummary = Schema.Struct({
   trigger_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   trigger_kind: Schema.String,
   status: RunStatus,
+  held_for: Schema.optionalKey(Schema.String),
+  waiting_step: Schema.optionalKey(Schema.String),
   step: Schema.NullOr(Schema.String),
   started_at: Schema.Number,
   ended_at: Schema.NullOr(Schema.Number),

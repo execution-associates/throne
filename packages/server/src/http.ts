@@ -9,6 +9,8 @@ import {
   type Method,
 } from "./actions.ts"
 import { refusedOffLocal, refusedRoute } from "./api-server-settings.ts"
+import { asWorker, fromDoor, fromHand, fromProof, type Person, sameAsNow } from "./people.ts"
+import { refusedHere, routesHere } from "./people-routes.ts"
 
 export type Role = "local" | "access" | "bots"
 
@@ -27,6 +29,28 @@ export interface Admitted {
    * site knows is theirs and that their page made: never of a token's, an agent's or a job's.
    */
   readonly person?: true
+  /**
+   * Whom this is asked for (people.ts), as the door that let it in knows them: over the link (`link`)
+   * that limits what may be done. Nothing a request holds sets it. Without it, what runs already stays.
+   */
+  readonly who?: Person
+  /** A person's own word at the machine's page or through Access, and not a program's. */
+  readonly hand?: true
+  /** Access proved who they are. */
+  readonly proved?: true
+}
+
+/** Runs a request's handler as whom the request is for. */
+const saidBy = ({
+  who,
+  link,
+  hand,
+  proved,
+  held,
+}: Admitted & { held?: ReturnType<typeof sameAsNow> }) => {
+  if (who === undefined) return held ?? sameAsNow()
+  const as = link ? fromDoor : proved ? fromProof : hand ? fromHand : asWorker
+  return <A>(work: () => A): A => as(who, work)
 }
 
 // Never reconstruct the caller from headers inside a route. The native listener
@@ -41,6 +65,8 @@ export function route(
   path: HttpRouter.PathInput,
   handle: (entry: Admitted, params: Params) => Response | Promise<Response>,
   method: "*" | Method = "*",
+  /** It is refused by its action's name, wherever that is asked for (actions.ts), and not by its path. */
+  named = false,
 ): Route {
   return HttpRouter.route(
     method,
@@ -48,7 +74,11 @@ export function route(
     Effect.gen(function* () {
       const entry = yield* Admission
       const params = yield* HttpRouter.params
-      const result = handle(entry, params)
+      // Said here, in the handler's own turn: Effect runs what belongs to several requests in one.
+      const result = saidBy(entry)(() => {
+        const no = named ? undefined : refusedHere(routesHere, path)
+        return no ? Response.json({ error: no }, { status: 403 }) : handle(entry, params)
+      })
       const response = result instanceof Response ? result : yield* Effect.promise(() => result)
       // Keep Bun.file, multipart headers and long-lived streams on the original
       // Response. Going through a byte stream here loses Bun's file fast path.
@@ -100,6 +130,7 @@ export function actionRoutes(
           return withCaller(entry, () => serveMatchedAction(request, url, one, params))
         },
         one.method,
+        true,
       ),
     )
   }
@@ -115,7 +146,12 @@ export function httpHandler(routes: ReadonlyArray<Route>) {
     routerConfig: { ...FindMyWay.strictConfig, maxParamLength: Number.MAX_SAFE_INTEGER },
   })
   return Object.assign(
-    (entry: Admitted) => app.handler(entry.request, Context.make(Admission, entry)),
+    (entry: Admitted) =>
+      app.handler(
+        entry.request,
+        // Held here: the router runs the handler in a turn that may be another request's.
+        Context.make(Admission, { ...entry, held: sameAsNow() } as Admitted),
+      ),
     // What was registered, for whoever has to decide about every route (managed/policy.ts).
     { registered: routes.map(({ method, path }): Registered => ({ method, path })) },
   )

@@ -69,6 +69,45 @@ export class Link {
   private working = false
   /** How long the machine stays open, as it said last. It is the one that counts them. */
   times: Times = defaultTimes
+  sharing = false
+  private ownerReply: ((answer: Control) => void) | undefined
+  private requesting = false
+  async owner(
+    action: string,
+    args: Record<string, unknown>,
+    prove: (asked: SessionProve) => Promise<PasskeyProof>,
+  ): Promise<unknown> {
+    const mux = this.mux
+    if (!mux || this.requesting || !this.sharing) throw new Error("Open the machine and try again.")
+    this.requesting = true
+    const ask = (message: Control) =>
+      new Promise<Control>((resolve, reject) => {
+        if (this.mux !== mux) return reject(new Lost())
+        const timer = setTimeout(() => reject(new Lost()), 20000)
+        this.ownerReply = (answer) => {
+          clearTimeout(timer)
+          resolve(answer)
+        }
+        mux.control(message)
+      })
+    try {
+      let answer = await ask({ t: "owner", action, args })
+      if (answer.t === "owner-prove") {
+        const proof = await prove({
+          t: "prove",
+          challenge: String(answer.challenge),
+          passkey: String(answer.passkey),
+        })
+        answer = await ask({ t: "owner-proof", proof })
+      }
+      if (answer.t !== "owner-result")
+        throw new Error(String(answer.error ?? "Check the machine and try again."))
+      return answer.value
+    } finally {
+      this.ownerReply = undefined
+      this.requesting = false
+    }
+  }
   private hearTimes: ((told: TimesTold) => void) | undefined
   /** The way back after a lost connection without another tap, once. */
   private ticket: string | undefined
@@ -218,6 +257,7 @@ export class Link {
     mux = new Mux((plain) => session.send(plain), {
       control: (message) => {
         if (message.t === "opened") {
+          this.sharing = message.sharing === true
           this.opened = this.now()
           return opened.resolve(message as unknown as SessionOpened)
         }
@@ -231,6 +271,7 @@ export class Link {
         if (message.t === "prove") return void show(message as unknown as SessionProve)
         if (["invited", "meeting", "invite-over"].includes(message.t))
           return this.hearInvite?.(message as unknown as InviteTold)
+        if (message.t.startsWith("owner-")) return this.ownerReply?.(message)
         if (message.t.startsWith("times-")) {
           const told = message as unknown as TimesTold
           if (told.t === "times-set") this.times = told.times
@@ -278,6 +319,7 @@ export class Link {
   /** Everything on the session is over; what is asked from now on waits for the next. */
   private fell() {
     const { mux, session } = this
+    this.ownerReply?.({ t: "owner-error" })
     this.mux = this.session = undefined
     if (!mux) return
     this.ready = Promise.withResolvers()
