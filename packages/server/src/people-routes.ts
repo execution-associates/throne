@@ -57,7 +57,7 @@ export const actionsHere = table({
   resume_agent resume_archived retry_push_delivery retry_run reveal_bot_env rotate_push_secret
   rotate_webhook run_bot_job run_job run_setup_step save_jobs save_theme search_log search_secrets
   send_agent send_page send_run_event send_terminal send_terminal_keys send_to_claude_project
-  send_to_duet set_access_settings set_agent_defaults set_allowed_tools set_bot_alerts set_bot_env
+  send_to_duet set_access_settings set_agent_defaults set_agent_effort set_allowed_tools set_bot_alerts set_bot_env
   set_bot_mcp_server set_calendar set_claude_api set_decision_models set_fallbacks
   set_gateway_grant set_gateway_principal set_gateway_server set_gateway_settings
   set_gateway_skill_roots set_log_settings set_mcp_event_policy set_mcp_event_server
