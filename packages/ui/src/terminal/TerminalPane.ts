@@ -115,8 +115,6 @@ const leastCols = 10
 /** A size that stands for so long is one; and so long a shell has to draw its line for it. */
 const sizedMs = 120
 const redrawMs = 250
-/** Between a text pasted and its Enter, so a program takes them for two things. */
-const submitMs = 150
 /** The most of a watched terminal's height a miniature shows, in pixels. */
 const peekHeight = 200
 
@@ -609,14 +607,9 @@ export const AttachTerminal = Mount.makeStream(
               press: (key, modifiers) =>
                 asDock(() => term.textarea && pressOn(term.textarea, key, modifiers)),
               submit: (text) => {
-                const to = socket
                 if (!asDock(() => term.paste(text))) return false
-                setTimeout(() => {
-                  // Not into another stream: what is at the prompt there may be something else.
-                  if (to !== socket || !reach.press("Enter", noModifiers))
-                    dockAt(current?.address)?.unentered()
-                }, submitMs)
-                return true
+                // At once, so that no line is left at the prompt for the next to be joined to.
+                return reach.press("Enter", noModifiers)
               },
               typing: (on) => {
                 const field = term.textarea

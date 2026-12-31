@@ -160,8 +160,6 @@ export interface DockEars {
   /** A typed character took what was held. */
   readonly spent: () => void
   readonly typing: (on: boolean) => void
-  /** What was submitted is at the prompt, its Enter not pressed. */
-  readonly unentered: () => void
 }
 
 const terminals = new Map<string, TerminalReach>()

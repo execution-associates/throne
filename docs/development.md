@@ -2909,7 +2909,7 @@ second tap and let go by a third; the arrows, Backspace and paging repeat while
 held. The keyboard button types straight into the program instead. While the
 program waits for an answer the field does not send, and the keys still work: an
 agent's text goes through `send_terminal`, which refuses it then, with the files
-attached in its Chat; a shell's goes on its stream.
+attached in its Chat; a shell's goes on its stream, its Enter with it.
 A key is dispatched as a keyboard event on xterm's own field (`touchKeys.ts`),
 so xterm writes it for the mode the program is in, and it never takes the focus.
 

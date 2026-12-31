@@ -33,10 +33,13 @@ export const Screen = (h: Html.H<AppMessage>, model: AppModel, terminal: Termina
 
 const Dock = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
   // What has a status may have a dialog open, so its text goes as its Chat's does, checked
-  // by throne, and where there is a Chat both fields hold the one draft. A shell has neither.
+  // by throne, its Chat's files with it. A shell has none of that.
   const ownSend = terminal.status !== null || botOf(terminal) !== null || hasClaudeSession(terminal)
-  const files = (model.chatFiles[idOf(terminal)] ?? []).filter((one) => one.state !== "failed")
-  const key = ownSend ? `chat:${idOf(terminal)}` : `term:${terminal.address}`
+  const files = (ownSend ? (model.chatFiles[idOf(terminal)] ?? []) : []).filter(
+    (one) => one.state !== "failed",
+  )
+  // One draft for the terminal, its Chat's too: a program that starts or ends in it takes none away.
+  const key = `chat:${idOf(terminal)}`
   const draft = draftOf(model, key)
   return TouchDock(h, {
     key: `dock-${terminal.address}`,

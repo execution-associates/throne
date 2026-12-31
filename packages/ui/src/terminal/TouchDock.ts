@@ -58,7 +58,6 @@ export const TouchDockEvents = UiSchema.TaggedEnum({
 type DockReport =
   | { readonly spent: true }
   | { readonly typing: boolean }
-  | { readonly unentered: true }
   | { readonly key: DockKeyId }
 
 /**
@@ -79,7 +78,6 @@ export const DockPresses = Mount.makeStream(
             const withdraw = offerDock(address, {
               spent: () => report({ spent: true }),
               typing: (on) => report({ typing: on }),
-              unentered: () => report({ unentered: true }),
             })
             let timer: ReturnType<typeof setTimeout> | undefined
             const stop = () => {
@@ -391,9 +389,7 @@ export const TouchDock = Html.component({
               ? M.Pressed({ key: report.key })
               : "typing" in report
                 ? M.ChangedTyping({ on: report.typing })
-                : "unentered" in report
-                  ? M.MissedText({ reason: "At the prompt, not entered yet." })
-                  : M.SpentModifiers(),
+                : M.SpentModifiers(),
           ),
         ),
       )
