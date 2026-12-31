@@ -46,7 +46,10 @@ const services = ["throne.service", "throne-llm.service"]
 const core = `${bin}/herdr-core`
 const env = { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" }
 
-const tried = (argv: string[], options: { stdin?: number; stdout?: number } = {}) => {
+const tried = (
+  argv: string[],
+  options: { stdin?: number; stdout?: number; timeout?: number } = {},
+) => {
   const ran = Bun.spawnSync(argv, {
     cwd: "/",
     env,
@@ -54,10 +57,13 @@ const tried = (argv: string[], options: { stdin?: number; stdout?: number } = {}
     stdout: options.stdout ?? "pipe",
     stderr: "pipe",
     // A database's copy and its restore take as long as it is large.
-    timeout: 600_000,
+    timeout: options.timeout ?? 600_000,
+    // One that was stopped (SIGSTOP) would never see a gentler end.
+    killSignal: "SIGKILL",
   })
   return {
     ok: ran.exitCode === 0,
+    code: ran.exitCode,
     out: options.stdout === undefined ? ran.stdout!.toString().trim() : "",
     err: ran.stderr.toString().trim(),
   }
@@ -231,15 +237,12 @@ export function orAfter(start: () => void, clear: () => void) {
 /** Every process of an account at once, by the kernel: a fork can't slip between. */
 function endAll(name: string) {
   const [uid, gid] = [account(name), run(["id", "-g", name])]
-  tried([
-    "setpriv",
-    `--reuid=${uid}`,
-    `--regid=${gid}`,
-    "--clear-groups",
-    "sh",
-    "-c",
-    "kill -KILL -1",
-  ])
+  const kill = ["setpriv", `--reuid=${uid}`, `--regid=${gid}`, "--clear-groups"]
+  // It runs as theirs, so one of theirs may stop it first: then it is ended and tried again.
+  for (let i = 0; i < 5; i++) {
+    tried([...kill, "sh", "-c", "kill -KILL -1"], { timeout: 3000 })
+    if (!tried(["pgrep", "-U", uid]).ok) return
+  }
 }
 
 /** Puts a set of root's files in place of another and brings the units to match. */
@@ -257,7 +260,11 @@ function apply(before: Map<string, string>, after: LayoutFile[]) {
   systemctl("daemon-reload")
   run(["nft", "-f", "/etc/throne.nft"])
   const units = [...changed].filter((path) => path.startsWith("/etc/systemd/")).map(name)
-  const sockets = units.filter((one) => one.endsWith(".socket"))
+  // Also one that isn't listening: an update cut off here finds its files already in place.
+  const sockets = after
+    .filter((file) => file.path.startsWith("/etc/systemd/") && file.path.endsWith(".socket"))
+    .map((file) => name(file.path))
+    .filter((one) => units.includes(one) || !tried(["systemctl", "is-active", "-q", one]).ok)
   if (sockets.length) {
     const resume = pause(account("agents"))
     try {
@@ -409,7 +416,12 @@ function dumpDatabase() {
 /** Ubuntu's unit does not restart Postgres by itself, as after a full disk. */
 function startPostgres() {
   const up = () => tried(postgres("psql", "-XAtq", "-c", "SELECT 1")).ok
-  if (up()) return
+  // After a power loss it reads its log first and turns connections away (1): a restart would make
+  // it begin again.
+  for (let i = 0; i < 600; i++, Bun.sleepSync(1000)) {
+    if (up()) return
+    if (tried(postgres("pg_isready", "-q")).code !== 1) break
+  }
   systemctl("restart", "postgresql.service")
   for (let i = 0; i < 60; i++, Bun.sleepSync(1000)) if (up()) return
   throw new Error("Postgres does not answer.")
