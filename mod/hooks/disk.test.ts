@@ -91,6 +91,10 @@ describe("the levels", () => {
   test("a full volume nobody can write, or one with no size, is silent", async () => {
     const { look } = rig()
     expect(await look(folder(100, { writable: false }))).toBe(undefined)
+    // the same disk, writable from another folder
+    expect(
+      await look(folder(100, { writable: false }), folder(100, { role: "home folder" })),
+    ).toContain("100% full")
     expect(await look(folder(100, { used: 0, available: 0 }))).toBe(undefined)
   })
 

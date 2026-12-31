@@ -82,15 +82,18 @@ export function diskWatch(
   let folders: DiskFolder[] = []
 
   function note(): string | undefined {
-    const disks = new Map<string, { first: DiskFolder; roles: string[] }>()
+    const disks = new Map<string, { first: DiskFolder; roles: string[]; writable: boolean }>()
     for (const folder of folders) {
       const disk = disks.get(folder.id)
-      if (disk) disk.roles.push(folder.role)
-      else disks.set(folder.id, { first: folder, roles: [folder.role] })
+      if (disk) {
+        disk.roles.push(folder.role)
+        disk.writable ||= folder.writable
+      } else
+        disks.set(folder.id, { first: folder, roles: [folder.role], writable: folder.writable })
     }
     const lines: string[] = []
     let most = 0
-    for (const [id, { first, roles }] of disks) {
+    for (const [id, { first, roles, writable }] of disks) {
       const percent = diskPercent(first.used, first.available)
       if (percent === undefined) continue
       let said = told.get(id) ?? 0
@@ -98,8 +101,8 @@ export function diskWatch(
         said = levels.findLast((level) => level < said) ?? 0
       }
       const level = levels.findLast((one) => one <= percent) ?? 0
-      // Not writable: a mounted image or a snapshot, full by its nature.
-      const tell = level > said && first.writable
+      // Not writable anywhere: a mounted image or a snapshot, full by its nature.
+      const tell = level > said && writable
       told.set(id, tell ? level : said)
       if (!tell) continue
       most = Math.max(most, percent)

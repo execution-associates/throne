@@ -247,9 +247,14 @@ const validDocRevision = ({ text, revision }) =>
 const docRevisionHint =
   "Read the Doc first with read_doc and pass its positive integer revision with text"
 
+/** Folders whose mount has not answered yet: they are not asked again until it does. */
+const hanging = new Set()
+
 /** The working, home and temp folders' filesystems; a folder statfs can't tell is left out. */
 async function measureDisks(cwd) {
   const measure = async ([role, path]) => {
+    if (hanging.has(path)) return null
+    hanging.add(path)
     try {
       const [one, { dev }] = await Promise.all([statfs(path), stat(path)])
       // Asked only when it counts: a read-only volume is full by its nature.
@@ -267,17 +272,20 @@ async function measureDisks(cwd) {
       }
     } catch {
       return null
+    } finally {
+      hanging.delete(path)
     }
   }
-  const all = Promise.all(
+  const found = await Promise.all(
     [
       ["working folder", cwd],
       ["home folder", homedir()],
       ["temp folder", tmpdir()],
-    ].map(measure),
+    ].map((folder) =>
+      // A mount that hangs holds neither the turn nor what the others say.
+      Promise.race([measure(folder), delay(DISK_TIME_MS, null, { ref: false })]),
+    ),
   )
-  // A mount that hangs does not hold the turn.
-  const found = await Promise.race([all, delay(DISK_TIME_MS, [], { ref: false })])
   return found.filter((one) => one !== null)
 }
 
