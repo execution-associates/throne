@@ -413,12 +413,12 @@ export class Shell {
       if (can || (can === false && agent === undefined && one === first)) return one
       if (can === false) unable ??= one
     }
-    if (unable) return unable
     // A reload can take the page during the probe, before terminal.run. Let starts ask the
     // replacement, just as it does when the page leaves during terminal.run.
     if (left) throw left
     // The old socket may still look open even though a new page joined during the probe.
     if ((await pages()).some((one) => !answers.has(one.page))) throw new PageLeft()
+    if (unable) return unable
     throw new ShellError(
       `Throne is open in ${[...new Set(order.map((one) => one.label))].join(" and in ")}, but doesn't answer there: the device may be asleep. Ask them to open Throne there, or anywhere else.`,
       "unavailable",
