@@ -10,6 +10,8 @@ export interface UpdateState {
   days: number[]
   time: string
   zone: string
+  /** How old a release must be before it is installed automatically. */
+  waitDays: number
   dismissed: string | null
   checkingError: string | null
   verificationError: string | null
@@ -32,6 +34,7 @@ export const cloudUpdates = (): UpdateState => ({
   days: [0, 1, 2, 3, 4, 5, 6],
   time: "04:00",
   zone: "UTC",
+  waitDays: 0,
   dismissed: null,
   checkingError: null,
   verificationError: null,

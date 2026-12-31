@@ -184,9 +184,11 @@ test("a half-done update holds throne and its gateway, a finished one holds noth
 })
 
 test("the switch waits unless throne says it may", async () => {
-  expect(await switchReady(async () => Response.json({ ready: true }))).toBe(true)
+  expect(await switchReady(async () => Response.json({ ready: true }))).toBe("ready")
+  const young = Response.json({ ready: false, young: true })
+  expect(await switchReady(async () => young)).toBe("young")
   for (const answer of [Response.json({ ready: false }), new Response("no"), undefined])
-    expect(await switchReady(async () => answer)).toBe(false)
+    expect(await switchReady(async () => answer)).toBe("later")
 })
 
 test("a socket that will not start is tried once more, after its port is cleared", () => {

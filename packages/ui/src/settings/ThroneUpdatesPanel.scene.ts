@@ -20,6 +20,7 @@ const release: UpdateState = {
   days: [1, 2, 3, 4, 5],
   time: "04:00",
   zone: "UTC",
+  waitDays: 0,
   dismissed: null,
   checkingError: null,
   verificationError: null,
@@ -75,6 +76,14 @@ describe("Throne updates", () => {
       s.resolve(Request, M.Failed({ reason: "offline", offline: true }))
       s.expect(row).toHaveText(/Reconnecting/)
       s.expect(button("Update now")).toBeAbsent()
+    }),
+  )
+
+  it.effect("a machine that waits says how old a release must be", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThroneUpdatesPanel, { open: "updates" })
+      s.resolve(Request, M.Loaded({ view: { ...release, waitDays: 3 } }))
+      s.expect(row).toHaveText(/once it is 3 days old. Major releases always wait/)
     }),
   )
 

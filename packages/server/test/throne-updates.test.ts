@@ -211,8 +211,12 @@ test("split service requests only a checked upgrade and reconciles the matching 
     expect(requests).toEqual([version])
     await tickUpdates(async () => true)
     expect(requests).toEqual([version, version])
-    expect(await maySwitch(async () => false)).toBe(false)
-    expect(await maySwitch(async () => true)).toBe(true)
+    const days = (n: number) => Date.now() - n * 86_400_000
+    expect(await maySwitch(async () => false, days(4))).toEqual({ ready: false })
+    expect(await maySwitch(async () => true, days(4))).toEqual({ ready: true })
+    // listed as old, and signed yesterday: its files were replaced. No time at all is no better.
+    for (const signed of [days(2.9), undefined])
+      expect(await maySwitch(async () => true, signed)).toEqual({ ready: false, young: true })
     // A turn that could not switch yet leaves the release and the day to try again.
     result = { ...success, at: Date.now(), ok: false, later: true, message: "Waiting." }
     expect(await throneUpdates(true)).toMatchObject({ busy: false, result: "Waiting." })
@@ -228,7 +232,93 @@ test("split service requests only a checked upgrade and reconciles the matching 
     })
     expect((await readUpdates(db)).pending).toBeUndefined()
     expect((await throneUpdates(true)).latest).toBeNull()
+    // A press on Update takes a release as soon as it is there.
+    const pressed = await readUpdates(db)
+    pressed.latest = version
+    await writeUpdates(db, pressed)
+    await throneUpdates(true, update)
+    expect(await maySwitch(async () => false, days(0))).toEqual({ ready: true })
   } finally {
+    Object.assign(splitHost, host)
+    if (info === undefined) delete globals.THRONE_RELEASE_INFO
+    else globals.THRONE_RELEASE_INFO = info
+    await db.close()
+  }
+})
+
+test("a split machine takes the newest release that is three days old, unless it was taken back", async () => {
+  const db = await memoryStore()
+  const host = { ...splitHost }
+  const globals = globalThis as typeof globalThis & { THRONE_RELEASE_INFO?: string }
+  const info = globals.THRONE_RELEASE_INFO
+  const requests: string[] = []
+  const pages: string[] = []
+  const realFetch = globalThis.fetch
+  try {
+    configureUpdates(db)
+    splitHost.request = async (version) => {
+      requests.push(version)
+    }
+    splitHost.result = () => null
+    globals.THRONE_RELEASE_INFO = "host.schema.gateway"
+    const major = (await readUpdates(db)).current.split(".")[0]
+    const day = 86_400_000
+    // several releases a day: the first that is old enough is on the second page
+    const release = (minor: number, age: number) => ({
+      tag_name: `v${major}.${minor}.0`,
+      draft: false,
+      prerelease: false,
+      published_at: new Date(Date.now() - age * day).toISOString(),
+    })
+    const many = Array.from({ length: 100 }, (_, i) => release(9999 - i, 0.02 * i))
+    // old by its own date, with a file put in it yesterday
+    const swapped = {
+      ...release(9002, 3.05),
+      assets: [{ name: "checksums.txt", updated_at: release(0, 1).published_at }],
+    }
+    let old = [swapped, release(9001, 2.9), release(9000, 3.1), release(8999, 3.2)]
+    globalThis.fetch = (async (url: string) => {
+      pages.push(new URL(url).search)
+      return Response.json(url.endsWith("page=1") ? many : old)
+    }) as unknown as typeof fetch
+    const look = async () => {
+      const s = await readUpdates(db)
+      s.enabled = true
+      s.time = new Date(Date.now() - 60000).toISOString().slice(11, 16)
+      s.zone = "UTC"
+      s.checkedAt = Date.now() - 2 * day
+      await writeUpdates(db, s)
+      await tickUpdates(async () => false)
+      return readUpdates(db)
+    }
+    splitHost.machine = "home"
+    expect(await look()).toMatchObject({
+      latest: `${major}.9999.0`,
+      automaticVersion: `${major}.9000.0`,
+      waitDays: 3,
+    })
+    expect(pages).toEqual(["?per_page=100&page=1", "?per_page=100&page=2"])
+
+    // Taken back since the daily look. It is asked again as the hour comes.
+    old = [release(9001, 2.9), release(8999, 3.2)]
+    const s = await readUpdates(db)
+    s.checkedAt = Date.now() - 3_600_000
+    await writeUpdates(db, s)
+    await tickUpdates(async () => true)
+    expect(requests).toEqual([`${major}.8999.0`])
+
+    // Every other installation takes the newest, from one page.
+    const free = await readUpdates(db)
+    free.busy = false
+    delete free.pending
+    delete free.day
+    await writeUpdates(db, free)
+    splitHost.machine = null
+    pages.length = 0
+    expect(await look()).toMatchObject({ automaticVersion: `${major}.9999.0`, waitDays: 0 })
+    expect(pages).toEqual(["?per_page=30&page=1"])
+  } finally {
+    globalThis.fetch = realFetch
     Object.assign(splitHost, host)
     if (info === undefined) delete globals.THRONE_RELEASE_INFO
     else globals.THRONE_RELEASE_INFO = info
