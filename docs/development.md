@@ -2527,8 +2527,27 @@ Live omp streams, draft transfer, local usage windows and stdio MCP handoff are 
 for these agents. On this install bots, local stdio servers, scheduled commands,
 job builds and runs share the `agents` account. The bots listener on loopback
 (port 8390 by default) accepts bot tokens and per-run job SDK tokens. It does
-not serve the owner API. Reinstall two-user machines set up before this release.
-Administrators with access to the machine or its disk can still read it.
+not serve the owner API. Administrators with access to the machine or its disk can still read it.
+
+systemd holds the four loopback ports (8290, 8390, 8381 and 8096) and passes each on to a
+socket only `throne` can reach, so `agents` can't listen there while Throne restarts. Access
+is on port 8096, whatever Settings asks. Throne does not start without the four sockets.
+The `agents` account may hold 1024 connections to each port it reaches. Its programs share
+that number, so one of them can still keep the others out.
+
+What root owns here comes from `throne agent-layout` (`agent-layout.ts`), which the installer
+and the updater both use. Settings › Server › Throne updates works as on other installs.
+Throne may ask root for one thing, `throne-update-request <version>`, a version newer than the
+installed one. `throne-update.service` (`agent-update.ts`) fetches that published release,
+requires its signature, asks Throne whether it may switch, and replaces the program, mod,
+units, proxies, firewall rules and launcher. A release with another schema also gets a copy
+of the database first. If Throne, its gateway, the `agents` machine or a socket does not
+answer, all of it is put back, also after a reboot in the middle. herdr-core and Bun are not
+updated. A two-user install made before this has no updater: install the machine anew.
+
+To test it, `scripts/two-user-vm.ts` and `scripts/two-user-update-vm.ts` run in a disposable
+VM. The second needs builds compiled with `THRONE_TEST_STAND_IN` (`update-stand-in.ts`), which
+no release has.
 
 `packages/server/test/managed` has the relay in hostile hands and a browser that
 lies; the `link` and `link-browser` journeys have the rest of throne behind them,

@@ -48,7 +48,8 @@ const tried = (argv: string[], options: { stdin?: number; stdout?: number } = {}
     stdin: options.stdin ?? "ignore",
     stdout: options.stdout ?? "pipe",
     stderr: "pipe",
-    timeout: 120_000,
+    // A database's copy and its restore take as long as it is large.
+    timeout: 600_000,
   })
   return {
     ok: ran.exitCode === 0,
