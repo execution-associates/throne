@@ -75,6 +75,25 @@ describe("a page shared by a link", () => {
       s.expect(button("End it")).toBeAbsent()
     }),
   )
+  it.effect("an uncertain publication says it is being checked and avoids a second upload", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(SharedPage, props)
+      const data = { can: true, shared: [] }
+      s.resolve(ReadShared, M.Loaded({ data }))
+      s.click(button("Share"))
+      s.resolve(ReadShared, M.Loaded({ data }))
+      s.resolve(
+        LookAt,
+        M.Looked({
+          ready: { files: ["index.html"], from: "test", left: [], elsewhere: false, sum: "s1" },
+        }),
+      )
+      s.click(button("Share this page"))
+      s.resolve(ChangeShared, M.Checking())
+      s.expect(HtmlLocator.role("status")).toHaveText(/checking whether the link was published/)
+      s.expect(button("Share this page")).toBeDisabled()
+    }),
+  )
   it.effect("offers nothing where nothing can be shared, and says when a link shows nothing", () =>
     Effect.gen(function* () {
       const none = yield* HtmlScene.make(SharedPage, props)

@@ -41,6 +41,7 @@ const Ready = Schema.Struct({
 
 export const SharedMessage = UiSchema.TaggedEnum({
   Loaded: { data: Data },
+  Checking: {},
   Looked: { ready: Ready },
   Failed: { error: S },
   Opens: {},
@@ -86,6 +87,8 @@ export const ChangeShared = Command.make(
   ({ path, body }) =>
     Effect.promise(async () => {
       const done = await request("POST", `/api/shared/${path}`, body)
+      if (done.ok && Schema.is(Schema.Struct({ pending: Schema.Literal(true) }))(done.body))
+        return M.Checking()
       return done.ok
         ? read()
         : M.Failed({ error: done.reason || "Your machine did not answer. Try again in a moment." })
@@ -161,6 +164,7 @@ export const SharedPage = Html.component({
 }).make({
   init: ($) => $.set(begun).run(ReadShared.make()),
   update: {
+    Checking: ($) => $.evolve({ busy: "checking", error: "" }),
     // A choice stands until it is shared so.
     Loaded: ($, { data }) =>
       $.evolve({
@@ -184,7 +188,7 @@ export const SharedPage = Html.component({
       return $.evolve({ scripts: !($.model.scripts ?? one?.scripts === "run") })
     },
     Opens: ($) =>
-      $.evolve({ open: true, error: "", copied: "", scripts: null, ready: null }).run(
+      $.evolve({ open: true, busy: "", error: "", copied: "", scripts: null, ready: null }).run(
         ReadShared.make(),
         LookAt.make({ pane: $.props.page, id: $.props.id }),
       ),
@@ -246,6 +250,13 @@ export const SharedPage = Html.component({
                 .children(`Share ${title}`),
               Button(h, { label: "Close", kind: "quiet" }).on("click", M.Closes()),
             ),
+          busy === "checking" &&
+            h.p
+              .class("text-13 text-muted")
+              .attr("role", "status")
+              .children(
+                "Throne is checking whether the link was published. Reopen this dialog in a moment.",
+              ),
           error !== "" && ErrorLine(h, error),
           ...(one
             ? [
@@ -327,6 +338,7 @@ export const SharedPanel = Html.component({
   update: {
     Loaded: ($, { data }) => $.evolve({ data, busy: "", error: "" }),
     Failed: ($, { error }) => $.evolve({ busy: "", error }),
+    Checking: ($) => $.model,
     Opens: ($) => $.model,
     Closes: ($) => $.model,
     Shares: ($) => $.model,
