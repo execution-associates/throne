@@ -5,8 +5,17 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer-core"
-import { start as startAgent, until } from "./agent.ts"
+import {
+  askFirst,
+  said as transcript,
+  stands,
+  start as startAgent,
+  tool,
+  until,
+  uses,
+} from "./agent.ts"
 import { plays } from "./bot.ts"
+import { extension, extensionId } from "../scripts/extension.ts"
 import { as, base, hosts, useMachines } from "./running.ts"
 import { script, vars } from "./outside.ts"
 
@@ -21,6 +30,8 @@ let browser: Browser
 const asked: string[] = []
 /** The streams that the page holds open now. */
 const held = new Set<string>()
+/** How many times the extension has connected through a Throne page. */
+let connected = 0
 
 /** An answer handed on as this server sends it, which is not packed as it came. */
 const passed = (got: Response) =>
@@ -80,16 +91,27 @@ const site = Bun.serve<{ to: string; peer?: WebSocket }>({
   websocket: {
     open(socket) {
       const peer = new WebSocket(socket.data.to.replace("http", "ws"), { headers: whose } as never)
+      if (new URL(socket.data.to).pathname === "/ws/own-chrome") {
+        peer.addEventListener("open", () => connected++)
+        peer.addEventListener("message", ({ data }) => socket.send(data as string))
+      }
       peer.addEventListener("close", () => socket.close())
       socket.data.peer = peer
     },
-    message() {},
+    message(socket, message) {
+      if (
+        socket.data.peer?.readyState === WebSocket.OPEN &&
+        new URL(socket.data.to).pathname === "/ws/own-chrome"
+      )
+        socket.data.peer.send(message)
+    },
     close: (socket) => socket.data.peer?.close(),
   },
 })
 
 useMachines({
   ...vars,
+  EXTENSION: extensionId,
   SITE: `http://127.0.0.1:${site.port}`,
   PAGES: `http://127.0.0.1:${frames.port}`,
 })
@@ -705,3 +727,167 @@ export default Pipeline.make("letterbox", [
   expect(wrong).toEqual([])
   await page.close()
 }, 90_000)
+
+test("only the chosen agent can act in my Chrome, until I take it back", async () => {
+  const at = `http://127.0.0.1:${site.port}`
+  const played = "127.0.0.2"
+  const folder = join(chrome, "extension")
+  await extension(folder, [at], { played })
+  const [executablePath] = new Bun.Glob("chrome/*/*/chrome").scanSync({
+    cwd: join(homedir(), "browsers"),
+    absolute: true,
+  })
+  if (!executablePath) throw new Error("Missing sandbox Chrome; run bun run setup")
+  let presses = 0
+  let visits = 0
+  const counter = Bun.serve({
+    hostname: played,
+    port: 0,
+    fetch(request) {
+      if (request.method === "POST") presses++
+      if (new URL(request.url).pathname === "/") visits++
+      return new Response(
+        `<!doctype html><h1>Score ${presses}</h1><form method="post"><button>Add one</button></form>`,
+        { headers: { "content-type": "text/html" } },
+      )
+    },
+  })
+  const own = await puppeteer.launch({
+    executablePath,
+    enableExtensions: [folder],
+    defaultViewport: { width: 1300, height: 850 },
+    userDataDir: join(chrome, "own"),
+    args: [
+      "--no-sandbox",
+      "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode,HttpsFirstBalancedModeAutoEnable,BackForwardCache",
+      `--host-resolver-rules=MAP score.example.org ${played}:${counter.port}`,
+    ],
+  })
+  try {
+    const ann = as(whose["x-test-account"], true)
+    await askFirst(ann, false)
+    const page = await own.newPage()
+    const popup = async () => {
+      const panel = await own.newPage()
+      await panel.goto(`chrome-extension://${extensionId}/popup.html`)
+      return panel
+    }
+    await page.goto(`${at}/connections/throne/own-chrome`)
+    await shows(page, "The extension is in this browser")
+    const panel = await popup()
+    await panel.waitForSelector("#connect", { visible: true })
+    await panel.click("#connect")
+    await panel.waitForSelector("#stop", { visible: true })
+    await panel.close()
+    await page.bringToFront()
+    await until(async () => connected > 0)
+    const open = uses("browser_open", { url: "http://score.example.org", own: true })
+    script("show the score", [open, "Score shown."])
+    const agent = await startAgent(ann, "show the score")
+    const target = await own.waitForTarget((one) => one.url().includes("/allow.html"), {
+      timeout: 30_000,
+    })
+    const allow = (await target.page())!
+    await allow.waitForSelector("#act:not([disabled])")
+    await shows(allow, "score.example.org")
+    await allow.click("#act").catch(() => undefined)
+    await stands(ann, agent, "done")
+    expect(await transcript(ann, agent)).toContain("Score 0")
+
+    script("a note from elsewhere", ["Note taken."])
+    const other = await startAgent(ann, "a note from elsewhere")
+    await stands(ann, other, "done")
+    const note = async (address: string) => {
+      await tool(ann, "send_agent", { agent: address, text: "a note from elsewhere" })
+      await until(
+        async () => (await stands(ann, address, "done")).labels["throne.browser.others"] === "1",
+      )
+    }
+    await Promise.all([note(agent), note(other)])
+    const chat = async (address: string) => {
+      const before = connected
+      await page.bringToFront()
+      await page.goto(`${at}/agent/${address}`)
+      await page.waitForSelector(".own-chrome-line .text-muted input")
+      await until(async () => connected > before)
+      return page.$$eval(".own-chrome-line input", (all) =>
+        all.map((one) => (one as HTMLInputElement).checked),
+      )
+    }
+    expect(await chat(agent)).toEqual([false, false])
+    await page.locator(".own-chrome-line .text-muted input").click()
+    await page.waitForSelector(".own-chrome-line > label input:checked")
+    expect(await chat(other)).toEqual([false, false])
+    expect(await chat(agent)).toEqual([true, true])
+
+    // Take the number from this very read, as the agent must. A failed press must reach the model too.
+    const results: string[] = []
+    const add = (word: string) =>
+      plays(
+        word,
+        () => open,
+        () => uses("browser_read", {}),
+        ({ body }) => {
+          const read = JSON.stringify(body.messages.at(-1)?.content)
+          const ref = Number(/\[(\d+)\] [^\n]*?Add one/.exec(read)?.[1])
+          return ref ? uses("browser_press", { ref }) : "Could not read the button."
+        },
+        ({ body }) => {
+          results.push(JSON.stringify(body.messages.at(-1)?.content))
+          return "Finished counting."
+        },
+      )
+    const send = async (text: string) => {
+      await page.type("textarea.compose-field", text)
+      await page.keyboard.press("Enter")
+    }
+    add("add to my score")
+    await send("add to my score")
+    await until(async () => results.length === 1)
+    expect(results[0]).toContain("Score 1")
+    expect(presses).toBe(1)
+    await stands(ann, agent, "done")
+
+    script("ask about the score", [
+      uses("ask_user", {
+        question: "Add another point?",
+        options: [
+          { id: "yes", label: "Add it" },
+          { id: "skip", label: "Keep this score", declines: true },
+        ],
+      }),
+      "Asked about the score.",
+    ])
+    add("[throne inbox]")
+    await tool(ann, "send_agent", { agent, text: "ask about the score" })
+    await until(async () => (await transcript(ann, agent)).includes("Asked about the score."))
+    const before = connected
+    await page.bringToFront()
+    await page.goto(`${at}/now`)
+    await shows(page, "Add another point?")
+    await page.waitForSelector(".chip-also")
+    await until(async () => connected > before)
+    await page.locator("button.chip:not(:has(.chip-also))::-p-text(Keep this score)").click()
+    await until(async () => results.length === 2)
+    expect(results[1]).toContain("only read")
+    expect(presses).toBe(1)
+    await stands(ann, agent, "done")
+
+    expect(await chat(agent)).toEqual([true, true])
+    const stop = await popup()
+    await stop.waitForSelector("#stop", { visible: true })
+    await stop.click("#stop")
+    await stop.waitForSelector("#start", { visible: true })
+    await stop.close()
+    const visitsBefore = visits
+    script("check once stopped", [open, "Checked after stop."])
+    await send("check once stopped")
+    await until(async () => (await transcript(ann, agent)).includes("Checked after stop."))
+    expect(await transcript(ann, agent)).toMatch(/turned agents off|Chrome isn't there/)
+    expect(visits).toBe(visitsBefore)
+    expect(presses).toBe(1)
+  } finally {
+    await own.close()
+    void counter.stop(true)
+  }
+}, 120_000)
