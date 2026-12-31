@@ -116,7 +116,8 @@ interface Which {
 interface Proposal extends Which {
   readonly sum: string
   readonly private?: boolean
-  readonly prior?: string | null
+  readonly prior: string | null
+  readonly ended?: boolean
 }
 interface Ready extends Which {
   readonly key: string
@@ -442,11 +443,18 @@ export class CloudShares {
       ]
     })
   }
+  /** A first upload has no prior version. After an end, that same absence must not authorize it again. */
+  private async end(page: string) {
+    for (const [id, pending] of Object.entries(await this.pending())) {
+      if (this.key(pending) === page) await this.keep(id, { ...pending, ended: true })
+    }
+    await this.deps.way!.shareEnd(page)
+  }
   async endLink(pane: string, id: string) {
     return this.go(async () => {
       const page = this.key({ pane, id })
       if (!(await this.deps.way!.shareList()).some((one) => one.page === page)) return false
-      await this.deps.way!.shareEnd(page)
+      await this.end(page)
       return true
     })
   }
@@ -486,6 +494,12 @@ export class CloudShares {
     )
   }
   private async propose(ready: Ready, asker: Asker, proposal: Proposal) {
+    const result = await this.go(() => this.file(ready, asker, proposal))
+    // An answer may have arrived between filing the question and storing its proposal.
+    await this.settled(result.ask_id)
+    return result
+  }
+  private async file(ready: Ready, asker: Asker, proposal: Proposal) {
     const doc = ready.pane === docScope
     // A yes is to what was asked about. Of another state of the page it is another question.
     const open = Object.entries(await this.pending())
@@ -523,6 +537,7 @@ export class CloudShares {
     for (const [id, prior] of open) {
       if (
         this.key(prior) !== ready.key ||
+        prior.ended ||
         prior.sum !== proposal.sum ||
         !!prior.private !== !!proposal.private ||
         prior.prior !== proposal.prior
@@ -545,8 +560,6 @@ export class CloudShares {
       allow_other: false,
     })
     await this.keep(ask.id, proposal)
-    // An answer may have arrived between filing the question and storing its proposal.
-    await this.settled(ask.id)
     if (created) this.deps.filed(ask.id)
     return {
       ask_id: ask.id,
@@ -575,7 +588,12 @@ export class CloudShares {
       if (state === "open" || (state !== "answered" && again !== undefined)) return
       let failed: string | undefined
       if (state === "answered" && answer?.choice === "share")
-        await this.go(() => this.publish(of, of.sum, undefined, of)).catch((error: unknown) => {
+        await this.go(async () => {
+          const current = (await this.pending())[ask]
+          if (!current || current.ended)
+            throw new ActionError("Sharing ended after this question was asked.", 409)
+          return this.publish(of, of.sum, undefined, of)
+        }).catch((error: unknown) => {
           console.error("a page was not shared:", String(error))
           failed = error instanceof ActionError ? error.message : "It could not be shared just now."
         })
@@ -627,7 +645,7 @@ export class CloudShares {
       path: "shared/end",
       input: Schema.Struct({ page: Schema.String }),
       run: async ({ page }) => {
-        await this.go(async () => this.deps.way?.shareEnd(page))
+        await this.go(() => this.end(page))
         return { ok: true }
       },
     }),

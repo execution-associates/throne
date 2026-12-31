@@ -291,8 +291,8 @@ test("an MCP client cannot publish a changed Doc or reopen an ended link with an
   const { doc } = await tool(client, "create_doc", { title: "Harbour", text: "First" })
   const target = { doc: doc.id }
   const ask = () => tool(client, "share", { ...target, visibility: "public" })
-  const first = await ask()
-  expect((await ask()).ask_id).toBe(first.ask_id)
+  const [first, concurrent] = await Promise.all([ask(), ask()])
+  expect(concurrent.ask_id).toBe(first.ask_id)
   await tool(client, "update_doc", { id: doc.id, text: "Second", revision: doc.revision })
   await answers(person, { id: first.ask_id }, "share")
   const failure = (id: string) =>
