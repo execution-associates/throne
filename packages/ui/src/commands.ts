@@ -1,7 +1,6 @@
 // The app's requests, each a Command whose answer is a message. Reads put
 // what the server holds into the world; changes answer with a line for the
 // notice. Every one goes through client.ts.
-import { remember } from "./storage.ts"
 import { shownName } from "./domain/machineId.ts"
 import { lookAgain } from "./machines/follow.ts"
 import { tellOutcome } from "./machines/known.ts"
@@ -1192,19 +1191,6 @@ export const SaveUiState = Command.make(
       return answer.ok
         ? Component.noop
         : AppMessage.Noticed({ text: `The sidebar's state was not kept: ${answer.reason}` })
-    }),
-)
-
-export const terminalFullKey = "throne.terminalFull"
-
-/** Keeps on this device whether a phone's terminal has the page to itself. */
-export const KeepTerminalFull = Command.make(
-  "app/KeepTerminalFull",
-  { args: { on: Schema.Boolean } },
-  ({ on }) =>
-    Effect.sync(() => {
-      remember(terminalFullKey, on ? "1" : "0")
-      return Component.noop
     }),
 )
 

@@ -1593,8 +1593,7 @@ select.caret {
     translate: none;
   }
 }
-/* A phone's terminal has the header's and the footer's room; with the page to itself, only its keys
-   stay with it (agent/Pane.ts). */
+/* A phone's terminal has the header's and the footer's room (agent/Pane.ts). */
 .app:has(.terminal-shown) :is(.tabbar, .usage-strip),
 .view:has(.terminal-shown) > .bar {
   display: none;

@@ -164,24 +164,12 @@ export async function run(s: System) {
       await isNarrow(`the phone's width after ${what}`)
     }
 
-    // Maximized, it has the page to itself with its keys, and the choice outlives the page.
-    const tall0 = (await row()).rows
+    // The header and the tab bar are away around any terminal, and back around the Chat.
     const bars = () =>
       phone.$$eval(
         ".tabbar, .bar, .pane-switch",
         (all) => all.filter((one) => (one as HTMLElement).offsetParent !== null).length,
       )
-    await phone.tap(".terminal-maximize")
-    await s.until(async () => (await row()).rows > tall0, "more rows")
-    assert.equal(await bars(), 0)
-    await key("up")
-    if (process.env.THRONE_E2E_SHOTS)
-      await phone.screenshot({ path: `${process.env.THRONE_E2E_SHOTS}/full.png` })
-    await phone.reload()
-    await phone.waitForSelector(".terminal-restore", { visible: true })
-    await phone.tap(".terminal-restore")
-    await s.until(async () => (await row()).rows === tall0, "the rows it had")
-    // The header and the tab bar are away around any terminal, and back around the Chat.
     assert.equal(await bars(), 1)
 
     // Its way back to the list is in the bar that stays.
@@ -271,7 +259,6 @@ export async function run(s: System) {
     // back on it, that Chat still has the terminal beside it, and keeps its bars.
     await tapText(".pane-switch-item button", "Chat")
     await phone.waitForSelector("textarea[data-chat-draft]", { visible: true })
-    await phone.evaluate(() => localStorage.setItem("throne.terminalFull", "1"))
     await phone.goto(`${s.base}/agents`)
     await desk.mouse.click(...(await middle(desk)))
     await desk.keyboard.down("Control")
@@ -280,9 +267,10 @@ export async function run(s: System) {
     await s.until(async () => (await row()).program !== "claude", "the agent to be left")
     await phone.goto(`${s.base}/agent/${address}`)
     await phone.waitForSelector(".pane-switch", { visible: true })
-    assert.equal(await phone.$(".terminal-restore"), null)
+    await phone.waitForSelector(".bar", { visible: true })
     await tapText(".pane-switch-item button", "Terminal")
-    await phone.waitForSelector(".terminal-restore", { visible: true })
+    await phone.waitForSelector(".pane-switch-back", { visible: true })
+    assert.equal(await bars(), 1)
   } finally {
     await context.close()
   }

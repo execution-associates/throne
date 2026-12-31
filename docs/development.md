@@ -3153,9 +3153,7 @@ attached in its Chat; a shell's goes on its stream, its Enter with it.
 A key is dispatched as a keyboard event on xterm's own field (`touchKeys.ts`),
 so xterm writes it for the mode the program is in, and it never takes the focus.
 The header, the usage strip and the tab bar are hidden while a terminal shows; the bar
-over it has the way back. The ⤢ button there gives the terminal the page: that bar goes
-too, its keys stay, and the button at its corner,
-which counts open asks, brings them back. The choice is kept on that phone.
+over it has the way back.
 
 A terminal has one size, and the screen in use sets it: opening a terminal on a
 screen, or a press, scroll, key or focus there, gives it that screen's size
