@@ -2718,8 +2718,10 @@ function detachViewer({ hc, channel, mic }: Viewer): void {
   if (hc && channel !== undefined) hc.close(channel)
 }
 
-const viewerOf = (url: URL): Viewer | undefined => {
+const viewerOf = (url: URL, owner: boolean): Viewer | undefined => {
   const terminal = url.searchParams.get("t")
+  if (url.searchParams.get("observe") !== "1" && localWrite("terminal.attach", { terminal }, owner))
+    return undefined
   return terminal
     ? {
         terminal,
@@ -2733,9 +2735,9 @@ const viewerOf = (url: URL): Viewer | undefined => {
 }
 
 /** The UI's sockets as throne's page inside Claude opens them (app-bridge.ts). */
-function connectApp(url: URL, email: string, peer: Peer): Connection | undefined {
+function connectApp(url: URL, email: string, peer: Peer, owner = false): Connection | undefined {
   if (url.pathname === "/ws/term") {
-    const viewer = viewerOf(url)
+    const viewer = viewerOf(url, owner)
     if (!viewer) return undefined
     void attachViewer(viewer, paced(peer))
     return {
@@ -3194,7 +3196,7 @@ const managedLink = runsLoops
       connect: (url, peer, who) =>
         refusedHere(socketsHere, socketPath(url.pathname))
           ? undefined
-          : connectApp(url, who.owner ? "owner" : `person:${who.id}`, peer),
+          : connectApp(url, who.owner ? "owner" : `person:${who.id}`, peer, who.owner),
       actions: () => actions,
       acts: [{ refusal: "trust", no: "deny", holds: (ask) => shares.proposed(ask) }],
       assistant: {
@@ -3264,7 +3266,14 @@ const listen = (role: Role, hostname: string, listenPort: number) => {
         )
       if (events(request) || url.pathname === "/api/mic") bunServer.timeout(request, 0)
       if (role !== "bots" && url.pathname === "/ws/term") {
-        const viewer = viewerOf(url)
+        const viewer = viewerOf(
+          url,
+          role === "access"
+            ? !!entry.caller
+            : request.headers.has("origin") &&
+                !request.headers.has("authorization") &&
+                !request.headers.has("x-throne-terminal"),
+        )
         return viewer ? upgrade(viewer) : new Response("no terminal", { status: 400 })
       }
       if (role !== "bots" && url.pathname === "/ws/mods") {

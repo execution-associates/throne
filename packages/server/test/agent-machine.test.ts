@@ -49,6 +49,7 @@ test("the split launcher receives job values only through stdin and changes dire
 test("only the owner can write to local terminals on a split machine", () => {
   for (const method of [
     "terminal.send",
+    "terminal.attach",
     "terminal.keys",
     "terminal.kill",
     "terminal.interrupt",

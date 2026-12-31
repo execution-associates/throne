@@ -34,6 +34,7 @@ export function localWrite(
     !person &&
     [
       "terminal.send",
+      "terminal.attach",
       "terminal.keys",
       "terminal.interrupt",
       "terminal.kill",

@@ -140,6 +140,29 @@ try {
     body: JSON.stringify({ text: "owner" }),
   })
   assert.equal(owner.status, 200)
+  const attach = (owner: boolean, observe = false) =>
+    new Promise<boolean>((resolve, reject) => {
+      const ws = new WebSocket(
+        `ws://127.0.0.1:8290/ws/term?t=${address}&observe=${Number(observe)}`,
+        { headers: owner ? { Origin: base } : { Origin: base, "x-throne-terminal": "home/t2" } },
+      )
+      const timer = setTimeout(() => {
+        ws.close()
+        reject(Error("No WebSocket answer"))
+      }, 5000)
+      ws.onopen = () => {
+        clearTimeout(timer)
+        ws.close()
+        resolve(true)
+      }
+      ws.onerror = () => {
+        clearTimeout(timer)
+        resolve(false)
+      }
+    })
+  assert.equal(await attach(false), false)
+  assert.equal(await attach(false, true), true)
+  assert.equal(await attach(true), true)
 } finally {
   core("kill", address)
 }
