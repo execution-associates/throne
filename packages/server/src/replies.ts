@@ -347,10 +347,15 @@ export class ReplyInbox {
   /** Waits up to `seconds` for a reply, reading the files every second and a half. */
   async wait(
     scope: ReplyScope,
-    options: { readonly includeRead?: boolean; readonly seconds: number },
+    options: {
+      readonly includeRead?: boolean
+      readonly seconds: number
+      readonly signal?: AbortSignal
+    },
   ): Promise<ReadonlyArray<Reply>> {
     const deadline = this.now() + options.seconds * 1000
     for (;;) {
+      options.signal?.throwIfAborted()
       // A remote file read can outlast the wait. It may still deposit a late
       // reply, but only the caller here can consume it.
       const poll = this.poll(scope)
@@ -363,6 +368,7 @@ export class ReplyInbox {
           clearTimeout(timer)
         }
       } else await poll
+      options.signal?.throwIfAborted()
       const got = await this.take(scope, options.includeRead)
       const left = deadline - this.now()
       if (got.length > 0 || left <= 0) return got

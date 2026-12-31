@@ -18,9 +18,9 @@ export interface Tool {
   /** For the client, not the model: an MCP App's view (`ui.resourceUri`) and who may call it. */
   readonly _meta?: Record<string, unknown>
   /** Answers the text the model reads. A thrown error becomes a tool error. */
-  readonly run: (args: Record<string, unknown>) => Promise<string>
+  readonly run: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<string>
   /** A whole answer, pictures and all, in place of run's text (a browser tool's). */
-  readonly answer?: (args: Record<string, unknown>) => Promise<ToolAnswer>
+  readonly answer?: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<ToolAnswer>
 }
 
 /** A tool call's answer as MCP carries it. */
@@ -72,11 +72,12 @@ export const encodeTool = Schema.encodeSync(McpSchema.Tool)
 export const describeTool = ({ name, description, inputSchema, _meta }: Tool) =>
   descriptor({ name, description, inputSchema, ...(_meta ? { _meta } : {}) })
 
-export const callTool = async (tool: Tool, args: Record<string, unknown>) => {
+export const callTool = async (tool: Tool, args: Record<string, unknown>, signal?: AbortSignal) => {
   try {
-    if (tool.answer) return answer(await tool.answer(args))
+    signal?.throwIfAborted()
+    if (tool.answer) return answer(await tool.answer(args, signal))
     return new McpSchema.CallToolResult({
-      content: [{ type: "text", text: await tool.run(args) }],
+      content: [{ type: "text", text: await tool.run(args, signal) }],
     })
   } catch (error) {
     return new McpSchema.CallToolResult({

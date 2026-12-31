@@ -6,12 +6,11 @@ const again = "Press Allow once more to connect it."
 const asked = { name: "Claude", host: "claude.ai", cloud: true }
 /** What the site answers to Allow. web.ts keeps the fetch that was there as it loaded. */
 const site = vi.hoisted(() => {
-  const site = { status: 403 }
-  window.fetch = (async () =>
-    Response.json(
-      { url: "https://claude.ai/done" },
-      { status: site.status },
-    )) as unknown as typeof fetch
+  const site = { status: 403, body: "" }
+  window.fetch = (async (_path: string, init: RequestInit) => {
+    site.body = String(init.body)
+    return Response.json({ url: "https://claude.ai/done" }, { status: site.status })
+  }) as unknown as typeof fetch
   return site
 })
 const gone: string[] = []
@@ -46,6 +45,7 @@ test("back from the passkey it says to press Allow again, until the request is a
   )
   first.allow.click()
   await vi.waitFor(() => expect(gone[0]).toContain("/api/signin/start?fresh"))
+  expect(JSON.parse(site.body)).toEqual({ request: "one", level: "full" })
 
   const back = await load("one")
   // Above the buttons.
@@ -57,4 +57,32 @@ test("back from the passkey it says to press Allow again, until the request is a
   ;(await load("one")).allow.click()
   await vi.waitFor(() => expect(gone.at(-1)).toBe("https://claude.ai/done"))
   expect((await load("one")).said).toBeUndefined()
+})
+
+test("a shared machine is never offered for an assistant connection", async () => {
+  const open = async (machines: string[]) =>
+    letAssistantIn(
+      {
+        ...web,
+        state: async () => ({
+          site: null,
+          signed_in: true,
+          keys: null,
+          machines: [
+            { id: "own", name: "Mine" },
+            { id: "guest", name: "Shared" },
+          ],
+        }),
+        assistants: { ...web.assistants!, ask: async () => ({ ...asked, cloud: false, machines }) },
+      },
+      "one",
+    )
+  await open(["own"])
+  expect(document.body.textContent).toContain("On Mine.")
+  expect(document.body.textContent).not.toContain("Shared")
+  await open([])
+  expect(document.body.textContent).toContain(
+    "Only the owner can connect an assistant to this machine.",
+  )
+  expect(document.body.textContent).not.toContain("Allow with your passkey")
 })

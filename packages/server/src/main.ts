@@ -3076,7 +3076,7 @@ const managedLink = runsLoops
       acts: [{ refusal: "trust", no: "deny", holds: (ask) => shares.proposed(ask) }],
       assistant: {
         tools: (local) => mcpTools(local ? "local" : "access")(),
-        run: (assistant, work, who, full) => {
+        run: (assistant, work, who, full, signal) => {
           const local = full && who.owner
           const caller = local
             ? localOwner
@@ -3086,7 +3086,9 @@ const managedLink = runsLoops
                 ...(full ? { fullAssistant: true as const } : {}),
               }
           return fromDoor(named(who), () =>
-            gatewayContext.run(caller, () => actionContext.run({ local, caller: "owner" }, work)),
+            gatewayContext.run({ ...caller, signal }, () =>
+              actionContext.run({ local, caller: "owner" }, work),
+            ),
           )
         },
       },

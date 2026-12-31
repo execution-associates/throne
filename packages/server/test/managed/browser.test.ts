@@ -5,6 +5,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:f
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
+  assistantMessageLimit,
   challengeElsewhere,
   defaultTimes,
   newKeyPair,
@@ -330,6 +331,16 @@ test("an assistant is let in by one tap for exactly it, and gets the tools of it
     const added = await until(
       () => app?.said.find((one) => one.t === "assistant-in" || one.t === "ended") ?? undefined,
     )
+    if (level === "full" && added.t === "assistant-in") {
+      expect(machine.file.read()!.devices.some((one) => one.id === added.id)).toBe(false)
+      const probe = await TestApp.open(relay.site, { ...pinned, app: key })
+      machine.file.change((now) => ({ ...now!, name: "Renamed during consent" }))
+      expect((await probe.request("GET", "/tools")).status).toBe(200)
+      expect((await probe.request("POST", "/call", { name: "list_agents" })).status).toBe(403)
+      probe.close()
+      app!.control({ t: "assistant-keep", id: added.id })
+      await until(() => app!.said.find((one) => one.t === "assistant-kept" && one.id === added.id))
+    }
     // It asked for this, so nothing of the machine is open to it.
     expect(app!.said.some((one) => one.t === "opened")).toBe(false)
     app!.close()
@@ -439,6 +450,25 @@ test("an assistant is let in by one tap for exactly it, and gets the tools of it
     devices: now!.devices.map((one) => (one.kind === "browser" ? { ...one, person: guest } : one)),
   }))
   const guestGrant = await let_("full", (asked) => asked)
+  expect(guestGrant.first.guest).toBe(true)
+  expect(guestGrant.added).toMatchObject({ t: "ended", why: "revoked" })
+  expect(await why(TestApp.open(relay.site, guestGrant.as))).toContain("revoked")
+  // Existing guest keys still have only their own tools and redacted results.
+  machine.file.change((now) => ({
+    ...now!,
+    devices: [
+      ...now!.devices,
+      {
+        id: "guest-assistant",
+        person: guest,
+        key: toBase64url(guestGrant.as.app.public),
+        name: "Assistant",
+        addedAt: 0,
+        level: "full",
+        kind: "assistant",
+      },
+    ],
+  }))
   const shared = await TestApp.open(relay.site, guestGrant.as)
   expect(await names(shared)).toEqual(["list_agents", "create_agent", "inbox_answer"])
   expect(await call(shared, "read_secret", { owner: true })).toMatchObject({ isError: true })
@@ -476,6 +506,80 @@ test("an assistant is let in by one tap for exactly it, and gets the tools of it
   await acts.closed
   expect(await why(TestApp.open(relay.site, actor.as))).toBe("refused: apps-only")
 }, 25_000)
+
+test("the relay rejects oversized requests and answers, and revocation interrupts current and waiting calls", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const pinned = await machine.joined()
+  const key = newKeyPair()
+  machine.file.change((now) => ({
+    ...now!,
+    devices: [
+      ...now!.devices,
+      {
+        id: "full",
+        key: toBase64url(key.public),
+        name: "Assistant",
+        addedAt: 0,
+        level: "full",
+        kind: "assistant",
+      },
+    ],
+  }))
+  const client = await TestApp.open(relay.site, { ...pinned, app: key })
+  const huge = "x".repeat(assistantMessageLimit)
+  const oversized = await client.request("POST", "/call", {
+    name: "create_agent",
+    arguments: { prompt: huge },
+  })
+  expect(oversized.status).toBe(413)
+  expect(oversized.text).toContain("4 MiB")
+  expect(machine.called).toHaveLength(0)
+  let running: AbortSignal | undefined
+  machine.tools.push({
+    name: "slow",
+    description: "Slow",
+    inputSchema: { type: "object" },
+    run: async ({ large }, signal) => {
+      if (large) return huge
+      running = signal
+      return new Promise<string>((resolve) =>
+        signal!.addEventListener("abort", () => resolve("cancelled"), { once: true }),
+      )
+    },
+  })
+  const answer = await client.request("POST", "/call", { name: "slow", arguments: { large: true } })
+  expect(answer.json<{ isError: boolean }>().isError).toBe(true)
+  expect(answer.text).toContain("4 MiB")
+  const slow = client.request("POST", "/call", { name: "slow" }).catch(() => undefined)
+  await until(() => running)
+  const barrier = Promise.withResolvers<void>()
+  let waiting = false
+  const list = machine.assistant.tools
+  Object.assign(machine.assistant, {
+    tools: async () => {
+      waiting = true
+      await barrier.promise
+      return list(true)
+    },
+  })
+  const queued = client.request("POST", "/call", { name: "create_agent" }).catch(() => undefined)
+  await until(() => waiting)
+  const other = await TestApp.open(relay.site, { ...pinned, app: key })
+  const busy = await other.request("GET", "/tools")
+  expect(busy.status).toBe(429)
+  expect(busy.text).toContain("Try again")
+  machine.file.change((now) => ({
+    ...now!,
+    devices: now!.devices.filter((one) => one.id !== "full"),
+  }))
+  await client.closed
+  expect(running!.aborted).toBe(true)
+  barrier.resolve()
+  await Promise.all([slow, queued])
+  await Bun.sleep(20)
+  expect(machine.called).toHaveLength(0)
+}, 20_000)
 
 test("each device asks for whose it is, by the machine's own file and nothing it says", async () => {
   const relay = relayFor()
@@ -931,7 +1035,7 @@ test("whoever is taken away while their passkey is asked for is not let in by th
   expect(machine.link.status().sessions).toEqual([])
 })
 
-test("whoever is taken away while their passkey is asked for lets no assistant in either", async () => {
+test("a guest cannot issue even a legacy assistant key", async () => {
   const relay = relayFor()
   const machine = machineAt(relay)
   const hers = await letIn(machine, relay.site)
@@ -944,18 +1048,13 @@ test("whoever is taken away while their passkey is asked for lets no assistant i
         devices: now.devices.map((one) => ({ ...one, person: ann })),
       },
   )
-  let asked = false
   let app: TestApp | undefined
   const opening = TestApp.open(relay.site, hers.pinned, {
     prove: (challenge, one) => {
       app = one
-      if (!asked) {
-        asked = true
-        const key = toBase64url(newKeyPair().public)
-        return { t: "assistant", key, name: "Claude", level: "act" } as never
-      }
-      machine.file.change((now) => now && { ...now, people: [] })
-      return { t: "proof", proof: hers.browser.signs(challenge) }
+      expect(challenge.guest).toBe(true)
+      const key = toBase64url(newKeyPair().public)
+      return { t: "assistant", key, name: "Claude", level: "act" }
     },
   })
   opening.catch(() => undefined)

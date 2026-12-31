@@ -63,9 +63,21 @@ function siteFor(
       return Response.json({ user: { id: "u1", email: "ada@example.test" } })
     // An assistant such as claude.ai, as far as the site knows it.
     if (url.pathname === "/api/assistant/ask")
-      return Response.json({ name: "Claude", host: "claude.example" })
+      return Response.json({
+        name: "Claude",
+        host: "claude.example",
+        machines: request.headers.get("cookie")?.includes("guest=yes") ? [] : relay.rooms(),
+      })
     if (url.pathname === "/api/assistant/allow") {
-      allowed.push((await request.json()) as Allowed)
+      const proposal = (await request.json()) as Allowed & { request: string }
+      const probe = await connectAssistant(`http://localhost:${relay.server.port}`, proposal)
+      const listed = await probe.request("GET", "/tools")
+      const denied = await probe.request("POST", "/call", { name: "list_agents" })
+      probe.close()
+      if (listed.json<{ level: string }>().level !== "full" || denied.status !== 403)
+        return new Response("bad grant", { status: 400 })
+      allowed.push(proposal)
+      if (proposal.request === "refused") return new Response("refused", { status: 403 })
       return Response.json({ url: "/blank?code=1" })
     }
     if (url.pathname === "/api/feedback" && request.method === "POST") {
@@ -598,6 +610,16 @@ export async function run(s: System) {
     assert.ok(id, shown.out)
     assert.equal((await throne(s, ["throne", "devices", "remove", id])).code, 0)
     await assistant.closed
+    await page.goto(`${site}/open/connect?request=refused`)
+    await press(page, "Allow with your passkey")
+    await shows(page, "The site could not connect this assistant. Try connecting again.")
+    assert.equal(allowed.length, 2)
+    await s.until(async () => {
+      const probe = await connectAssistant(site, allowed[1]!).catch(() => undefined)
+      probe?.close()
+      return !probe
+    }, "site refusal discards the pending key")
+    assert.doesNotMatch((await throne(s, ["throne", "devices"])).out, /Claude {2}assistant/)
 
     // Back where it was, without a tap; and so when loaded anew.
     await page.goto(`${site}/open/#/settings/server`)
@@ -606,7 +628,7 @@ export async function run(s: System) {
     await page.reload()
     await isOpen(page)
     assert.equal(await page.evaluate(() => location.hash), "#/settings/server")
-    assert.equal(own.taps(), 3)
+    assert.equal(own.taps(), 4)
 
     // Longer times take a tap, and the machine keeps them.
     await page.select('select[aria-label="Lock when untouched for"]', String(24 * 60 * 60_000))
@@ -614,7 +636,7 @@ export async function run(s: System) {
       async () => /locks after 1 day untouched/.test((await throne(s, ["throne", "devices"])).out),
       "the machine's own times",
     )
-    assert.equal(own.taps(), 4)
+    assert.equal(own.taps(), 5)
 
     // Locked: whoever has the browser, and not the passkey, opens nothing.
     await press(page, "Lock now")
@@ -759,21 +781,8 @@ export async function sharedMachine(s: System) {
     await shows(guest, "This browser")
     assert.equal(await guest.$(button("People")), null)
     await guest.goto(`${site}/open/connect?request=guest`)
-    await press(guest, "Allow with your passkey")
-    await guest.waitForFunction(() => location.pathname === "/blank")
-    const client = await connectAssistant(site, allowed[0]!)
-    const catalog = (await client.request("GET", "/tools")).json<{
-      level: string
-      tools: Array<{ name: string }>
-    }>()
-    assert.equal(catalog.level, "full")
-    const offered = catalog.tools.map((tool) => tool.name)
-    assert.ok(offered.includes("list_terminals"))
-    for (const name of ["read_secret", "set_access_settings", "chat_me"]) {
-      assert.ok(!offered.includes(name), name)
-      const refused = await client.request("POST", "/call", { name, arguments: {}, owner: true })
-      assert.equal(refused.json<{ isError: boolean }>().isError, true)
-    }
+    await shows(guest, "Only the owner can connect an assistant to this machine.")
+    assert.equal(allowed.length, 0)
     await guest.goto(`${site}/open/#/settings/server`)
     await isOpen(guest)
     // A shell on a shared machine could be anybody's, including a guest's.
@@ -860,8 +869,6 @@ export async function sharedMachine(s: System) {
     assert.match(terminal.out, /Saved/)
     await press(page, "Remove")
     await shows(guest, "no longer lets this browser in", 5000)
-    await client.closed
-    await assert.rejects(connectAssistant(site, allowed[0]!), /revoked/)
     assert.equal(own.taps(), before + 4)
     assert.equal(await page.evaluate(async () => (await fetch("/api/docs")).status), 200)
     await guest.reload()

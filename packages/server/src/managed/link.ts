@@ -1,13 +1,12 @@
 // The link, for as long as this machine has an identity (identity.ts): the socket to the relay
 // and the apps on it. The identity file is looked at twice a second, so what the machine's shell
 // decides, a device removed or the link ended, closes what it must within a second.
-import { randomBytes } from "node:crypto"
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { closed, defaultTimes, type KeyPair, toBase64url, tokenHash } from "@throne/link"
+import { closed, defaultTimes, type KeyPair, tokenHash } from "@throne/link"
 import { snapshot } from "./owner.ts"
 import { invitationFor, wait } from "./guests.ts"
-import { type Device, type Identity, IdentityFile, isSame, keysOf, whose } from "./identity.ts"
+import { type Identity, IdentityFile, isSame, keysOf, whose } from "./identity.ts"
 import { personRule } from "../people.ts"
 import { policyLines } from "./policy.ts"
 import { RelayLink } from "./relay.ts"
@@ -51,6 +50,7 @@ export class ManagedLink {
   private identity: Identity | undefined
   private relay: RelayLink | undefined
   private readonly sessions = new Map<number, ManagedSession>()
+  private assistantRequests = 0
   private readonly timers: Array<ReturnType<typeof setInterval>>
   private since = Date.now()
   private keys: KeyPair | undefined
@@ -162,7 +162,9 @@ export class ManagedLink {
       this.tickets.keep(new Set(next.devices.map((one) => one.id)))
       for (const session of this.sessions.values()) {
         if (!session.device) continue
-        const now = next.devices.find((one) => one.key === session.device!.key)
+        const now =
+          next.devices.find((one) => one.key === session.device!.key) ??
+          this.trust.pending(session.device.key)
         // Also where it became another's: whom it asks for is said as it opens.
         if (!now || now.person !== session.device.person || !whose(next, now))
           session.end("revoked")
@@ -298,20 +300,24 @@ export class ManagedLink {
       })
       return spent ? { device: id, started: first.at, active: first.at } : undefined
     },
-    assistant: ({ key, name, level, person }) => {
+    reserveAssistant: () => {
+      if (this.assistantRequests >= 2) return undefined
+      this.assistantRequests++
+      return () => {
+        this.assistantRequests--
+      }
+    },
+    pending: (key) => {
+      for (const session of this.sessions.values()) {
+        const device = session.pendingAssistant
+        if (device?.key === key) return device
+      }
+      return undefined
+    },
+    assistant: (device) => {
       const { identity } = this
       if (!identity) throw new Error("this machine is on no site")
-      const device: Device = {
-        id: `d_${toBase64url(randomBytes(6))}`,
-        name,
-        key,
-        addedAt: Date.now(),
-        kind: "assistant",
-        level,
-        ...(person === undefined ? {} : { person }),
-      }
       this.file.admit(identity, identity, device)
-      return device
     },
     guestStatus: () => this.guestNotice,
     current: () => {

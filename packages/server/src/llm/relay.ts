@@ -40,7 +40,12 @@ export function gatewayRelay(
   const limit = options.limit ?? 32
   const flights = new Map<string, Flight>()
 
-  const start = (path: string, body: string | undefined, handOff: boolean): string => {
+  const start = (
+    path: string,
+    body: string | undefined,
+    handOff: boolean,
+    signal?: AbortSignal,
+  ): string => {
     let waiting = 0
     for (const one of flights.values()) if (!one.answer) waiting += 1
     if (waiting >= limit) throw new Error("too many model requests are in flight")
@@ -57,7 +62,7 @@ export function gatewayRelay(
               ...(handOff ? { "x-throne-can-hand-off": "1" } : {}),
             },
             ...(body === undefined ? {} : { body }),
-            signal: stop.signal,
+            signal: signal ? AbortSignal.any([signal, stop.signal]) : stop.signal,
           }),
           path,
         )
@@ -134,7 +139,7 @@ export function gatewayRelay(
         },
       },
     },
-    run: async (args) => {
+    run: async (args, signal) => {
       const asked = Number(args.wait_seconds ?? 20)
       const seconds = Number.isFinite(asked) ? Math.min(Math.max(asked, 0), maxWait) : 20
       if (typeof args.id === "string" && args.id !== "") {
@@ -147,7 +152,7 @@ export function gatewayRelay(
         throw new Error("body is the request's JSON, as text")
       }
       return JSON.stringify(
-        await wait(start(args.path, args.body, args.hand_off === true), seconds),
+        await wait(start(args.path, args.body, args.hand_off === true, signal), seconds),
       )
     },
   }

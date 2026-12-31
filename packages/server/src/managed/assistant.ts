@@ -47,6 +47,7 @@ export interface AssistantDeps {
     work: () => Promise<A>,
     who: Person,
     full: boolean,
+    signal: AbortSignal,
   ) => Promise<A>
 }
 
@@ -122,7 +123,11 @@ export const serveAssistant = async (
     acts,
     device,
     who,
+    signal,
+    admitted,
   }: {
+    readonly signal: AbortSignal
+    readonly admitted: () => boolean
     readonly assistant: AssistantDeps
     readonly acts: ReadonlyArray<AskAct>
     /** Which assistant it is, and whose. */
@@ -173,15 +178,26 @@ export const serveAssistant = async (
     for (const act of acts)
       if (args.choice !== act.no && (await act.holds(ask)))
         return { status: 200, answer: failed("This connection cannot approve that request.") }
+  // Discovery and approval checks can both outlive the connection.
+  const run = <A>(work: () => Promise<A>) =>
+    assistant.run(
+      device,
+      () => {
+        if (!admitted()) throw new Error("This assistant is no longer connected.")
+        signal.throwIfAborted()
+        return work()
+      },
+      who,
+      full,
+      signal,
+    )
   try {
     if (local)
       return {
         status: 200,
-        answer: encodeToolAnswer(
-          await assistant.run(device, () => callTool(tool, args), who, full),
-        ),
+        answer: encodeToolAnswer(await run(() => callTool(tool, args, signal))),
       }
-    const text = await assistant.run(device, () => tool.run(args), who, full)
+    const text = await run(() => tool.run(args, signal))
     return {
       status: 200,
       answer: { content: [{ type: "text", text: plain(text, full ? name : undefined) }] },

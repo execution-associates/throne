@@ -106,10 +106,14 @@ granted to each caller.
     Every word that becomes a line of a conversation passes there (`say`, `turns.ts`), and what only looks
     like a mark loses its bracket, in whatever letters or behind whatever kind of line end.
     `test/doors.test.ts` lists what each action does with words: a new action fails there until it is decided.
-    A connected MCP client can use everything in this Throne, secrets included. Its `/mcp` serves
+    A connected MCP client with full access can use everything in this Throne, secrets included.
+    The site sets `x-throne-mcp-level` on the private binding from the stored consent. A missing
+    or unknown level keeps the limited tools until the person reconnects the client. Its `/mcp` serves
     the local tools for the features the cloud machine runs. The link browser journey compares the
     catalogues (`cloud/test/compare-mcp.ts`). The machine's own agents and bots have their own tool
-    lists (`agents/tools.ts`) and cannot answer requests for permission.
+    lists (`agents/tools.ts`) and cannot answer requests for permission. A connected client's
+    answer counts as the person's own. An option that lets the agent act in their Chrome says
+    so in its label. The extension still decides which sites the agent can use.
     It connects itself to a service without an app by throne's own tools: a push source to hear by, and a
     job's script with `fetch` and a secret to send by (`test/integration.test.ts`).
   - `box/`: a job's `Command` runs in a container of its run's own (Cloudflare Containers, scheduling
@@ -2335,11 +2339,14 @@ on` leaves only that one.
   A paired browser asks the machine to admit the client's key. The passkey confirms
   the key, name and access level. The machine advertises `fullAssistant` when it
   supports full access. A client the owner connects has the local MCP tools,
-  including files, terminals and secrets. A guest's client has the guest's access.
+  including files, terminals and secrets. Only an owner can connect a client. A new key
+  can list tools while the site checks it. The browser confirms the grant after the site
+  accepts it. If that fails, closing the channel discards the key.
   Existing `read` and `act` connections keep their limits until reconnected.
   The machine uses the level stored with the key on each call. The site can read
   requests and replies as they pass through and neither stores nor logs them.
-  The link carries up to 64 MiB per message, including encoded images.
+  An assistant request or reply can carry up to 4 MiB of JSON, including encoded images.
+  Disconnecting stops pending calls. Anything they have already done can still take effect.
   `throne devices` lists
   assistants beside the browsers and removes them, and `throne devices apps-only
   on` keeps them out. One that was disconnected at the site leaves the list by

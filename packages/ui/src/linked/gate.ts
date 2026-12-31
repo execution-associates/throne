@@ -954,6 +954,17 @@ export const letAssistantIn = async (host: Host, request: string) => {
   if (!told.signed_in || told.machines.length === 0) {
     await choose(host)
     told = await host.state()
+    try {
+      asking = await assistants!.ask(request)
+    } catch {
+      return stop("This request has expired. Start connecting again from the assistant.")
+    }
+  }
+  if (asking.machines) {
+    const owned = new Set(asking.machines)
+    told = { ...told, machines: told.machines.filter((one) => owned.has(one.id)) }
+    if (!told.machines.length)
+      return stop("Only the owner can connect an assistant to this machine.")
   }
   const which = element("select", { id: "machine", className: fieldClass() })
   which.append(
