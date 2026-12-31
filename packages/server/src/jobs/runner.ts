@@ -1111,7 +1111,11 @@ export class JobRunner implements JobWorkService {
         const attempt = (last?.attempt ?? 0) + 1
         await this.deps.mayStep?.()
         await started(attempt)
-        return { done: false, attempt }
+        return {
+          done: false,
+          attempt,
+          programAttempt: last ? await store.programAttempt(run, key) : 1,
+        }
       }
       case "step/end": {
         const attempt = Number(body.attempt)

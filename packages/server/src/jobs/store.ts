@@ -1253,6 +1253,16 @@ export class JobStore {
     }))
   }
 
+  /** Only an explicit failure starts fresh programs. An interrupted try resumes its own. */
+  async programAttempt(runId: string, step: string): Promise<number> {
+    const row = await this.db.get<{ failed: number }>(
+      "SELECT count(*)::int AS failed FROM job_run_steps WHERE run_id = ? AND step = ? AND status = 'failed'",
+      runId,
+      step,
+    )
+    return 1 + Number(row?.failed ?? 0)
+  }
+
   /** A step's latest try. */
   async lastTry(runId: string, step: string): Promise<StepRow | undefined> {
     const row = await this.db.get<Record<string, unknown>>(

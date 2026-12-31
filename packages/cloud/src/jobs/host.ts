@@ -240,6 +240,9 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
     }
   }
   // What goes in and what comes out passes here, and is read by the machine alone (box/box.ts).
+  async boxHas(run: string, id: string): Promise<boolean> {
+    return this.box(run).has(id)
+  }
   boxPut(run: string, path: string, from: ReadableStream<Uint8Array>): Promise<void> {
     return this.box(run).put(path, from)
   }
