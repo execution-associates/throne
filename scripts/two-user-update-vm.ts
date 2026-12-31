@@ -176,7 +176,7 @@ if (process.argv.includes("--after-reboot")) {
   // Neither started by itself on the database that was about to be replaced.
   for (const unit of ["throne.service", "throne-llm.service"])
     assert(
-      run("journalctl", "-b", "-u", unit, "--no-pager").includes("unmet condition"),
+      run("journalctl", "-b", "-u", unit, "--no-pager").includes("no trigger condition checks were met"),
       `${unit} started on a half-done update`,
     )
   for (const role of ["local", "bots", "models", "access"])
