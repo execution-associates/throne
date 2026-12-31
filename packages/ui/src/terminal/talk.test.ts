@@ -44,6 +44,25 @@ it("held, it goes on when what listens stopped by itself", () => {
   expect(seen.on).toBe(false)
 })
 
+it("held, it is not taken up again once it stopped after a long silence", () => {
+  const { seen, talk } = pressed("hold")
+  talk.notice(true)
+  vi.advanceTimersByTime(15_000)
+  talk.level(0.5)
+  vi.advanceTimersByTime(15_000)
+  talk.notice(false)
+  expect(seen.on).toBe(true)
+  talk.notice(true)
+  vi.advanceTimersByTime(10_000)
+  talk.notice(false)
+  expect(seen.on).toBe(false)
+})
+
+it("says when a dialog keeps it from beginning", () => {
+  const { talk } = pressed("hold")
+  expect(talk.start("hold", () => false)).toBe(false)
+})
+
 it("tapped, one Space starts it and one ends it", () => {
   const { seen, talk } = pressed("tap")
   talk.notice(true)

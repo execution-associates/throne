@@ -12,6 +12,7 @@ import { Command, Component } from "effect/ui"
 import { Fleet } from "@throne/protocol"
 import { Effect, Equal, Queue, Schema, Stream } from "effect"
 import { inClaude } from "./embed/marker.ts"
+import { leftVoice } from "./agent/ChatVoice.ts"
 import {
   pageUrl,
   sendToPage,
@@ -530,6 +531,20 @@ export const SendToTerminal = Command.make(
 /** A Chat's Send, pressed while it was still being spoken to. */
 export const SendSaid = Command.make("app/SendSaid", { args: { id: Schema.String } }, ({ id }) =>
   Effect.succeed(AppMessage.SentChat({ id })),
+)
+
+/** Sent while it was spoken to: should the Chat be left before its words are in, they go all the same. */
+export const AwaitSaid = Command.make(
+  "app/AwaitSaid",
+  { args: { id: Schema.String, address: Schema.String } },
+  ({ id, address }) =>
+    Effect.promise(async () => {
+      const said = await leftVoice(address)
+      if (said === undefined) return Component.noop
+      return said === "failed"
+        ? AppMessage.LostChatVoice({ id })
+        : AppMessage.HeardChatVoice({ id, text: said.heard, send: true })
+    }),
 )
 
 export const QueueToTerminal = Command.make(

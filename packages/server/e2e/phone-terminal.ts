@@ -236,6 +236,18 @@ export async function run(s: System) {
         ),
       "what was said and what was typed, in one message",
     )
+    // Said alone, the Enter beside the microphone sends it.
+    const keyAt = async (one: string) => (await (await phone.$(one))!.boundingBox())!
+    const mic = await keyAt(".dock-talk")
+    const enter = await keyAt('button[data-dock-key="enter"]')
+    assert.ok(Math.abs(mic.y - enter.y) < 2 && enter.x - (mic.x + mic.width) < 8, "beside Enter")
+    const said = async () =>
+      JSON.stringify(await s.api(`terminals/${address}/transcript`)).split("Survey the reef").length
+    const before = await said()
+    await say(".dock-talk", ".xterm-note")
+    await Bun.sleep(1600)
+    await key("enter")
+    await s.until(async () => (await said()) > before, "what was said, sent by Enter")
     await say(".dock-talk", ".xterm-note")
 
     // The phone's stream dropped and rejoined: the desk keeps its size.
@@ -279,18 +291,26 @@ export async function run(s: System) {
     assert.ok(Math.abs(now.x - was.x) < 2 && Math.abs(now.y - was.y) < 2, "the button moved")
     await phone.tap(".chat-talk")
     await chatSays("later Survey the reef Survey the reef")
-    await phone.waitForFunction(() => document.querySelector(".chat-talking") === null)
-    // Sent while it listens, all of it goes.
+    // Pressed again before those are the field's own, it goes on after them.
     await phone.tap(".chat-talk")
     await chatSays("later Survey the reef Survey the reef Survey the wreath")
+    await phone.tap(".chat-talk")
+    await chatSays("later Survey the reef Survey the reef Survey the reef")
+    await phone.waitForFunction(() => document.querySelector(".chat-talking") === null)
+    // Sent while it listens, all of it goes, though the Chat is left at once.
+    await phone.tap(".chat-talk")
+    await chatSays("later Survey the reef Survey the reef Survey the reef Survey the wreath")
     await phone.tap(".compose-send")
+    await tapText(".tabbar a", "Library")
+    await phone.waitForFunction(() => document.querySelector(".chat-talk") === null)
     await s.until(
       async () =>
         JSON.stringify(await s.api(`terminals/${address}/transcript`)).includes(
-          "later Survey the reef Survey the reef Survey the reef",
+          "later Survey the reef Survey the reef Survey the reef Survey the reef",
         ),
       "what was said until Send, sent with the rest",
     )
+    await phone.goBack()
     await chatSays("")
     assert.equal(await bars(), 3)
     const { agentView } = await s.api<{ agentView: Record<string, string> }>("ui-state")

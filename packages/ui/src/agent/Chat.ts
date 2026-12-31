@@ -1895,7 +1895,8 @@ export const ChatView = (
       ? withWholePlan(mirrored, pendingPlan(events))
       : undefined
   const key = `chat:${id}`
-  const talking = model.chatVoice?.id === id ? model.chatVoice : null
+  // Its microphone gone, as when Claude Code left, nothing is being said to it any more.
+  const talking = model.chatVoice?.id === id && voiceOf(terminal) !== null ? model.chatVoice : null
   // What is being said shows after what is written, as it is heard.
   const draft = joined(draftOf(model, key), talking?.words ?? "")
   const slash = /^\/\S*$/.test(draft)

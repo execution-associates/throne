@@ -1587,8 +1587,6 @@ select.caret {
 /* Held to talk: a thumb that slips scrolls nothing, and ends no recording. */
 .touch-dock .dock-talk {
   touch-action: none;
-  aspect-ratio: 1;
-  width: auto;
 }
 /* A notice at the foot would lie on the keys: it comes under the header and the switch instead. */
 @media (width < 860px) {

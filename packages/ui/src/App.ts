@@ -92,6 +92,7 @@ import {
   LoadMeeting,
   InterruptTerminal,
   QueueToTerminal,
+  AwaitSaid,
   SendSaid,
   SendToTerminal,
   UnqueueFromTerminal,
@@ -4348,6 +4349,9 @@ export const App = Html.component({
       }
       case "ChangedChatVoice": {
         const { id, on, busy, status, words } = message
+        // Another Chat opened over this one, which goes on.
+        if (message.fresh === true && model.chatVoice !== null && model.chatVoice.id !== id)
+          return model
         const was = model.chatVoice?.id === id && message.fresh !== true ? model.chatVoice : null
         const sending = was?.sending === true
         const next = $.set({
@@ -4357,7 +4361,7 @@ export const App = Html.component({
               ? { id, on, busy, status, words, sending: sending && busy }
               : null,
         })
-        return sending && !busy ? next.run(SendSaid.make({ id })) : next
+        return sending && !busy && message.failed !== true ? next.run(SendSaid.make({ id })) : next
       }
       case "HeardChatVoice": {
         const { id, text } = message
@@ -4370,8 +4374,17 @@ export const App = Html.component({
             ? { ...was, words: "", sending: false, busy: was.busy && !was.sending }
             : model.chatVoice,
         })
-        return was?.sending === true ? next.run(SendSaid.make({ id })) : next
+        return was?.sending === true || message.send === true
+          ? next.run(SendSaid.make({ id }))
+          : next
       }
+      case "LostChatVoice":
+        return $.set(
+          notice(
+            model,
+            "Not sent. What you said is still at Claude Code's prompt: look in its Terminal.",
+          ),
+        )
       case "ExchangedDraft": {
         const { id, terminal, action, original, text, cursor, status } = message
         const key = `chat:${id}`
@@ -4477,8 +4490,19 @@ export const App = Html.component({
         if (model.draftTransfers[message.id] || model.chatSending[message.id]) return model
         // Said into this Chat until now: it goes whole, once it is all there.
         const voice = model.chatVoice
-        if (voice?.id === message.id && voice.busy && message.typed !== true)
-          return $.set({ ...model, chatVoice: { ...voice, sending: true } })
+        const spoken = chatTerminal(world, message.id)
+        if (
+          voice?.id === message.id &&
+          voice.busy &&
+          message.typed !== true &&
+          spoken !== undefined &&
+          voiceOf(spoken) !== null
+        )
+          return voice.sending
+            ? model
+            : $.set({ ...model, chatVoice: { ...voice, sending: true } }).run(
+                AwaitSaid.make({ id: message.id, address: spoken.address }),
+              )
         const key = `chat:${message.id}`
         const files = model.chatFiles[message.id] ?? []
         if (files.some((one) => one.state === "sending")) return model

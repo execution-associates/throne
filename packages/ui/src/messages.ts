@@ -317,9 +317,16 @@ export const AppMessage = UiSchema.TaggedEnum({
     status: Schema.String,
     words: Schema.String,
     fresh: Schema.optionalKey(Schema.Boolean),
+    failed: Schema.optionalKey(Schema.Boolean),
   },
-  /** What was said to it, taken from Claude Code's prompt. */
-  HeardChatVoice: { id: Schema.String, text: Schema.String },
+  /** What was said to it, taken from Claude Code's prompt; `send` when it was sent and left before. */
+  HeardChatVoice: {
+    id: Schema.String,
+    text: Schema.String,
+    send: Schema.optionalKey(Schema.Boolean),
+  },
+  /** Sent and left, and what was said to it could not be had. */
+  LostChatVoice: { id: Schema.String },
   /** A Claude Code session's model or effort picked under its Chat: sent as /model or /effort. */
   PickedSessionSetting: {
     id: Schema.String,

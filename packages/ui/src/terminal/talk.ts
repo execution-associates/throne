@@ -7,6 +7,8 @@ export type TalkMode = "hold" | "tap"
 
 /** How often a key held on a keyboard repeats. */
 const spaceEveryMs = 40
+/** Stopped by itself after this long without a sound, a held one is not taken up again. */
+const quietMs = 20_000
 /** This long, and nothing asked for the microphone: the program there has no voice input. */
 const unheardMs = 2500
 export const unheard =
@@ -46,6 +48,8 @@ export const talker = (options: {
   let heard = false
   /** Since when it is awaited. */
   let since = 0
+  /** When it last heard anything. */
+  let loudAt = 0
   const end = (over: boolean) => {
     if (timer === undefined) return
     clearInterval(timer)
@@ -56,13 +60,16 @@ export const talker = (options: {
   }
   const hush = () => end(false)
   return {
-    /** `may` is asked before each Space: one that comes to a dialog would answer it. */
-    start(how: TalkMode, may: () => boolean) {
+    /**
+     * `may` is asked before each Space: one that comes to a dialog would answer it.
+     * False when it could not begin.
+     */
+    start(how: TalkMode, may: () => boolean): boolean {
       hush()
-      if (!may() || !options.space()) return
+      if (!may() || !options.space()) return false
       mode = how
       listening = heard = false
-      since = performance.now()
+      since = loudAt = performance.now()
       timer = setInterval(() => {
         if (document.hidden || !may()) return hush()
         if (!listening && performance.now() - since > unheardMs) {
@@ -73,6 +80,7 @@ export const talker = (options: {
         if (mode === "hold" && !options.space()) hush()
       }, spaceEveryMs)
       options.changed(true)
+      return true
     },
     stop() {
       end(timer !== undefined && mode === "tap" && options.space())
@@ -81,15 +89,19 @@ export const talker = (options: {
     /**
      * A `mic` notice: it records, or has stopped. Held, it stops when Spaces come late, as over a
      * slow connection, and takes it for the key let go: the button is still on, so it goes on, and
-     * the microphone has kept what was said meanwhile.
+     * the microphone has kept what was said meanwhile. After a long silence it was forgotten.
      */
     notice(on: boolean) {
       if (on) listening = heard = true
-      else if (listening && mode === "tap") end(true)
+      else if (listening && (mode === "tap" || performance.now() - loudAt > quietMs)) end(true)
       else if (listening) {
         listening = false
         since = performance.now()
       }
+    },
+    /** How loud it is, from 0 to 1. */
+    level(level: number) {
+      if (level > 0.1) loudAt = performance.now()
     },
     /** What the microphone says of itself: refused, Space would only be typed. */
     said(status: string) {

@@ -19,6 +19,8 @@ export type VoiceReport =
       readonly words: string
       /** The Chat was only just opened: what an earlier one was at is over. */
       readonly fresh?: boolean
+      /** What was said could not be had: nothing is sent without it. */
+      readonly failed?: boolean
     }
   | { readonly heard: string }
 
@@ -29,6 +31,15 @@ const followEveryMs = 150
 const longestMs = 6000
 const noteMs = 5000
 
+const left = "What you said is still at Claude Code's prompt. Look in Terminal before you send."
+
+/** What came of a dictation whose Chat was left meanwhile: its words, or none to be had. */
+export type LeftVoice = { readonly heard: string } | "failed"
+const leaving = new Map<string, Promise<LeftVoice | undefined>>()
+/** Sent and then left before its words were in: they come here. Undefined when the Chat had them itself. */
+export const leftVoice = (address: string): Promise<LeftVoice | undefined> =>
+  leaving.get(address) ?? Promise.resolve(undefined)
+
 /** On the button, whose data say the terminal's size, Claude Code's mode and a dialog that is open. */
 export const ChatVoice = Mount.makeStream(
   "ChatVoice",
@@ -38,12 +49,17 @@ export const ChatVoice = Mount.makeStream(
       Effect.fnUntraced(function* (queue) {
         yield* Effect.acquireRelease(
           Effect.sync(() => {
-            const report = (value: VoiceReport) => Queue.offerUnsafe(queue, value)
+            const report = (value: VoiceReport) => {
+              if (!gone) Queue.offerUnsafe(queue, value)
+            }
             const space = new TextEncoder().encode(" ")
             let socket: ReturnType<typeof termSocket> | undefined
             /** From the press until what was said is in the field: what is on then is this press's. */
             let on = false
             let gone = false
+            /** The Chat went after its Send: what was said is still waited for. */
+            let finishing = false
+            let settle: (left: LeftVoice | undefined) => void = () => undefined
             let turn = 0
             let note: ReturnType<typeof setTimeout> | undefined
             let busy = false
@@ -57,10 +73,14 @@ export const ChatVoice = Mount.makeStream(
               if (!stays) note = setTimeout(() => say(""), noteMs)
             }
             /** Nothing is on its way to the field any more. */
-            const over = (now: string, stays = true) => {
+            const over = (now: string, stays = true, failed = false) => {
               busy = false
               words = ""
+              clearTimeout(note)
+              if (gone) return settle(failed ? "failed" : { heard: "" })
+              if (failed) report({ on, busy, status: now, words, failed })
               say(now, stays)
+              settle(undefined)
             }
             const show = (text: string) => {
               if (text === words) return
@@ -97,13 +117,20 @@ export const ChatVoice = Mount.makeStream(
             }
             /** What was at the prompt before this press. */
             let before = Promise.resolve("")
+            /** Pressed again before the last words were in: they are taken with these. */
+            let carried = false
             /** Why there is nothing to take. */
             let missed: string | undefined
+            /** The stream went as it listened: what was said until then is still being written. */
+            let dropped = false
             const mic = pageMicrophone.attach({
               send,
               buffered: () =>
                 socket && "bufferedAmount" in socket ? Number(socket.bufferedAmount) : 0,
-              level: (level) => showLevel(node, level),
+              level: (level) => {
+                talk.level(level)
+                showLevel(node, level)
+              },
               show: (status) => {
                 if (!on || !status) return
                 if (status !== "Recording" && status !== "Starting microphone") missed = status
@@ -136,16 +163,17 @@ export const ChatVoice = Mount.makeStream(
               if (!on) return
               on = false
               close()
-              over("")
+              if (carried) void take(turn)
+              else over("")
             }
 
             /** Moves what is at the prompt into the Chat, once it is written there whole. */
             const take = async (mine: number) => {
-              const current = () => mine === turn && !gone
+              const current = () => mine === turn && (!gone || finishing)
               say(missed ?? "Writing it down", !missed)
               const had = await before
               // What Claude Code shows as it listens is not yet what it makes of it.
-              const whole = performance.now() + (missed ? 0 : writingMs)
+              const whole = performance.now() + (missed && !dropped ? 0 : writingMs)
               const until = whole + (missed && words === "" ? readEveryMs * 3 : longestMs)
               let last: string | undefined
               let seen = words !== ""
@@ -168,12 +196,16 @@ export const ChatVoice = Mount.makeStream(
                 const taken = await editorDraft(address, change)
                 if (!taken.ok || taken.value.status !== "ok") continue
                 if (!said) break
-                if (gone) {
+                if (gone && !finishing) {
                   // The Chat went meanwhile: they stay where they were said.
                   await editorDraft(address, { expected: "", text, cursor: text.length })
                   return
                 }
                 words = ""
+                if (gone) {
+                  close()
+                  return settle({ heard: wordsOf(text) })
+                }
                 report({ heard: wordsOf(text) })
                 if (current()) {
                   close()
@@ -183,20 +215,32 @@ export const ChatVoice = Mount.makeStream(
               }
               if (!current()) return
               close()
+              // The prompt could not be read, or its words not taken: they are still there.
+              if (last === undefined || !["", had.trim()].includes(last.trim()))
+                return over(seen ? left : (missed ?? left), true, true)
               // Set to send by itself, Claude Code has sent it, and its prompt is empty.
               const sent = seen || node.dataset["mode"] === "tap"
               over(missed ?? (sent ? "" : "Nothing was heard."), false)
             }
 
             const start = () => {
+              // Sent, and its last words are still to come: the next message is not begun yet.
+              if (node.dataset["sending"] === "true") return
+              carried = busy
               turn += 1
               close()
+              if (!carried) {
+                const { promise, resolve } = Promise.withResolvers<LeftVoice | undefined>()
+                leaving.set(address, promise)
+                settle = resolve
+              }
               on = busy = true
               missed = undefined
+              dropped = false
               // In the press itself: a phone gives the microphone to nothing else.
               mic.press()
               say("Starting microphone")
-              before = readPrompt().then((text) => text ?? "")
+              if (!carried) before = readPrompt().then((text) => text ?? "")
               void follow(turn)
               const next = termSocket(
                 new URLSearchParams({
@@ -210,11 +254,15 @@ export const ChatVoice = Mount.makeStream(
               next.binaryType = "arraybuffer"
               socket = next
               next.onopen = () => {
-                if (socket === next && on)
-                  talk.start(
-                    node.dataset["mode"] === "tap" ? "tap" : "hold",
-                    () => node.dataset["blocked"] !== "true",
-                  )
+                if (socket !== next || !on) return
+                const began = talk.start(
+                  node.dataset["mode"] === "tap" ? "tap" : "hold",
+                  () => node.dataset["blocked"] !== "true",
+                )
+                if (began) return
+                on = false
+                close()
+                over("Answer the card first, then talk.", false, true)
               }
               next.onmessage = (event) => {
                 if (socket !== next || typeof event.data !== "string") return
@@ -231,6 +279,7 @@ export const ChatVoice = Mount.makeStream(
                 close()
                 if (!was) return
                 missed = "The connection dropped. Try again."
+                dropped = true
                 void take(turn)
               }
             }
@@ -241,12 +290,16 @@ export const ChatVoice = Mount.makeStream(
               turn: (now) => (now ? start() : stop()),
             })
             return () => {
-              gone = true
-              on = false
               release()
               clearTimeout(note)
+              gone = true
+              finishing = busy && node.dataset["sending"] === "true"
+              // Sent already: it stops here, and what was said goes with it (`leftVoice`).
+              if (finishing) return stop()
+              on = false
               talk.hush()
               close()
+              settle(undefined)
             }
           }),
           (end) => Effect.sync(end),

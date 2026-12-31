@@ -402,7 +402,10 @@ export const AttachTerminal = Mount.makeStream(
               send: control,
               buffered: () =>
                 socket && "bufferedAmount" in socket ? Number(socket.bufferedAmount) : 0,
-              level: (level) => dockAt(current?.address)?.level(level),
+              level: (level) => {
+                talk.level(level)
+                dockAt(current?.address)?.level(level)
+              },
               show: (status) => {
                 report({ state: "microphone", status })
                 talk.said(status)

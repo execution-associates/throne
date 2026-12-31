@@ -389,8 +389,27 @@ export const TouchDock = Html.component({
         .attr("aria-label", "name" in key ? key.name : key.label)
         .children(one === "enter" ? Icon(h, "enter") : key.label)
     }
+    // Beside Enter, which sends what is said: it is written at the program's own prompt,
+    // not in the field below, and that field's Send has nothing of it.
+    const talk =
+      h.props.voice !== null &&
+      h.button
+        .key("talk")
+        .class(
+          keyClass(model.talking),
+          "talk-button dock-talk inline-flex items-center justify-center disabled:opacity-50",
+        )
+        .attr("type", "button")
+        .attr("data-talk", "")
+        .attr("aria-pressed", model.talking ? "true" : "false")
+        .attr("aria-label", "Talk: hold, or tap to start and stop")
+        .disabled(blocked)
+        .children(Icon(h, "microphone"))
     const row = (key: string, slots: ReadonlyArray<Slot>) =>
-      h.div.key(key).class("flex gap-1").children(slots.map(slot))
+      h.div
+        .key(key)
+        .class("flex gap-1")
+        .children(slots.map((one) => (one === "enter" ? [talk, slot(one)] : slot(one))).flat())
     const line =
       blocked && draft !== ""
         ? waitingLine
@@ -466,19 +485,6 @@ export const TouchDock = Html.component({
               .attr("enterkeyhint", "enter")
               .value(draft)
               .on("input", ({ value }) => M.Typed({ value })),
-            h.props.voice !== null &&
-              h.button
-                .key("talk")
-                .class(
-                  buttonClass("icon", model.talking),
-                  "talk-button dock-talk min-h-touch touch-none",
-                )
-                .attr("type", "button")
-                .attr("data-talk", "")
-                .attr("aria-pressed", model.talking ? "true" : "false")
-                .attr("aria-label", "Talk: hold, or tap to start and stop")
-                .disabled(blocked)
-                .children(Icon(h, "microphone")),
             Button(h, {
               kind: "primary",
               hook: "dock-send min-h-touch",
