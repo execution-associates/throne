@@ -3,14 +3,25 @@
 // (ledger.ts), also when whoever asked stops listening. Nothing else would outlive that.
 // Which models there are, where they are and what they cost is the deployment's to say (`ModelEnv`).
 //
-// The wire is Anthropic's Messages API, streamed: what a transcript keeps and the page's live stream
-// carry are its own blocks and events, so nothing is translated.
+// The guard counts and hands on Messages events. A binding speaks chat completions, translated
+// by the same wire as a person's own model.
+import { signatureFor, type Json } from "../../../server/src/llm/anthropic.ts"
+import { toChatRequest, reasoningEffort } from "../../../server/src/llm/openai.ts"
+import { eventsOf, shown, waits as chatWaits } from "./own-wire.ts"
 import type { Ledger } from "./ledger.ts"
 import { inTime, Late } from "./time.ts"
 import { SseReader } from "./sse.ts"
 
 export interface ModelEnv {
-  /** The provider's base address, without `/v1/messages`. None: there are no models here. */
+  /** A keyless, streaming chat model. Only the guard receives this binding. */
+  readonly AI?: {
+    run(
+      id: string,
+      body: Json,
+      options: { returnRawResponse: true; signal: AbortSignal },
+    ): Promise<Response>
+  }
+  /** The Messages base address, without `/v1/messages`. Takes precedence over AI. */
   readonly MODEL_URL?: string
   readonly MODEL_KEY?: string
   /** The models as JSON: a list of `ModelSpec`, the first the default. */
@@ -26,6 +37,10 @@ export interface ModelEnv {
 
 interface ModelSpec {
   readonly id: string
+  readonly name?: string
+  readonly aliases?: readonly string[]
+  /** Private model identifier on the binding. */
+  readonly binding?: string
   /** How many tokens it reads at most, and writes in one answer. */
   readonly context: number
   readonly max_tokens: number
@@ -86,7 +101,7 @@ export interface Meter {
 }
 
 /** A model as the machine is told of it. */
-export type ModelView = Pick<ModelSpec, "id" | "context" | "efforts"> & {
+export type ModelView = Pick<ModelSpec, "id" | "context" | "efforts" | "aliases" | "name"> & {
   /** Which account of the person's own it is on (own.ts); none: it comes with Throne. */
   readonly account?: string
   /** Whose thoughts it can read: those of this name at this address alone. */
@@ -102,19 +117,29 @@ export interface ModelCall {
 }
 
 const specs = (env: ModelEnv): ReadonlyArray<ModelSpec> =>
-  env.MODEL_URL && env.MODELS ? (JSON.parse(env.MODELS) as ModelSpec[]) : []
+  env.MODELS
+    ? (JSON.parse(env.MODELS) as ModelSpec[]).filter(
+        (spec) => env.MODEL_URL || (env.AI && spec.binding),
+      )
+    : []
 
-export const modelsOf = (env: ModelEnv) => ({
-  models: specs(env).map(({ id, context, efforts }): ModelView => ({
+export function modelsOf(env: ModelEnv) {
+  const models = specs(env).map(({ id, context, efforts, aliases, name }): ModelView => ({
     id,
     context,
     ...(efforts ? { efforts } : {}),
-  })),
-  decides: (env.DECIDES ?? "")
-    .split(",")
-    .map((one) => one.trim())
-    .filter((one) => specs(env).some(({ id }) => id === one)),
-})
+    ...(aliases ? { aliases } : {}),
+    ...(name ? { name } : {}),
+  }))
+  const decides = new Set<string>()
+  for (const candidate of (env.DECIDES ?? "").split(",")) {
+    const id = candidate.trim()
+    const model =
+      models.find((one) => one.id === id) ?? models.find((one) => one.aliases?.includes(id))
+    if (model) decides.add(model.id)
+  }
+  return { models, decides: [...decides] }
+}
 
 export const usdOf = (tokens: Tokens, price: Tokens | undefined): number | null =>
   price === undefined
@@ -270,6 +295,65 @@ export interface Calling {
   readonly waits?: typeof waits
 }
 
+async function askBinding(
+  ai: NonNullable<ModelEnv["AI"]>,
+  spec: ModelSpec,
+  call: ModelCall,
+  asked: Asked,
+  signal: AbortSignal,
+  wait: typeof waits,
+) {
+  const signature = signatureFor(spec.id)
+  const given = JSON.parse(call.body) as Json
+  const { messages, tools, tool_choice, parallel_tool_calls, stream_options } = toChatRequest(
+    { ...given, stream: true },
+    { id: spec.id, reasoning: true },
+    signature,
+  )
+  const effort = !call.effort
+    ? undefined
+    : spec.efforts?.includes(call.effort)
+      ? call.effort
+      : reasoningEffort(
+          { thinking: { type: "adaptive" }, output_config: { effort: call.effort } },
+          { id: spec.id, reasoningEfforts: spec.efforts },
+        )
+  const body: Json = {
+    ...spec.request,
+    messages,
+    tools,
+    tool_choice,
+    parallel_tool_calls,
+    stream_options,
+    reasoning_effort: effort,
+    stream: true,
+    max_tokens: asked.max_tokens,
+  }
+  // A second spelling must not raise the held cap, or a model field redirect the request.
+  delete body.max_completion_tokens
+  delete body.model
+  const quit = new AbortController()
+  const ended = AbortSignal.any([signal, quit.signal])
+  const answer = await ai.run(spec.binding!, body, { returnRawResponse: true, signal: ended })
+  if (signal.aborted) {
+    void answer.body?.cancel().catch(() => undefined)
+    throw new Error("it was stopped")
+  }
+  if (!answer.ok || !answer.body) return answer
+  const events = eventsOf(
+    { api: "openai-chat", provider: "model" },
+    answer,
+    ended,
+    { ...chatWaits, ...wait },
+    { model: spec.id, signature, inputEstimate: asked.about },
+    (text) => text,
+  )
+  return new Response(
+    shown(events, () => quit.abort()),
+    { headers: { "content-type": "text/event-stream" } },
+  )
+}
+
 /** Asks a model, and answers its events as they come, or `{error}` with why there are none. */
 export async function askModel(
   env: ModelEnv,
@@ -279,7 +363,7 @@ export async function askModel(
   const { machine, ledger, net, stop, waits: wait = waits } = calling
   const spec = specs(env).find((one) => one.id === call.model)
   const base = env.MODEL_URL
-  if (!spec || !base) {
+  if (!spec) {
     calling.over()
     return refusal(`there is no model ${call.model} here`, 404)
   }
@@ -341,32 +425,40 @@ export async function askModel(
   let answer: Response
   try {
     // The guard sets the held cap last. Even a body with its own max_tokens cannot override it.
-    const body = JSON.stringify({
-      ...JSON.parse(call.body),
-      ...spec.request,
-      ...(call.effort && spec.efforts?.includes(call.effort)
-        ? { output_config: { effort: call.effort } }
-        : {}),
-      model: spec.id,
-      max_tokens: asked.max_tokens,
-      stream: true,
-    })
-    answer = await inTime(
-      net.fetch(
-        new Request(`${base.replace(/\/$/, "")}/v1/messages`, {
-          method: "POST",
-          signal: stop.signal,
-          headers: {
-            "content-type": "application/json",
-            "anthropic-version": "2023-06-01",
-            "x-api-key": env.MODEL_KEY ?? "",
-          },
-          body,
-        }),
-      ),
-      wait.first,
-      stop.signal,
-    )
+    if (!base) {
+      answer = await inTime(
+        askBinding(env.AI!, spec, call, asked, stop.signal, wait),
+        wait.first,
+        stop.signal,
+      )
+    } else {
+      const body = JSON.stringify({
+        ...JSON.parse(call.body),
+        ...spec.request,
+        ...(call.effort && spec.efforts?.includes(call.effort)
+          ? { output_config: { effort: call.effort } }
+          : {}),
+        model: spec.id,
+        max_tokens: asked.max_tokens,
+        stream: true,
+      })
+      answer = await inTime(
+        net.fetch(
+          new Request(`${base.replace(/\/$/, "")}/v1/messages`, {
+            method: "POST",
+            signal: stop.signal,
+            headers: {
+              "content-type": "application/json",
+              "anthropic-version": "2023-06-01",
+              "x-api-key": env.MODEL_KEY ?? "",
+            },
+            body,
+          }),
+        ),
+        wait.first,
+        stop.signal,
+      )
+    }
   } catch (error) {
     // It has it, and may have worked on it: what was sent is counted.
     const late = error instanceof Late || stop.signal.aborted

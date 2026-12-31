@@ -2,10 +2,12 @@
 // is on the bill once, with what is true of it.
 import { Database } from "bun:sqlite"
 import { afterEach, beforeEach, expect, jest, test } from "bun:test"
+import { signatureFor } from "../../server/src/llm/anthropic.ts"
 import { Ledger } from "../src/agents/ledger.ts"
 import {
   askModel,
   type Asked,
+  modelsOf,
   type ModelCall,
   type ModelEnv,
   type Spent,
@@ -23,7 +25,7 @@ const env: ModelEnv = {
   METER: { may: async () => null, spent: async (one) => void spent.push(one) },
 }
 /** A guard's books, on a database that outlives it. */
-const books = (db = new Database(":memory:")) => {
+const books = (db = new Database(":memory:"), config = env) => {
   const storage = {
     sql: {
       exec: (sql: string, ...given: never[]) => {
@@ -34,7 +36,7 @@ const books = (db = new Database(":memory:")) => {
     getAlarm: async () => null,
     setAlarm: async () => undefined,
   }
-  return { db, ledger: new Ledger(storage as never, env) }
+  return { db, ledger: new Ledger(storage as never, config) }
 }
 const call = (id: string): ModelCall => ({
   id,
@@ -371,4 +373,182 @@ test("a guard's table from before is given what it has not, and keeps its calls"
   await ledger.left("a", new Set())
   expect(spent).toMatchObject([{ tokens: seen, cut: true }])
   books(old)
+})
+
+const bound = (run: NonNullable<ModelEnv["AI"]>["run"]): ModelEnv => ({
+  AI: { run },
+  MODELS: JSON.stringify([
+    {
+      id: "m",
+      binding: "private",
+      name: "One",
+      context: 5000,
+      max_tokens: 4096,
+      efforts: ["none", "low", "high", "max"],
+      request: { max_tokens: 9000, max_completion_tokens: 9000, model: "other" },
+      price: { input: 1, output: 1, cache_read: 0.25, cache_write: 1 },
+    },
+  ]),
+  METER: env.METER!,
+})
+const askBound = (config: ModelEnv, given: ModelCall, stop = new AbortController()) =>
+  askModel(config, given, {
+    machine: "machine",
+    ledger: books(undefined, config).ledger,
+    net: {
+      fetch: async () => {
+        throw new Error("unexpected fetch")
+      },
+    },
+    stop,
+    over: () => {},
+    waits: { first: 100, silent: 100 },
+  })
+
+test("a binding receives only the held maximum, and its cache hits are counted once", async () => {
+  const holds: Asked[] = []
+  const sent: unknown[] = []
+  const config = bound(async (id, body, options) => {
+    sent.push([id, body, options.returnRawResponse, holds.length])
+    const delta = {
+      reasoning_content: "thought",
+      tool_calls: [{ index: 0, id: "private", function: { name: "read", arguments: "{}" } }],
+    }
+    return new Response(
+      new Blob([
+        event({ choices: [{ delta, finish_reason: "tool_calls" }] }),
+        event({
+          choices: [],
+          usage: {
+            prompt_tokens: 120,
+            completion_tokens: 7,
+            prompt_tokens_details: { cached_tokens: 100 },
+          },
+        }),
+        "data: [DONE]\n\n",
+      ]),
+    )
+  })
+  expect(modelsOf(config).models).toEqual([
+    { id: "m", name: "One", context: 5000, efforts: ["none", "low", "high", "max"] },
+  ])
+  const response = await askBound(
+    {
+      ...config,
+      METER: {
+        ...env.METER!,
+        may: async (ask) => {
+          holds.push(ask)
+          return ask.shortened
+            ? null
+            : { left: (ask.about * 4 + 256) / 1e6, reason: "Too little left." }
+        },
+      },
+    },
+    { ...call("bound"), effort: "max", body: '{"max_tokens":999999,"messages":[]}' },
+  )
+  expect(response.headers.get("x-throne-shortened")).toBe("1")
+  const text = await response.text()
+  expect(text).not.toContain("private")
+  expect(text).toContain('"stop_reason":"tool_use"')
+  expect(text).toContain('"thinking":"thought"')
+  expect(sent).toMatchObject([
+    [
+      "private",
+      {
+        max_tokens: 256,
+        stream: true,
+        reasoning_effort: "max",
+        stream_options: { include_usage: true },
+      },
+      true,
+      2,
+    ],
+  ])
+  expect(JSON.stringify(sent)).not.toContain("9000")
+  expect(spent).toMatchObject([
+    { cut: false, tokens: { input: 20, output: 7, cache_read: 100, cache_write: 0 } },
+  ])
+  expect(spent[0]!.usd).toBeCloseTo(52 / 1e6, 12)
+})
+
+test("a binding keeps its own default, takes only supported efforts and gets only its own thoughts back", async () => {
+  const seen: unknown[] = []
+  const messages: unknown[] = []
+  const config = bound(async (_, body) => {
+    messages.push(body.messages)
+    seen.push(body.reasoning_effort)
+    return Response.json(
+      { error: { message: "private" } },
+      { status: 429, headers: { "retry-after": "4" } },
+    )
+  })
+  for (const effort of ["", "none", "low", "high", "max", "minimal", "medium", "xhigh"]) {
+    const response = await askBound(config, {
+      ...call(effort || "default"),
+      effort,
+      body: JSON.stringify({
+        messages: [
+          {
+            role: "assistant",
+            content: [
+              { type: "thinking", thinking: "foreign", signature: signatureFor("old") },
+              { type: "thinking", thinking: "mine", signature: signatureFor("m") },
+              { type: "tool_use", id: "t", name: "read", input: {} },
+            ],
+          },
+        ],
+      }),
+    })
+    expect(response.status).toBe(429)
+    expect(response.headers.get("retry-after")).toBe("4")
+    expect(await response.text()).not.toContain("private")
+  }
+  expect(messages[0]).toMatchObject([{ reasoning_content: "mine" }])
+  expect(seen).toEqual([undefined, "none", "low", "high", "max", "low", "high", "max"])
+})
+
+test("stopping a binding cancels a pending read and counts the partial answer once", async () => {
+  const stop = new AbortController()
+  let cancelled = false
+  const response = await askBound(
+    bound(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(into) {
+              into.enqueue(event({ choices: [{ delta: { reasoning_content: "a".repeat(40) } }] }))
+            },
+            cancel() {
+              cancelled = true
+            },
+          }),
+        ),
+    ),
+    call("stop"),
+    stop,
+  )
+  const reader = response.body!.getReader()
+  for (;;) {
+    const part = await reader.read()
+    if (part.done) throw new Error("no thinking")
+    if (new TextDecoder().decode(part.value).includes("thinking_delta")) break
+  }
+  stop.abort()
+  await reader.cancel()
+  expect(cancelled).toBe(true)
+  expect(spent).toMatchObject([{ cut: true, tokens: { output: 10 } }])
+})
+
+test("retired judges resolve once without revealing the binding", () => {
+  const config = bound(async () => new Response())
+  const view = modelsOf({
+    ...config,
+    DECIDES: "one,two,m,unknown",
+    MODELS: JSON.stringify([
+      { id: "m", aliases: ["one", "two"], binding: "private", context: 123 },
+    ]),
+  })
+  expect(view.decides).toEqual(["m"])
+  expect(JSON.stringify(view)).not.toContain("private")
 })
