@@ -613,6 +613,12 @@
 /api/themes/stream PATCH refused: unknown
 /api/themes/stream POST refused: unknown
 /api/themes/stream PUT open
+/api/throne-updates DELETE refused: unknown
+/api/throne-updates GET open
+/api/throne-updates HEAD refused: unknown
+/api/throne-updates PATCH refused: unknown
+/api/throne-updates POST refused: updates
+/api/throne-updates PUT refused: unknown
 /api/triggers/:trigger DELETE refused: trust
 /api/triggers/:trigger PATCH refused: trust
 /api/triggers/:trigger/rotate POST refused: secret

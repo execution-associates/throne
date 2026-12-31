@@ -749,3 +749,5 @@ export * from "./modals.ts"
  * its viewers draw: the browser rescales its pixel mouse reports to it.
  */
 export const toldCell = { width: 10, height: 20 }
+
+export * from "./throne-updates.ts"

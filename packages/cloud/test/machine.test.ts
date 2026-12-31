@@ -117,6 +117,14 @@ test("a doc is edited live, by its own account alone", async () => {
 test("a deployment without a shell says so, and nobody hears of one", async () => {
   const { offers } = (await ann.ask("GET", "/api/offers")).body
   expect(offers).toContain("GET fleet")
+  expect(offers).toContain("GET throne-updates")
+  expect(offers).not.toContain("POST throne-updates")
+  expect((await ann.ask("GET", "/api/throne-updates")).body).toMatchObject({
+    mode: "cloud",
+    owner: false,
+    latest: null,
+  })
+  expect((await ann.ask("POST", "/api/throne-updates", { action: "update" })).status).toBe(404)
   expect(
     offers.filter((one: string) => /shell|^POST terminals(\/:address\/(keys|close))?$/.test(one)),
   ).toEqual([])

@@ -93,7 +93,7 @@ export const toolsHere = table({
 export const routesHere = table({
   everybody: words(`
   /* /api /api/* /mcp /gw /gw/* /llm /llm/*
-  /api/fleet /api/files/opened /api/themes/stream /api/offers /api/file/raw /api/paste-file /api/paste-file/*
+  /api/fleet /api/files/opened /api/themes/stream /api/throne-updates /api/offers /api/file/raw /api/paste-file /api/paste-file/*
   /api/jobs/:name/ui /api/job-sdk/* /api/bots/:name/avatar /api/pages /api/pages/* /api/page-pictures/*
   /page-files/* /api/agent-asks/* /api/chat-queue/mine/take /api/chat-queue/mine/turn
   /api/terminals/:address/transcript/image /api/parked/:id/transcript/image

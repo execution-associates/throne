@@ -196,6 +196,16 @@ export async function run(s: System) {
   for (const words of [open.description as string, opened.content[0]!.text])
     assert.match(words, /In a Claude project.*list_project_artifacts.*Custom view.*Pin artifact/)
   assert.match(hello.instructions, /open_throne.*In a Claude project.*Custom view/)
+  // A ticket still goes through MCP. Even the owner's ticket cannot install software.
+  const update = await call("throne_app", {
+    ticket,
+    op: "request",
+    method: "POST",
+    path: "/api/throne-updates",
+    headers: { "content-type": "application/json" },
+    text: JSON.stringify({ action: "save", enabled: false }),
+  })
+  assert.equal(JSON.parse(update.content[0]!.text).status, 403)
   // Nor does a ticket reach what is not the page's to ask for.
   for (const path of ["/mcp", "/gw/x", "/api/../mcp", "/api/secrets/values"]) {
     const answer = await call("throne_app", {

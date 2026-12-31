@@ -682,6 +682,17 @@ export async function sharedMachine(s: System) {
     })
     await shows(guest, "This browser")
     assert.equal(await guest.$(button("People")), null)
+    // A shell on a shared machine could be anybody's, including a guest's.
+    assert.equal((await s.api<{ owner: boolean }>("throne-updates")).owner, false)
+    const denied = await fetch(`${s.base}/api/throne-updates`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "save", enabled: true }),
+    })
+    assert.equal(denied.status, 403)
+    const check = await throne(s, ["throne", "update", "--check"])
+    assert.equal(check.code, 1)
+    assert.match(check.err, /machine's owner/)
     // Writes travel over each browser's own channel. Each reads what the other wrote.
     for (const [writer, reader, title] of [
       [guest, page, "Guest notes"],
@@ -712,6 +723,19 @@ export async function sharedMachine(s: System) {
           (await fetch("/api/server-settings/access", { method: "PUT", body: "{}" })).status,
       ),
       403,
+    )
+    assert.deepEqual(
+      await guest.evaluate(async () => {
+        const path = "/api/throne-updates"
+        const { owner } = await (await fetch(path)).json()
+        const response = await fetch(path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "save", enabled: true, owner: true }),
+        })
+        return { owner, status: response.status }
+      }),
+      { owner: false, status: 403 },
     )
     await press(page, "Done")
     await page.click('[data-setting="server/admins"] .setting-head')

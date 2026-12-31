@@ -86,6 +86,10 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
     path: "shares",
     why: "direct changes by the person in the Share dialog bypass the agent approval flow",
   },
+  {
+    path: "throne-updates",
+    why: "only the machine's owner may change its software, never a tool",
+  },
   { path: "cloudflare", why: "only local Settings may discover accounts or change their tokens" },
   {
     path: "job-sdk",

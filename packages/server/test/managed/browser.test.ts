@@ -905,6 +905,46 @@ test("whoever is taken away while their passkey is asked for lets no assistant i
   expect(machine.file.read()!.devices.filter((one) => one.kind === "assistant")).toEqual([])
 })
 
+test("a private machine accepts a signed update without enabling any sharing controls", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const { pinned, browser } = await letIn(machine, relay.site)
+  // Turning sharing off leaves existing people in place. It still disables every sharing command.
+  machine.file.change(
+    (now) => now && { ...now, sharing: false, people: [{ id: "a".repeat(20), name: "Ann" }] },
+  )
+  const app = await browser.open(pinned)
+  const send = async (message: Record<string, unknown> & { t: string }) => {
+    const n = app.said.length
+    app.control(message)
+    await until(() => app.said.length > n)
+    return app.said.at(-1)!
+  }
+  for (const action of [
+    "list_people",
+    "invite_person",
+    "invite_browser",
+    "answer_person",
+    "remove_person",
+    "cancel_invitation",
+    "access_view",
+    "set_access_settings",
+    "connect_access",
+  ]) {
+    expect((await send({ t: "owner", action })).t).toBe("owner-error")
+  }
+  const args = { action: "save", enabled: false }
+  expect((await app.request("POST", "/api/throne-updates", args)).status).toBe(403)
+  const asked = await send({ t: "owner", action: "throne_updates", args })
+  expect(asked.t).toBe("owner-prove")
+  expect(machine.called).toEqual([])
+  const proof = { t: "owner-proof", proof: browser.signs({ challenge: String(asked.challenge) }) }
+  expect((await send(proof)).t).toBe("owner-result")
+  expect((await send(proof)).t).toBe("owner-error")
+  expect(machine.called).toEqual([{ name: "throne_updates", args }])
+  app.close()
+})
+
 test("the owner's decision is single-use, bound to this session and the current roster", async () => {
   const relay = relayFor(),
     machine = machineAt(relay)

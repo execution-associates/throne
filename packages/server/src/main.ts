@@ -93,6 +93,8 @@ import { fileSealer } from "./sealer-file.ts"
 import { useOnePasswordCli } from "./onepassword-cli.ts"
 import { alertActions } from "./api-alerts.ts"
 import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
+import { configureUpdates, throneUpdates, tickUpdates } from "./throne-updates.ts"
+import { idleStates } from "@throne/protocol"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
 import { calendarActions } from "./api-calendar.ts"
 import { agentSecretActions } from "./api-agent-secrets.ts"
@@ -174,7 +176,7 @@ import { agentInstructions, forAgent, surfaceOf } from "./own-server.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { DevServers } from "./dev-servers.ts"
 import { botPrefixes, Chat } from "./chat.ts"
-import { asWorker, fromDoor, People, type Person, whoAsks } from "./people.ts"
+import { asWorker, fromDoor, mayChangeAccess, People, type Person, whoAsks } from "./people.ts"
 import { guarded, refusedHere, socketPath, socketsHere } from "./people-routes.ts"
 import { Projects } from "./projects.ts"
 import { Apns, apnsTransport } from "./apns.ts"
@@ -410,6 +412,7 @@ const started = await startRuntime().catch((error: unknown) => {
   process.exit(1)
 })
 const { runtime, store, settingsStart, runsLoops, runner } = started
+configureUpdates(store)
 // What agents' chats hold while they work (chat-queue.ts): on the fleet, so the UI shows it.
 const chatQueue = new ChatQueue(store, () => fleet.refresh())
 const people = await People.open(store)
@@ -1282,6 +1285,11 @@ await buildLayer(
 )
 setInterval(() => {
   if (!runner.held()) return
+  if (runsLoops && !shuttingDown)
+    void tickUpdates(() => {
+      const { connected, terminals } = fleet.snapshot()
+      return connected && terminals.every((t) => !t.status || idleStates.has(t.status.state))
+    }).catch(() => console.warn("Could not check for Throne updates."))
   const work = durableService.current()
   if (work) {
     // The schedule follows the setting, which any throne on the database may change.
@@ -2833,6 +2841,28 @@ function routesFor(role: Role) {
     route("/api", fallback),
     ...endpoints,
     route("/api/shares", ({ request }) => shareRoute(request, shares, local)),
+    route("/api/throne-updates", async ({ request, link, bridge, proved, who }) => {
+      // A local program can be acting for a guest. On a shared machine require a
+      // proved sign-in. Linked writes go through the owner's passkey in session.ts.
+      const owner =
+        who?.owner === true &&
+        !bridge &&
+        !request.headers.has("authorization") &&
+        !request.headers.has("x-throne-terminal") &&
+        (link || (mayChangeAccess() && (local || proved === true)))
+      if (request.method === "GET") return json(await throneUpdates(owner))
+      if (request.method !== "POST") return apiMissing()
+      if (!owner || link)
+        return json({ error: "Sign in as the machine's owner to manage updates." }, 403)
+      const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()
+      if (type !== "application/json") return json({ error: "Send an update action as JSON." }, 415)
+      try {
+        return json(await throneUpdates(true, await request.json()))
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Invalid update action."
+        return json({ error: message }, 400)
+      }
+    }),
     route("/api/cloudflare", ({ request }) => new CfAccounts(store).route(request, local)),
     route("/api/paste-file", ({ request, url }) => servePasteFile(request, url, { call })),
     route("/api/paste-file/*", ({ request, url }) => pasteUploads.serve(request, url)),
@@ -2996,7 +3026,7 @@ const pagePictures = new PagePictures({
 })
 const appBridge = new AppBridge({
   tickets: new AppTickets(store),
-  serve: (entry) => Promise.resolve(handlers.access(entry)),
+  serve: (entry) => Promise.resolve(handlers.access({ ...entry, bridge: true })),
   connect: connectApp,
   origin: () => {
     const name = publicHostname(process.env)
@@ -3041,6 +3071,7 @@ const managedLink = runsLoops
       },
       registered: () => [...handlers.access.registered, ...chatRoutes(personActions)],
       version: throneVersion,
+      update: (body) => throneUpdates(true, body),
     })
   : undefined
 if (managedLink)

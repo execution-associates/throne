@@ -1,0 +1,192 @@
+import { dlopen, FFIType } from "bun:ffi"
+import { existsSync, linkSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { homedir } from "node:os"
+import { deployLockPath, tryLock } from "../../../infra/src/lock.ts"
+import { openStore } from "./store.ts"
+import { downloadUpdate } from "./update-download.ts"
+import {
+  installFolder,
+  readUpdates,
+  releaseBuild,
+  upgrades,
+  writeUpdates,
+} from "./throne-updates.ts"
+import { throneVersion } from "./version.ts"
+
+// An exchange has no interval in which either name is absent. In particular
+// there is no copy or two-rename fallback on unsupported filesystems.
+export function exchange(left: string, right: string) {
+  const a = Buffer.from(left + "\0"),
+    b = Buffer.from(right + "\0")
+  const { i32, ptr } = FFIType
+  const mac = process.platform === "darwin"
+  const code = mac
+    ? dlopen("libc.dylib", {
+        renamex_np: { args: [ptr, ptr, i32], returns: i32 },
+      }).symbols.renamex_np(a, b, 2)
+    : dlopen("libc.so.6", {
+        renameat2: { args: [i32, ptr, i32, ptr, i32], returns: i32 },
+      }).symbols.renameat2(-100, a, -100, b, 2)
+  if (code !== 0) throw new Error("This disk cannot switch releases safely. Run the installer.")
+}
+const info = (path: string) => {
+  const child = Bun.spawnSync([join(path, "throne"), "update-info"], {
+    stdin: "ignore",
+    stderr: "ignore",
+    timeout: 10000,
+  })
+  if (child.exitCode !== 0) throw new Error("Could not read the release version.")
+  const [version, build] = child.stdout.toString().trim().split(" ")
+  if (!version || !build || !/^([a-f0-9]{40})\.([a-f0-9]{40})$/.test(build))
+    throw new Error("This release needs the installer.")
+  return { version, build }
+}
+const pid = (service: string) =>
+  Number(
+    Bun.spawnSync(["/usr/bin/systemctl", "show", "--property=MainPID", "--value", service])
+      .stdout.toString()
+      .trim(),
+  )
+function restart() {
+  // All run as this account, with Restart=always. Never signal a process group.
+  for (const service of ["throne-llm.service", "throne.service"]) {
+    const id = pid(service)
+    if (Number.isSafeInteger(id) && id > 1) {
+      try {
+        process.kill(id, "SIGTERM")
+      } catch {
+        /* Already stopped. */
+      }
+    }
+  }
+}
+async function healthy(version: string) {
+  const base = `http://127.0.0.1:${Number(process.env.THRONE_PORT ?? 8290)}`
+  const until = Date.now() + 90000
+  while (Date.now() < until) {
+    try {
+      const get = (path: string) =>
+        fetch(base + path, { signal: AbortSignal.timeout(3000), redirect: "error" })
+      const state = (await (await get("/api/throne-updates")).json()) as { current: string }
+      if (state.current === version && (await get("/healthz")).ok) return true
+    } catch {
+      /* Between processes. */
+    }
+    await Bun.sleep(1000)
+  }
+  return false
+}
+export function compatible(a: string, b: string) {
+  const [host, schema] = a.split(".")
+  const [other, migrations] = b.split(".")
+  return { install: !!host && host === other, rollback: !!schema && schema === migrations }
+}
+export async function runUpdate() {
+  const db = await openStore({ owner: false })
+  try {
+    const s = await readUpdates(db)
+    const request = s.pending
+    if (!request || !s.busy) return
+    const service = process.env.THRONE_INSTALL_KIND === "service"
+    const dir = service ? join(homedir(), ".local/share/throne") : installFolder()
+    const recovery = join(dirname(dir), ".throne-recovery")
+    const { version, from, automatic } = request
+    const save = async (result: string) => {
+      s.result = result
+      await writeUpdates(db, s)
+    }
+    const finish = async (result: string, failed: boolean) => {
+      s.failed = failed
+      if (failed) console.error(`Throne ${version}: ${result}`)
+      s.busy = false
+      delete s.pending
+      if (failed) s.failedVersions = [...(s.failedVersions ?? []), version]
+      else {
+        s.staged = version
+        if (s.latest === version) s.latest = null
+      }
+      await save(result)
+      if (service) rmSync(recovery, { force: true })
+    }
+    let stage: string | undefined
+    let switched = false
+    try {
+      if (!tryLock(deployLockPath()))
+        throw new Error("Another install is running. Try again later.")
+      if (
+        !upgrades(version, from, automatic) ||
+        from !== throneVersion ||
+        (!service && s.mode !== "program")
+      )
+        throw new Error("The installed version changed. Check again.")
+      const installed = info(dir)
+      if (request.stage && installed.version === version) {
+        // The machine booted during the switch. Never repeat the download.
+        switched = true
+        stage = request.stage
+      } else {
+        if (installed.version !== from || installed.build !== releaseBuild() || request.stage)
+          throw new Error("The install changed. Check for updates again.")
+        stage = mkdtempSync(join(dirname(dir), ".throne-release-"))
+        await downloadUpdate(version, stage, automatic, true)
+        const candidate = info(stage)
+        if (candidate.version !== version) throw new Error("The download has the wrong version.")
+        const policy = compatible(installed.build, candidate.build)
+        if (service && !policy.install) {
+          s.installer = version
+          throw new Error("This release needs the installer.")
+        }
+        if (service) {
+          rmSync(recovery, { force: true })
+          linkSync(join(dir, "throne"), recovery)
+        } else writeFileSync(join(stage, ".throne-program"), "")
+        request.safe = policy.rollback
+        request.stage = stage
+        await save(service ? "Restarting Throne." : "Installing Throne.")
+        if (Bun.spawnSync(["sync"]).exitCode !== 0)
+          throw new Error("Could not save the new release.")
+        exchange(dir, stage)
+        switched = true
+        if (!service) {
+          await finish(`Throne ${version} is ready. Start Throne again to use it.`, false)
+          return
+        }
+        restart()
+      }
+      if (await healthy(version)) {
+        await finish(`Updated to Throne ${version}.`, false)
+        return
+      }
+      if (!request.safe) {
+        await finish(
+          "Throne did not start. Database changes may prevent going back. Run the latest installer and check the service log.",
+          true,
+        )
+        return
+      }
+      if (info(stage).version !== from) throw new Error("Could not verify the previous release.")
+      exchange(dir, stage)
+      restart()
+      await finish(
+        (await healthy(from))
+          ? `Throne ${version} did not start. Restored ${from}.`
+          : "The previous release is back but did not start. Check the service log.",
+        true,
+      )
+    } catch (error) {
+      await finish(
+        switched
+          ? "Check the service log and run the latest installer."
+          : error instanceof Error
+            ? error.message
+            : "Could not install the update.",
+        true,
+      )
+    } finally {
+      if (stage && !switched && existsSync(stage)) rmSync(stage, { recursive: true, force: true })
+    }
+  } finally {
+    await db.close()
+  }
+}

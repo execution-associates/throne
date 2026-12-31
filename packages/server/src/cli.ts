@@ -14,12 +14,24 @@ import { adoptFolders } from "./former-name.ts"
 
 // Anything else on the command line is a mistake: starting the server for it
 // would run a second throne on this user's state.
+if (process.argv[2] === "update-info") {
+  const { releaseBuild } = await import("./throne-updates.ts")
+  const { throneVersion } = await import("./version.ts")
+  console.log(`${throneVersion} ${releaseBuild()}`)
+  process.exit(0)
+}
+if (process.argv[2] === "update-worker") {
+  const { runUpdate } = await import("./update-worker.ts")
+  await runUpdate()
+  process.exit(0)
+}
 const command = process.argv[2]
 if (
   command !== undefined &&
   ![
     "--version",
     "version",
+    "update",
     "sdk-run",
     "tap",
     "llm",
@@ -44,6 +56,11 @@ if (process.argv[2] === "--version" || process.argv[2] === "version") {
   const { throneVersion } = await import("./version.ts")
   console.log(throneVersion)
   process.exit(0)
+}
+
+if (command === "update") {
+  const { runUpdateCli } = await import("./update-cli.ts")
+  process.exit(await runUpdateCli(process.argv.slice(3)))
 }
 
 // `throne sdk-run <dir>`: an agent on the Claude Agent SDK (sdk/runner.ts), in

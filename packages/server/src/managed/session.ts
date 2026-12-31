@@ -61,6 +61,8 @@ const asksToJoin = (message: Uint8Array) => {
 }
 
 export interface ManagedDeps {
+  /** Only after a fresh passkey assertion for this exact update request. */
+  readonly update: (body: unknown) => Promise<unknown>
   /**
    * Says who is let in beside the owner, as the machine's file has it now. It holds as this is called:
    * what one of them asks may be served in the same turn.
@@ -339,9 +341,7 @@ export class ManagedSession {
     const current = this.trust.current()
     this.mux!.control({
       t: "opened",
-      ...(this.who?.owner &&
-      device.kind === "browser" &&
-      (current?.sharing || current?.people?.length)
+      ...(this.who?.owner && device.kind === "browser" && current?.sharing
         ? { sharing: true }
         : {}),
       session: this.id,
@@ -532,8 +532,7 @@ export class ManagedSession {
       device.kind !== "browser" ||
       !device.passkey ||
       !this.stands(device) ||
-      !isSame(current, this.identity) ||
-      (!current.sharing && !current.people?.length)
+      !isSame(current, this.identity)
     )
       return refuse()
     const stateOf = (identity: Identity) =>
@@ -547,6 +546,10 @@ export class ManagedSession {
     const state = stateOf(current)
     const pending = this.pendingOwner
     this.pendingOwner = undefined
+    // A private machine accepts only updates. A proof answers the stored request,
+    // never an action named a second time by the browser.
+    const requested = message.t === "owner" ? message.action : pending?.action
+    if (!current.sharing && requested !== "throne_updates") return refuse()
     if (message.t === "owner") {
       const action = String(message.action)
       if (action === "list_people")
@@ -587,6 +590,11 @@ export class ManagedSession {
       return refuse()
     const { action, args } = pending
     try {
+      if (action === "throne_updates") {
+        const result = await fromProof(this.who, () => this.deps.update(args))
+        if (!this.over) reply(result)
+        return
+      }
       if (action === "set_access_settings" || action === "connect_access") {
         const one = this.deps.actions().find((one) => one.name === action)
         if (!one) return refuse()

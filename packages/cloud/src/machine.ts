@@ -4,6 +4,7 @@
 // key, and nothing of any other machine.
 import { DurableObject } from "cloudflare:workers"
 import type { Db } from "@throne/chat-server/pg"
+import { cloudUpdates } from "@throne/protocol"
 import type { ThroneAction } from "../../server/src/actions.ts"
 import { actionTools } from "../../server/src/actions.ts"
 import { agentAskTools, serveAgentAsks } from "../../server/src/agent-asks-http.ts"
@@ -134,12 +135,14 @@ export class Machine extends DurableObject<Env> {
         (one) => !refusedOffLocal("access", one.name, true) && !one.path.startsWith("log/settings"),
       )
       .map((one) => `${one.method} ${one.path}`)
+      .concat("GET throne-updates")
       .concat(this.parts.bots.offers)
       .concat(this.env.SHELL ? ["GET shell"] : [], this.env.SHELL_NET ? ["GET shell/net"] : [])
       .concat(this.env.BROWSER ? ["GET browser"] : [])
       .concat(this.env.EXTENSION ? ["GET own-chrome"] : [])
     const app = httpHandler([
       route("/api/offers", () => Response.json({ offers })),
+      route("/api/throne-updates", () => Response.json(cloudUpdates()), "GET"),
       // Where its files are, and whose it is: the page has a disk for each machine, and ends its Linux
       // when this is another one than it was.
       ...(this.env.SHELL

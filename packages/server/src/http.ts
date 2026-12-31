@@ -23,6 +23,8 @@ export interface Admitted {
    * itself, in this process: nothing a request holds sets it.
    */
   readonly link?: true
+  /** A request carried by the MCP app bridge, even where Access admitted its caller. */
+  readonly bridge?: true
   /**
    * The person themself, on their own page, where throne is kept in the cloud and has no machine
    * for them to sit at. Said only by what holds it there (packages/cloud), of a request that the

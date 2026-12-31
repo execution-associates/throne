@@ -66,6 +66,10 @@ export function machineAt(relay: TestRelay, name = "home") {
   )
   const deps: ManagedDeps = {
     version: "0.0.0-test",
+    update: async (args) => {
+      called.push({ name: "throne_updates", args: args as Record<string, unknown> })
+      return { owner: true }
+    },
     letIn: async (others) => {
       letIn.push(others.map(({ id }) => id))
       if (unwritten.left > 0 && unwritten.left--) throw new Error("the database is away")

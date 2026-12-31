@@ -11,6 +11,7 @@ import { linkAccess } from "../src/managed/routes.ts"
 import { pairWith, TestApp } from "../test/managed/app.ts"
 import { TestRelay } from "../test/managed/relay.ts"
 import { installCli, installThrone, type System, throne } from "./system.ts"
+import { restartWithReleases } from "./throne-updates.ts"
 
 /** `throne join` with a person at it: what it said, and a way to answer. */
 export function shell(s: System, ...argv: string[]) {
@@ -60,6 +61,20 @@ export async function run(s: System) {
     )
 
     const names = new Set(result.tools.map((one) => one.name))
+    assert.ok(![...names].some((name) => name.includes("throne_update")))
+    const updates = "/api/throne-updates"
+    assert.equal((await s.api<{ owner: boolean }>("throne-updates")).owner, true)
+    const post = {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "unknown" }),
+    }
+    assert.equal((await fetch(s.base + updates, post)).status, 400)
+    assert.equal((await fetch(s.bots + updates, post)).status, 404)
+    for (const header of ["authorization", "x-throne-terminal"]) {
+      const headers = { ...post.headers, [header]: "untrusted" }
+      assert.equal((await fetch(s.base + updates, { ...post, headers })).status, 403)
+    }
     assert.deepEqual(
       Object.keys(linkAccess).filter((name) => !names.has(name)),
       [],
@@ -348,6 +363,8 @@ export default Script.make("ebb", { run: () => Effect.succeed(null) })`,
     ] as const)
       assert.ok((await app.request(method, path, method === "GET" ? undefined : {})).status >= 403)
 
+    assert.equal((await app.request("GET", updates)).status, 200)
+    assert.equal((await app.request("POST", updates, { action: "check" })).status, 403)
     // What never crosses.
     for (const path of ["/api/secrets", "/api/server-settings", "/api/shares", "/api/machines/x"])
       assert.equal((await app.request("DELETE", path)).status >= 403, true, path)
@@ -383,7 +400,7 @@ export default Script.make("ebb", { run: () => Effect.succeed(null) })`,
     assert.match(dead, /: not running$/m)
     assert.match(dead, /laptop/)
     assert.doesNotMatch(dead, /open now|connected/)
-    await s.restart()
+    await restartWithReleases(s)
     await s.until(
       async () => /: connected$/m.test((await throne(s, ["throne", "devices"])).out),
       "the started server to be listed as connected",
