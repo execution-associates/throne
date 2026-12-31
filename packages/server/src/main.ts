@@ -388,7 +388,9 @@ const runProgram = async (
   // `stay`: a shell takes the program's place when it exits (agents).
   const { stay, ...rest } = await resolveTrusted(invoke, params)
   const env = programEnv(rest.env as Record<string, string> | undefined)
-  if (!rest.on && (micInstalled ??= installMic(homedir())))
+  // Agents with an account of their own reach neither this home nor the local listener.
+  const local = !rest.on && !(invoke === call && agentMachine)
+  if (local && (micInstalled ??= installMic(homedir())))
     env.THRONE_MIC_URL = `http://127.0.0.1:${server.port}/api/mic`
   const made = await invoke<{ address?: string }>("terminal.run", {
     ...rest,
@@ -547,6 +549,8 @@ if (runsLoops) {
 // What the tap sends to hosts and masks from models (network-secrets.ts): handed
 // to it by the throne that runs the loops, again whenever it restarts.
 const maskBook = new MaskBook()
+/** Who hands the tap its secrets: the throne that runs the loops, or a dev server to a tap of its own. */
+const fillsTap = runsLoops || !!process.env.THRONE_TAP_DIR
 const networkSecrets = new NetworkSecretsSync(
   agentSecrets,
   tap,
@@ -563,7 +567,7 @@ const networkSecrets = new NetworkSecretsSync(
     : { book: maskBook },
 )
 /** The tap, for a session to start through: up, and told what to mask. */
-const tapReady = () => networkSecrets.ready(!runsLoops).catch(() => undefined)
+const tapReady = () => networkSecrets.ready(!fillsTap).catch(() => undefined)
 // Everything that passes through throne, searchable (log/log.ts).
 const eventLog = new EventLog(
   store,
@@ -581,8 +585,8 @@ const readSecrets = () =>
     .read()
     .catch((error: unknown) => console.log(`secrets: not read for the log: ${error}`))
 await Promise.race([readSecrets(), Bun.sleep(5000)])
-if (!runsLoops) setInterval(() => void readSecrets(), 30_000).unref()
-if (runsLoops) {
+if (!fillsTap) setInterval(() => void readSecrets(), 30_000).unref()
+if (fillsTap) {
   const syncSecrets = () =>
     void networkSecrets.tick().catch((error: unknown) => {
       console.log(
@@ -2230,7 +2234,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
       return (await terminalSession(transcripts, found).catch(() => undefined))?.id
     },
     unmask: (session, name) =>
-      runsLoops ? networkSecrets.unmask(session, name) : Promise.resolve(),
+      fillsTap ? networkSecrets.unmask(session, name) : Promise.resolve(),
     caller: () => actionContext.getStore()?.caller ?? "owner",
     usedBy: async () => {
       const by = new Map<string, string[]>()
@@ -2247,7 +2251,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
       return by
     },
     // A dev server (THRONE_RUNNER=0) leaves handing them over to the throne that runs the loops.
-    changed: () => (runsLoops ? networkSecrets.changed() : Promise.resolve()),
+    changed: () => (fillsTap ? networkSecrets.changed() : Promise.resolve()),
   }),
   // Every doc, written out whole (docs-export.ts).
   ...exportActions({ db: store, root: join(stateDir(), "exports") }),

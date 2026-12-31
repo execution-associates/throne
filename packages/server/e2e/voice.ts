@@ -120,7 +120,9 @@ export async function voice(s: System, address: string) {
       )
       await shown(page, `${command} heard audio (SIGTERM)`)
       await page.waitForSelector(status, { hidden: true })
-      const samples = new Int16Array(await Bun.file(`${s.home}/${command}.pcm`).arrayBuffer())
+      // The last read may end halfway through a sample.
+      const pcm = await Bun.file(`${s.home}/${command}.pcm`).arrayBuffer()
+      const samples = new Int16Array(pcm.slice(0, pcm.byteLength & ~1))
       const found = heard(samples)
       assert.ok(found.length >= 4 && found[0]!.ms < 200, `${command} ${JSON.stringify(found)}`)
       const first = tones.indexOf(found[0]!.hz)

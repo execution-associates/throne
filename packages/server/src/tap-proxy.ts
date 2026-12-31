@@ -46,7 +46,8 @@ import { anthropicHost, forwardInjected, rulesByHost, type TapRule } from "./tap
 /** The proxy's loopback port: `THRONE_TAP_PORT`, else this. */
 export const defaultTapPort = 8380
 
-export const tapDir = () => join(stateDir(), "tap")
+/** `THRONE_TAP_DIR`: a dev server's own tap, beside production's (scripts/dev.ts `--tap`). */
+export const tapDir = () => process.env.THRONE_TAP_DIR || join(stateDir(), "tap")
 /** The socket throne reads the tap on. */
 export const tapSocket = () => join(tapDir(), "tap.sock")
 

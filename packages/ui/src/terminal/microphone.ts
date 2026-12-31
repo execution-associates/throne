@@ -90,6 +90,7 @@ export function microphone(source: Source = browser, now = () => performance.now
   /** Whose recording left it open: once that pane is gone, so is the microphone. */
   let warmed: Pane | undefined
   let used = false
+  let seen = true
   let history: Frame[] = []
   let release: ReturnType<typeof setTimeout> | undefined
   let asking: ReturnType<typeof setTimeout> | undefined
@@ -114,7 +115,7 @@ export function microphone(source: Source = browser, now = () => performance.now
       )
       pane.show(reason ?? "")
     }
-    if (warm && active?.live) {
+    if (warm && seen && active?.live) {
       warmed = active.pane
       release = setTimeout(close, 60_000)
     } else close()
@@ -253,8 +254,9 @@ export function microphone(source: Source = browser, now = () => performance.now
   return {
     attach,
     /** Nobody sees the page: a microphone that only waits is let go, a recording goes on. */
-    hidden() {
-      if (!recording) close()
+    visible(now: boolean) {
+      seen = now
+      if (!seen && !recording) close()
     },
     pagehide() {
       generation++
@@ -267,6 +269,6 @@ export const pageMicrophone = microphone()
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", pageMicrophone.pagehide)
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) pageMicrophone.hidden()
+    pageMicrophone.visible(!document.hidden)
   })
 }

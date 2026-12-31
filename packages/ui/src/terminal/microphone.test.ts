@@ -125,8 +125,6 @@ it("lets a waiting microphone go with the pane it recorded for, or once the page
     p.tracks.at(-1)!.emit(1)
   }
   record("first")
-  p.page.hidden()
-  expect(p.tracks[0]!.signal.aborted).toBe(false)
   p.request("first", false)
   other.reset()
   expect(p.tracks[0]!.signal.aborted).toBe(false)
@@ -134,8 +132,14 @@ it("lets a waiting microphone go with the pane it recorded for, or once the page
   expect(p.tracks[0]!.signal.aborted).toBe(true)
   record("second")
   p.request("second", false)
-  p.page.hidden()
+  p.page.visible(false)
   expect(p.tracks[1]!.signal.aborted).toBe(true)
+  p.page.visible(true)
+  record("third")
+  p.page.visible(false)
+  expect(p.tracks[2]!.signal.aborted).toBe(false)
+  p.request("third", false)
+  expect(p.tracks[2]!.signal.aborted).toBe(true)
 })
 
 it("preopens only after use and a grant, once per hold, then times out", async () => {

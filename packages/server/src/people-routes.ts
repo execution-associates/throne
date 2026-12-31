@@ -103,7 +103,9 @@ export const routesHere = table({
   /hooks/in/* /hooks/in/:source /hooks/jobs/* /hooks/jobs/:trigger /hooks/mcp-events/* /hooks/mcp-events/:route
   /bot-mcp /bot/v1/* /hooks/bots/*
 `),
-  later: words(`/api/draft /api/draft/* /api/shell /api/own-chrome /api/own-chrome/waits/:id`),
+  later: words(
+    `/api/draft /api/draft/* /api/shell /api/own-chrome /api/own-chrome/waits/:id /api/mic`,
+  ),
 })
 
 export const socketsHere = table({
