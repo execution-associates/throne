@@ -343,8 +343,10 @@ export class ManagedSession {
     const current = this.trust.current()
     this.mux!.control({
       t: "opened",
-      ...(this.who?.owner && device.kind === "browser" && current?.sharing
-        ? { sharing: true }
+      ...(this.who?.owner &&
+      device.kind === "browser" &&
+      (current?.sharing || current?.people?.length)
+        ? { sharing: true, removalOnly: !current.sharing }
         : {}),
       session: this.id,
       until: span.started + this.trust.times().longest,
@@ -548,10 +550,11 @@ export class ManagedSession {
     const state = stateOf(current)
     const pending = this.pendingOwner
     this.pendingOwner = undefined
-    // A private machine accepts only updates. A proof answers the stored request,
-    // never an action named a second time by the browser.
+    // A proof answers the stored request. Turning sharing off leaves existing guests in place.
     const requested = message.t === "owner" ? message.action : pending?.action
-    if (!current.sharing && requested !== "throne_updates") return refuse()
+    const managingGuests =
+      current.people?.length && (requested === "list_people" || requested === "remove_person")
+    if (!current.sharing && !managingGuests && requested !== "throne_updates") return refuse()
     if (message.t === "owner") {
       const action = String(message.action)
       if (action === "list_people")

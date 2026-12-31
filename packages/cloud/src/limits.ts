@@ -2,6 +2,7 @@
 // nothing that the machine or a script does reaches, by the day in UTC. A deployment sets it, for all
 // or for one machine. At a limit what is due waits, and what somebody asks for is refused with when
 // it goes on; the person is told once a day in the Inbox, and so is the deployment.
+import type { DurableObjectStorage } from "@cloudflare/workers-types"
 import { inTime } from "./agents/time.ts"
 
 export interface Most {

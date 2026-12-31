@@ -93,7 +93,7 @@ import { fileSealer } from "./sealer-file.ts"
 import { useOnePasswordCli } from "./onepassword-cli.ts"
 import { alertActions } from "./api-alerts.ts"
 import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
-import { configureUpdates, throneUpdates, tickUpdates } from "./throne-updates.ts"
+import { configureUpdates, throneUpdates, tickUpdates, jobsQuiet } from "./throne-updates.ts"
 import { idleStates } from "@throne/protocol"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
 import { calendarActions } from "./api-calendar.ts"
@@ -1011,6 +1011,12 @@ const claudeUpdates = new ClaudeUpdates({
 // An agent step starts its agent through create_agent, found once the
 // actions are made below.
 // A signed webhook's secret is sealed with the key alerts seal their channels' secrets with.
+async function quietForUpdate() {
+  if (!runsLoops || shuttingDown || !runner.held() || !jobsQuiet(await jobStore.live()))
+    return false
+  const { connected, terminals } = fleet.snapshot()
+  return connected && terminals.every((t) => !t.status || idleStates.has(t.status.state))
+}
 const jobStore = new JobStore(store, Date.now, fileSealer(join(stateDir(), "alert-secrets.key")), {
   made: (id) => people.worksFor("job", id),
 })
@@ -1287,10 +1293,9 @@ await buildLayer(
 setInterval(() => {
   if (!runner.held()) return
   if (runsLoops && !shuttingDown)
-    void tickUpdates(() => {
-      const { connected, terminals } = fleet.snapshot()
-      return connected && terminals.every((t) => !t.status || idleStates.has(t.status.state))
-    }).catch(() => console.warn("Could not check for Throne updates."))
+    void tickUpdates(quietForUpdate).catch(() =>
+      console.warn("Could not check for Throne updates."),
+    )
   const work = durableService.current()
   if (work) {
     // The schedule follows the setting, which any throne on the database may change.
@@ -2843,6 +2848,14 @@ function routesFor(role: Role) {
     ...endpoints,
     route("/api/shares", ({ request }) => shareRoute(request, shares, local)),
     route("/api/throne-updates", async ({ request, link, bridge, proved, who }) => {
+      if (
+        local &&
+        !link &&
+        !bridge &&
+        request.method === "GET" &&
+        new URL(request.url).searchParams.get("quiet") === "1"
+      )
+        return json({ quiet: await quietForUpdate() })
       // A local program can be acting for a guest. On a shared machine require a
       // proved sign-in. Linked writes go through the owner's passkey in session.ts.
       const owner =

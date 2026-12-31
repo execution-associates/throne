@@ -294,8 +294,8 @@ async function* dataOf(
 }
 
 /** Its answer as Anthropic's events, whichever it speaks, and also where it doesn't stream. */
-async function* eventsOf(
-  own: Own,
+export async function* eventsOf(
+  own: Pick<Own, "api" | "provider">,
   answer: Response,
   ended: AbortSignal,
   wait: typeof waits,
@@ -603,7 +603,10 @@ export async function* sound(
   yield { type: "message_stop" }
 }
 
-function shown(from: AsyncGenerator<Json, void>, ends: () => void): ReadableStream<Uint8Array> {
+export function shown(
+  from: AsyncGenerator<Json, void>,
+  ends: () => void,
+): ReadableStream<Uint8Array> {
   const bytes = new TextEncoder()
   return new ReadableStream<Uint8Array>({
     async pull(into) {

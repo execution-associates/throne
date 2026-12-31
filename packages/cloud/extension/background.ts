@@ -1,3 +1,4 @@
+import { bridge } from "./bridge.ts"
 // The person's own Chrome for their agents in Throne. Throne's page asks, and only that page can
 // (externally_connectable), for the account that the person said yes to. What holds whatever is asked
 // is in rules.ts, and is looked at right before each step: on at all, a tab of the group "Throne", a
@@ -435,16 +436,22 @@ async function settle(id: number, first: number): Promise<void> {
 const theirs =
   "Say what is needed, ask them to do it in that tab, which is in the group Throne of their Chrome, and end your turn."
 
-async function answer(asked: Asked, from: string): Promise<unknown> {
+async function answer(asked: Asked, from: string, tabId?: number): Promise<unknown> {
   const now = await settings()
   if (asked.do === "hello") {
     const mine = now.machine === asked.machine
+    if (mine && tabId !== undefined) await session.set({ thronePage: { id: tabId, origin: from } })
     // Somebody has to say yes to an account first, in the extension's own window.
     if (!mine)
       await session.set({
         offer: { machine: asked.machine, account: String(asked.account).slice(0, 100), from },
       })
-    return { version: chrome.runtime.getManifest().version, connected: mine, on: mine && now.on }
+    return {
+      panel: true,
+      version: chrome.runtime.getManifest().version,
+      connected: mine,
+      on: mine && now.on,
+    }
   }
   const { agent } = asked
   const title = asked.title.replaceAll(/\s+/g, " ").slice(0, 60) || "An agent"
@@ -568,12 +575,19 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
     acting.delete(agent)
   }
 }
+const showPanel = bridge(ours, tabs)
 chrome.runtime.onMessageExternal.addListener((asked, from, reply) => {
   // Chrome lets in the pages at the addresses that the manifest names. A frame inside one is no such
   // page, nor is one that is only kept there: an agent's own page at Throne's address has the origin
   // "null", as it is shut off from the site.
   if (from.frameId !== 0 || !from.origin || !origins().includes(from.origin)) return undefined
-  answer(asked as Asked, from.origin).then(
+  const msg = asked as { do: string; machine: string; agent: string }
+  if (msg.do === "show" && from.tab) {
+    showPanel(from.tab.windowId, msg.agent, msg.machine)
+    reply({})
+    return
+  }
+  answer(asked as Asked, from.origin, from.tab?.id).then(
     (value) => reply({ value }),
     (error: unknown) => {
       if (!(error instanceof No)) console.warn("it did not work:", error)

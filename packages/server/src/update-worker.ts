@@ -1,13 +1,23 @@
 import { dlopen, FFIType } from "bun:ffi"
-import { existsSync, linkSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  linkSync,
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { homedir } from "node:os"
 import { deployLockPath, tryLock } from "../../../infra/src/lock.ts"
 import { openStore } from "./store.ts"
 import { LlmService } from "./llm-service.ts"
-import { downloadUpdate } from "./update-download.ts"
+import { TrustUnavailable } from "./update-provenance.ts"
+import { downloadUpdate, DownloadUnavailable, MissingProof } from "./update-download.ts"
 import {
   installFolder,
+  selectedDay,
   readUpdates,
   releaseBuild,
   upgrades,
@@ -85,32 +95,88 @@ export function compatible(a: string, b: string) {
   const [other, migrations] = b.split(".")
   return { install: !!host && host === other, rollback: !!schema && schema === migrations }
 }
+// A database service may be running before it accepts connections. Never run
+// migrations, and let systemd retry the worker if this bounded wait expires.
+async function readyDatabase() {
+  const until = Date.now() + 120000
+  for (;;) {
+    try {
+      return await openStore({ owner: false })
+    } catch (error) {
+      if (Date.now() >= until) throw error
+      await Bun.sleep(2000)
+    }
+  }
+}
+export function cleanStages(folder: string, keep: (string | undefined)[]) {
+  if (!existsSync(folder)) return
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !/^\.throne-(release|download)-[a-zA-Z0-9]{6}$/.test(entry.name))
+      continue
+    const path = join(folder, entry.name)
+    if (!keep.includes(path)) rmSync(path, { recursive: true, force: true })
+  }
+}
+export async function stillQuiet(
+  day: string | undefined,
+  schedule: Parameters<typeof selectedDay>[0],
+  base = `http://127.0.0.1:${Number(process.env.THRONE_PORT ?? 8290)}`,
+) {
+  if (!day || day !== selectedDay(schedule, Date.now())) return false
+  try {
+    const r = await fetch(base + "/api/throne-updates?quiet=1", {
+      redirect: "error",
+      signal: AbortSignal.timeout(3000),
+    })
+    return r.ok && ((await r.json()) as { quiet?: boolean }).quiet === true
+  } catch {
+    return false
+  }
+}
 export async function runUpdate() {
-  const db = await openStore({ owner: false })
+  const db = await readyDatabase()
   try {
     const s = await readUpdates(db)
     const request = s.pending
-    if (!request || !s.busy) return
     const service = process.env.THRONE_INSTALL_KIND === "service"
     const dir = service ? join(homedir(), ".local/share/throne") : installFolder()
     const recovery = join(dirname(dir), ".throne-recovery")
-    const { version, from, automatic } = request
+    const folder = join(dirname(dir), ".throne-updates")
     if (service && process.getuid?.() === 0)
       throw new Error("The updater must run as the service account.")
+    if (!tryLock(deployLockPath())) {
+      if (request?.stage) throw new Error("Recovery is waiting for the deploy lock.")
+      if (s.busy && request) {
+        s.busy = false
+        s.failed = true
+        delete s.pending
+        delete s.day
+        s.result = "Another install is running. Try again later."
+        await writeUpdates(db, s)
+      }
+      return
+    }
+    cleanStages(folder, [s.backup, request?.stage])
+    if (!request || !s.busy) {
+      if (service) rmSync(recovery, { force: true })
+      return
+    }
+    const { version, from, automatic } = request
     const previous = s.backup
     const sibling = (path: string) =>
-      dirname(path) === dirname(dir) && /^\.throne-release-[a-zA-Z0-9]{6}$/.test(basename(path))
+      dirname(path) === folder && /^\.throne-release-[a-zA-Z0-9]{6}$/.test(basename(path))
     const save = async (result: string) => {
       s.result = result
       await writeUpdates(db, s)
     }
-    const finish = async (result: string, failed: boolean) => {
+    const finish = async (result: string, failed: boolean, retry = false) => {
       s.failed = failed
       if (failed) console.error(`Throne ${version}: ${result}`)
       s.busy = false
       delete s.pending
-      if (failed) s.failedVersions = [...(s.failedVersions ?? []), version]
-      else {
+      if (failed) {
+        if (!retry) s.failedVersions = [...(s.failedVersions ?? []), version]
+      } else {
         s.staged = version
         if (s.latest === version) s.latest = null
       }
@@ -130,8 +196,6 @@ export async function runUpdate() {
     let stage: string | undefined
     let switched = false
     try {
-      if (!tryLock(deployLockPath()))
-        throw new Error("Another install is running. Try again later.")
       if (
         !upgrades(version, from, automatic) ||
         from !== throneVersion ||
@@ -147,8 +211,11 @@ export async function runUpdate() {
       } else {
         if (installed.version !== from || installed.build !== releaseBuild() || request.stage)
           throw new Error("The install changed. Check for updates again.")
-        stage = mkdtempSync(join(dirname(dir), ".throne-release-"))
-        await downloadUpdate(version, stage, automatic, true)
+        mkdirSync(folder, { recursive: true, mode: 0o700 })
+        stage = mkdtempSync(join(folder, ".throne-release-"))
+        if (!s.checks) throw new Error("Checks are off.")
+        s.unverified = null
+        await downloadUpdate(version, stage, automatic, true, request.unverified)
         const candidate = info(stage)
         if (candidate.version !== version) throw new Error("The download has the wrong version.")
         const policy = compatible(installed.build, candidate.build)
@@ -165,6 +232,11 @@ export async function runUpdate() {
         await save(service ? "Restarting Throne." : "Installing Throne.")
         if (Bun.spawnSync(["sync"]).exitCode !== 0)
           throw new Error("Could not save the new release.")
+        if (automatic && !(await stillQuiet(s.day, s))) {
+          delete s.day
+          await finish("Waiting for agents and jobs to finish.", true, true)
+          return
+        }
         exchange(dir, stage)
         switched = true
         if (!service) {
@@ -195,6 +267,12 @@ export async function runUpdate() {
         true,
       )
     } catch (error) {
+      if (error instanceof MissingProof && !automatic) s.unverified = version
+      const retry =
+        !switched &&
+        (error instanceof DownloadUnavailable ||
+          error instanceof TrustUnavailable ||
+          error instanceof MissingProof)
       await finish(
         switched
           ? "Check the service log and run the latest installer."
@@ -202,6 +280,7 @@ export async function runUpdate() {
             ? error.message
             : "Could not install the update.",
         true,
+        retry,
       )
     } finally {
       if (stage && !switched && existsSync(stage)) rmSync(stage, { recursive: true, force: true })

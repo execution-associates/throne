@@ -194,6 +194,8 @@ export const Harness = Schema.Struct({
   id: Schema.Literals(["claude", "omp", "claude-sdk"]),
   label: Schema.String,
   effortLevels: Schema.Array(Schema.String),
+  modelEfforts: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+  modelNames: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   models: Schema.Array(Schema.String),
   aliases: Schema.Record(Schema.String, Schema.String),
   /** omp's model presets on that machine; none for another harness. */

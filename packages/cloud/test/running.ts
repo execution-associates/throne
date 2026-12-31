@@ -83,6 +83,7 @@ const configured = (site: string) =>
       bindings: [
         { name: "GUARDS", class_name: "Guard" },
         { name: "BROWSERS", class_name: "Browser" },
+        ...(given.TEST_QUEUE ? [{ name: "MODEL_QUEUE", class_name: "TestQueue" }] : []),
         ...(given.CONTAINERS
           ? [{ name: "BOXES", class_name: given.CONTAINERS === "stand" ? "StandBox" : "Box" }]
           : []),
@@ -107,6 +108,7 @@ const configured = (site: string) =>
     migrations: [
       { tag: "v1", new_sqlite_classes: ["Guard", "Browser"] },
       { tag: "v2", new_sqlite_classes: ["Box", "StandBox"] },
+      ...(given.TEST_QUEUE ? [{ tag: "v3", new_sqlite_classes: ["TestQueue"] }] : []),
     ],
   })
 /** Where the runtime tells of the isolate that the deployment's own Worker is in. */

@@ -3,13 +3,16 @@ export interface UpdateState {
   latest: string | null
   notes: string
   url: string
-  mode: "cloud" | "source" | "service" | "legacy" | "program" | "readonly"
+  mode: "cloud" | "source" | "service" | "legacy" | "program" | "readonly" | "unsupported"
   enabled: boolean
+  checks: boolean
+  unverified: string | null
   days: number[]
   time: string
   zone: string
   dismissed: string | null
   checkingError: string | null
+  verificationError: string | null
   checkedAt: number | null
   busy: boolean
   failed: boolean
@@ -24,11 +27,14 @@ export const cloudUpdates = (): UpdateState => ({
   url: "",
   mode: "cloud",
   enabled: false,
+  checks: false,
+  unverified: null,
   days: [0, 1, 2, 3, 4, 5, 6],
   time: "04:00",
   zone: "UTC",
   dismissed: null,
   checkingError: null,
+  verificationError: null,
   checkedAt: null,
   busy: false,
   failed: false,

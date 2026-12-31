@@ -50,7 +50,13 @@ granted to each caller.
     (`ui/src/domain/news.ts`), and `GET /api/offers` what it may offer (`ui/src/machines/machines.ts`,
     `offers`): no terminals here, but the tools agents need not ask about.
     The one way to an included model is `model.ts`, in the guard: the Worker's
-    `MODEL_URL`, `MODEL_KEY` and `MODELS` (`ModelSpec`, as JSON) say which there are, and `METER`, a
+    `MODELS` (`ModelSpec`, as JSON) lists the public `id`, optional display `name`, retired `aliases`,
+    `context`, `max_tokens` and supported `efforts`. `MODEL_URL` is the base URL and `MODEL_KEY`
+    the credential. `MODEL_API=chat-completions` sends streaming chat completions with a bearer token.
+    Without it the guard sends Messages with an API key. An empty effort leaves the
+    choice to the model. Stop aborts the request and cancels the stream. Generation may continue
+    upstream, so a cut answer counts what reached the guard. Cloud file and browser tools give the
+    agent a picture's path and metadata only. `METER`, a
     binding with `may` and `spent`, refuses and counts. Without `METER` none of them is asked. `may` answers in words, to
     which Throne adds that an account of the person's own goes on; or `{ closed: "…" }` where the whole
     machine may ask nothing, as when it is switched off: then nothing is added and nothing stands in.
@@ -71,15 +77,16 @@ granted to each caller.
     is told where to set one. What the deployment's own provider says of a mistake stays in the guard,
     which says it in Throne's words (`model.ts`), and so do its models' names, the ids of calls and why an
     answer stopped; what was kept before that is put right once (`agents/named.ts`).
-  - A provider's limit on requests at once is the key's, so all machines share it, and a machine knows of
-    no other. At it (429, 503, 529, or words such as "Concurrency limit reached" with any status) a call
-    is no answer and is told to `METER` as nothing used, and it is asked again (`agents/line.ts`): after
-    a pause that doubles, by chance a little longer or shorter, for ten minutes for an agent that the
-    person wrote to and thirty for all else. A machine asks six at a time, fewer while it is turned away,
-    and puts first what the person waits for, then agents that go on by themselves, then rules' questions
-    and the summing up of conversations. Between machines that order holds only by the length of the
-    pauses. A deployment needs a limit from its provider for as many as are at work at the same moment:
-    waiting keeps a machine awake, and is slow.
+  - An optional `MODEL_QUEUE` shares the pace of included models across machines. The guard asks
+    `getByName("included").wait` with a call id, machine id and whether a person is waiting for the
+    answer. Only a grant allows a hold. Stop cancels the ticket. A 429 releases the hold for zero,
+    tells the queue how long to pause and joins it again with a fresh id. After two minutes the
+    person can continue the conversation by writing again. Accounts of the person's own bypass it.
+
+    A machine also limits concurrent calls (`agents/line.ts`). It puts a person's questions first,
+    followed by background agents, then rules and summaries. Without a shared queue, busy calls
+    retry with increasing pauses for up to ten minutes for a person and thirty for background work.
+
   - `bots/bots.ts`: a bot is a lasting agent (`cloud_bots`) with throne's own records (`server/src/bots.ts`)
     and chat (`packages/chat`, its store, door and jobs). What reaches it is a row and an alarm, so an
     idle one costs nothing. It has a folder, `/files/bots/<name>`: `CLAUDE.md` is what it is told,
@@ -232,7 +239,7 @@ granted to each caller.
     | `PAGES`                       | the origin that has pages' frames and nothing else; without it they are on the site's                                                             | `https://throne-pages.example.workers.dev`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
     | `OWN_HOSTS`                   | other hosts of whoever runs it, `*.` for all under a name; what runs here is kept off them                                                        | `*.example.com`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
     | `OWN_PUBLIC`                  | pages of those that anybody reads, each a host and a path, `*` for all under it                                                                   | `example.com/,example.com/terms`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-    | `MODEL_URL`                   | the models' provider, without `/v1/messages`; none, no agents                                                                                     | `https://api.anthropic.com`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+    | `MODEL_URL`                   | the base address without `/v1`, for either model API                                                                                              | `https://api.anthropic.com`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
     | `MODEL_KEY`                   | secret: the key for it                                                                                                                            |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
     | `MODELS`                      | the first is the default; `price` is dollars for a million tokens                                                                                 | `[{"id":"a-model","context":200000,"max_tokens":8000,"price":{"input":1,"output":5,"cache_read":0.1,"cache_write":1.25}}]`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
     | `DECIDES`                     | which of `MODELS` judge what rules ask in words, with commas between, the next where one is busy or gone; none, only one of the person's own does | `a-model,another-model`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -331,6 +338,7 @@ granted to each caller.
     The guard hands what it asks to the page of Throne in that Chrome (`/ws/own-chrome`,
     `src/browser/own.ts`), the page to the extension (`ui/src/browser/own.ts`), and neither decides
     anything. What holds is the extension's own (`rules.ts`), looked at before each step:
+    - On a tab the agent opened, the toolbar button opens Chrome’s side panel. The signed-in Throne tab connects to `extension/bridge.ts` through a private extension port. `ui/src/browser/panel.ts` uses the chat’s transcript and streaming helpers there. Only display text and choices for that tab’s agent cross the port. Switching tabs clears drafts and chat. Locking or closing Throne leaves a way back. The extension stores no conversation and takes no pictures.
     - Only tabs of the group Throne, with a frame around the page while an agent is at it. Only sites of
       the person's list, each Read only or May act. Chrome itself lets it have no other: each site is
       asked for with Chrome's own question as it comes on the list, and given back as it goes. Chrome
@@ -2853,12 +2861,17 @@ server release. `throne update` installs it through the running server. The dail
 uses the public GitHub releases list with a fixed user agent. GitHub's Latest label is for
 the desktop apps. A failed check leaves the previous notes in Settings. Dismissal applies
 to one version. There is no Inbox or push notification.
+Turning off Check for new versions stops automatic updates and all update requests to
+GitHub, including manual checks. Opening Settings or Now reads only local state.
 
 The runner checks the schedule every minute. `kv.throne_release_updates` keeps the
 chosen weekdays (Sunday is zero), local clock, IANA zone, release information and pending
 attempt across restarts. Automatic updates start off. The default time is 04:00 in the
 machine's zone. `dueDay` in `claude-updates.ts` gives the three-hour window and the day
 it belongs to, even past midnight. Throne waits for herdr-core to report a quiet fleet.
+It also waits for queued and running jobs. Service jobs run continuously and are
+supervised, and parked workflows have no active step. Both may stay up. Throne
+checks again just before the switch. Network and deploy lock failures can be retried.
 A failed version waits for a manual retry. Only the owner can install or change the
 schedule. Linked browsers prove each change with a fresh passkey. On a shared machine
 use the paired browser, since guests' programs can reach the local HTTP listener too.
@@ -2871,7 +2884,7 @@ use that account. The worker takes the same nonblocking file lock as a deploy. I
 exchanges the whole install directory with a staged sibling in one filesystem operation.
 The command links still point into that directory. Throne and its model gateway restart
 under systemd. The tap and herdr-core continue. A program-only installation takes effect
-on the next start. Source deployments only report updates. The host updates cloud machines.
+on the next start and has no health check or automatic rollback. Source deployments only report updates. The host updates cloud machines.
 
 The release workflow checks out the full history. `scripts/compile-server.ts` records
 the last change to host deployment inputs and the last change affecting migrations.
@@ -2883,16 +2896,21 @@ installer. It refreshes the source checkout, then Alchemy reconciles the actual 
 The checkout and Alchemy state record the last full deploy. They are never edited by
 the updater. Add new host inputs to `hostInputs` alongside their deploy rules.
 
-Every download must match `checksums.txt`. Automatic updates also require a recent
-GitHub CLI (`gh attestation verify` with `--bundle`, `--source-ref`, `--cert-identity`
-and `--deny-self-hosted-runners`) on the worker's PATH. The release workflow signs the
-checksum manifest with GitHub Actions OIDC. The worker checks the supplied Sigstore
-bundle for this repository, workflow and exact tag. Missing tools or evidence stop
-an automatic update. A manual update trusts GitHub's release and its accompanying checksum.
+Every download must match `checksums.txt`. The separate signing job uses `id-token: write` and
+`attestations: write` to sign that manifest with GitHub Actions OIDC. The built-in
+`sigstore` verifier checks the GitHub issuer, exact repository, workflow and tag,
+GitHub-hosted runner, transparency log and signed SLSA subject digest. It starts
+with the library’s bundled TUF root and authenticates fresh metadata and the
+`trusted_root.json` target from `tuf-repo-cdn.sigstore.dev`. Settings checks this
+before enabling automatic updates. Neither a CLI nor a login is needed. If signing
+fails and no proof exists, the owner may confirm a second time or use
+`throne update --unverified`. An invalid proof always stops installation.
+Automatic installation always requires verification.
 
 The previous bundle stays beside the installation. A boot during a switch uses the
-saved worker and pending attempt. The worker waits up to 90 seconds for the expected
-version and `/healthz`. Chat and Throne apply numbered SQL steps in separate transactions
+saved worker and pending attempt. The worker waits for Postgres and systemd restarts
+it on failure. It then waits up to 90 seconds for the expected
+version, `/healthz` and the model gateway. Chat and Throne apply numbered SQL steps in separate transactions
 (`packages/chat/server/src/pg.ts`). A failed start may already have committed some of
 them. There are no down migrations, and DBOS also manages its own schema. Automatic
 rollback therefore requires matching migration history. If that history changed,

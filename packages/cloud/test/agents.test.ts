@@ -515,7 +515,7 @@ test("a job starts an agent, waits for it, and one that stops working starts a j
     code: `import { Effect } from "effect"
 import { Script, agent } from "throne"
 export default Script.make("hands", { run: Effect.fn(function* () {
-  const swept = yield* agent({ repo: "scratch", prompt: "sweep the deck", title: "Sweeper", model: "model-small" })
+  const swept = yield* agent({ repo: "scratch", prompt: "sweep the deck", title: "Sweeper", model: "former-small" })
   return { address: swept.address }
 }) })`,
   })
@@ -731,7 +731,9 @@ test("what needs a machine is refused in one plain sentence, and is not offered"
     {
       id: "claude-sdk",
       models: ["model-large", "model-small", "model-tiny"],
-      effortLevels: ["low", "high"],
+      effortLevels: ["off", "low", "high", "max"],
+      modelEfforts: { "model-large": ["off", "low", "high", "max"], "model-small": [] },
+      modelNames: { "model-large": "Large" },
     },
   ])
   expect((await ann.ask("GET", "/api/agents/defaults")).body).toMatchObject({

@@ -48,7 +48,7 @@ const chatTick = (terminal: Terminal): string => {
   return `throne.own-chrome:${remembered("throne-open-user") ?? ""}:${who}:${terminal.createdMs}`
 }
 /** And the setting that has it on for every message, which alone this browser remembers. */
-const alwaysTick = (terminal: Terminal) => `${chatTick(terminal)}:always`
+export const alwaysTick = (terminal: Terminal) => `${chatTick(terminal)}:always`
 const always = (model: AppModel, terminal: Terminal): boolean => {
   const key = alwaysTick(terminal)
   const off = model.chromeOff[key]

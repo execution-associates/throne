@@ -13,6 +13,7 @@ import {
 } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { createTarDecoder } from "modern-tar"
+import { verifyRelease } from "./update-provenance.ts"
 
 const repo = "execution-associates/throne"
 const releases = `https://github.com/${repo}/releases/download`
@@ -38,33 +39,6 @@ async function save(body: ReadableStream<Uint8Array>, path: string, limit: numbe
   } finally {
     await file.close()
   }
-}
-
-// The attested checksums bind each platform name to its archive digest. With
-// the bundle on disk gh needs no login, and supplies its own trusted roots.
-async function verify(checksums: string, tag: string) {
-  const gh = Bun.which("gh")
-  if (!gh) throw new Error("Automatic updates require a recent GitHub CLI (gh) on PATH.")
-  const child = Bun.spawn(
-    [
-      gh,
-      "attestation",
-      "verify",
-      checksums,
-      "--bundle",
-      `${checksums}.sigstore.json`,
-      "--repo",
-      repo,
-      "--source-ref",
-      `refs/tags/${tag}`,
-      "--cert-identity",
-      `https://github.com/${repo}/.github/workflows/release.yml@refs/tags/${tag}`,
-      "--deny-self-hosted-runners",
-    ],
-    { stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 60_000 },
-  )
-  if ((await child.exited) !== 0)
-    throw new Error("GitHub could not verify the release attestation.")
 }
 
 async function unpack(archive: string, root: string, stage: string, bundle: boolean) {
@@ -129,12 +103,16 @@ async function unpack(archive: string, root: string, stage: string, bundle: bool
   }
 }
 
+export class MissingProof extends Error {}
+export class DownloadUnavailable extends Error {}
+
 /** Stage a new executable, or a complete release in an existing empty directory. */
 export async function downloadUpdate(
   version: string,
   destination: string,
   automatic: boolean,
   bundle = false,
+  unverified = false,
 ): Promise<void> {
   if (!/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(version)) {
     throw new Error("Invalid update version.")
@@ -156,18 +134,37 @@ export async function downloadUpdate(
   const archive = `${root}.tar.gz`
   const temp = await mkdtemp(join(dirname(resolve(destination)), ".throne-download-"))
   async function download(name: string, limit: number) {
-    const res = await fetch(`${base}/${tag}/${name}`, { signal: AbortSignal.timeout(300_000) })
-    if (!res.ok || !res.body) throw new Error(`Could not download ${name} (HTTP ${res.status}).`)
-    return save(res.body, join(temp, name), limit)
+    let res: Response
+    try {
+      res = await fetch(`${base}/${tag}/${name}`, { signal: AbortSignal.timeout(180_000) })
+    } catch {
+      throw new DownloadUnavailable("Could not reach GitHub. Try again later.")
+    }
+    if (res.status === 404 && name === "checksums.txt.sigstore.json") {
+      if (!automatic && unverified) return undefined
+      throw new MissingProof("No proof was published for this release. Nothing was installed.")
+    }
+    if (!res.ok || !res.body)
+      throw new DownloadUnavailable(`Could not download ${name} (HTTP ${res.status}).`)
+    return save(res.body, join(temp, name), limit).catch((error: unknown) => {
+      if (
+        error instanceof TypeError ||
+        error instanceof DOMException ||
+        (error instanceof Error && "code" in error)
+      )
+        throw new DownloadUnavailable("The download was interrupted. Try again later.")
+      throw error
+    })
   }
   try {
     await download("checksums.txt", 64 * 1024)
     const checksums = join(temp, "checksums.txt")
-    if (automatic) {
-      await download("checksums.txt.sigstore.json", mib)
-      await verify(checksums, tag)
+    const manifest = Buffer.from(await Bun.file(checksums).arrayBuffer())
+    if (await download("checksums.txt.sigstore.json", mib)) {
+      await verifyRelease(manifest, await Bun.file(`${checksums}.sigstore.json`).text(), tag)
     }
-    const matches = (await Bun.file(checksums).text())
+    const matches = manifest
+      .toString("utf8")
       .split(/\r?\n/)
       .filter((line) => line.slice(64) === `  ${archive}`)
     const digest = matches[0]?.slice(0, 64)

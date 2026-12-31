@@ -37,6 +37,15 @@ export async function restartWithReleases(s: System) {
     const { current, mode } = await status()
     assert.equal(mode, "source")
     latest = current
+    assert.equal((await status()).checks, true)
+    await status({ action: "save", checks: false })
+    assert.equal((await status()).checks, false)
+    const before = requests
+    await assert.rejects(status({ action: "check" }), /400/)
+    await assert.rejects(status({ action: "update", version: "1.2.3" }), /400/)
+    assert.equal((await check()).code, 1)
+    assert.equal(requests, before)
+    await status({ action: "save", checks: true })
     const same = await check()
     assert.equal(same.code, 0, same.err)
     assert.match(same.out, /up to date/)

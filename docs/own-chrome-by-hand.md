@@ -25,6 +25,10 @@ Chrome may say at its start that extensions in developer mode are on. That is ex
 
 If you are given a newer folder later: put its files in place of the old ones, press the round arrow on Throne's card in `chrome://extensions`, and load Throne's tab again.
 
+## Chat beside a page
+
+When a cloud agent opens a tab, press **Show it with chat** in Throne or press **Throne’s button** on that tab. Send a message, answer a question or press **Stop** to interrupt the agent. Switch to another agent’s tab to follow that conversation. On an unrelated tab the panel should be empty. **Open Throne** takes you back. On a tab outside the group, the toolbar button opens the site controls. **Stop agents in this browser** ends browser access for every agent.
+
 ## The list
 
 "Ask your agent" means: in Throne press **+**, choose **New agent**, type the words and press **Create agent**. Unless a step says otherwise, go on in the same chat and use the same agent. If Throne asks "Allow …?" first, you have "Ask before acting" on in Settings › Agents: say yes each time.

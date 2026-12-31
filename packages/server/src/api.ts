@@ -2107,7 +2107,12 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         if (sdk && (args.machine ?? null) !== null) {
           throw new ActionError("an API-credits agent runs on this machine only")
         }
-        if (sdk && args.effort && !["low", "medium", "high", "max"].includes(args.effort)) {
+        if (
+          sdk &&
+          !deps.here &&
+          args.effort &&
+          !["low", "medium", "high", "max"].includes(args.effort)
+        ) {
           throw new ActionError("claude-sdk's effort: low, medium, high or max")
         }
         // Its key, resolved now and handed over in a file only it reads.
@@ -2819,6 +2824,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           }
         }
         if (
+          !deps.here &&
           typeof claudeEffort === "string" &&
           claudeEffort.trim() !== "" &&
           !claudeEffortLevels.includes(claudeEffort.trim())
