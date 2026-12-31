@@ -157,6 +157,7 @@ async function world(
   const bots = new Bots(db, core, () => clock, 5)
   return {
     bots,
+    core,
     db,
     stores,
     runs,
@@ -979,7 +980,7 @@ test("split bot folder checks distinguish access denial from a core outage", asy
     return
   }
   let calls = 0
-  const { bots, db, advance, runs, stores } = await world(
+  const { bots, core, db, advance, runs, stores } = await world(
     undefined,
     undefined,
     undefined,
@@ -999,6 +1000,9 @@ test("split bot folder checks distinguish access denial from a core outage", asy
   const stopped = await bots.get(spec.name)
   expect(stopped.held).toBe(true)
   expect(stopped.error).toContain(spec.folder)
+  const restarted = new Bots(db, core)
+  await restarted.tick()
+  expect(await restarted.get(spec.name)).toMatchObject({ held: true, error: stopped.error })
   advance(65000)
   await bots.tick()
   expect(calls).toBe(2)
@@ -1011,6 +1015,9 @@ test("split bot folder checks distinguish access denial from a core outage", asy
   await bots.setEnv(spec.name, "TOKEN", "replacement", true)
   await bots.start(spec.name)
   expect(stores.get(spec.name)?.get("TOKEN")?.value).toBe("replacement")
+  await bots.stop(spec.name)
+  expect(await new Bots(db, core).get(spec.name)).toMatchObject({ held: true, error: null })
+  await bots.start(spec.name)
   expect(await bots.get(spec.name)).toMatchObject({ held: false, error: null })
-  expect(runs).toHaveLength(1)
+  expect(runs).toHaveLength(2)
 }, 20000)

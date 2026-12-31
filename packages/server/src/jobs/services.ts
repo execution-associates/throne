@@ -162,9 +162,19 @@ export function openPorts(pgid: number, includeChildren = false): ReadonlyArray<
       } catch {}
     }
     return [...found]
-  } catch {
+  } catch (error) {
+    if (includeChildren) throw error
     return []
   }
+}
+
+export function needsPortCheck(
+  healthyAt: number | null,
+  portsAt: number | undefined,
+  now: number,
+  ready: boolean,
+) {
+  return (healthyAt === null && ready) || !portsAt || now - portsAt >= 60_000
 }
 
 /** A loopback port nothing listens on now. */
@@ -591,14 +601,20 @@ export class Services {
         }
       }
       if (one.script !== script || one.stopping) return
-      const inspectPorts = !agentMachine || now - (one.portsAt ?? 0) >= 60_000
-      if (inspectPorts) one.portsAt = now
-      const wide = !inspectPorts
-        ? []
-        : agentMachine
-          ? await jobWork("ports", script.proc.pid)
-          : openPorts(script.proc.pid)
-      if (one.script !== script || one.stopping) return
+      // A failed HTTP probe may precede bind. Inspect again on the first
+      // successful probe, even if the previous scan was only a moment ago.
+      let wide: ReadonlyArray<number> = []
+      if (!agentMachine) wide = openPorts(script.proc.pid)
+      else if (needsPortCheck(one.healthyAt, one.portsAt, now, bad === undefined)) {
+        try {
+          wide = await jobWork("ports", script.proc.pid)
+          if (one.script !== script || one.stopping) return
+          one.portsAt = Date.now()
+        } catch {
+          if (one.script !== script || one.stopping) return
+          bad = "could not check the service’s listening ports"
+        }
+      }
       if (wide.length > 0) {
         await this.giveUp(
           one,

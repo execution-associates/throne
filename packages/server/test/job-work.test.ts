@@ -2,7 +2,8 @@ import { expect, test } from "bun:test"
 import { buildRevision } from "../src/jobs/build.ts"
 import { checkCodeCap } from "../src/jobs/hook-check.ts"
 import { RevisionChecks } from "../src/jobs/runner.ts"
-import { workerBuild, workerCheck, workerText } from "../src/jobs/work.ts"
+import { needsPortCheck } from "../src/jobs/services.ts"
+import { waitForWorker, workerBuild, workerCheck, workerText } from "../src/jobs/work.ts"
 
 test("a revision shares a pending read, its answer and a miss until rebuilt", async () => {
   let reads = 0
@@ -88,4 +89,78 @@ test("a worker's webhook is bounded, checked and loaded in the server's isolate"
     wrap("é".repeat(checkCodeCap / 2)),
   ])
     await expect(workerCheck(code)).rejects.toThrow()
+})
+
+test("a check is read while a build goes, and a miss or a failure then is not for good", async () => {
+  let now = 0
+  let reads = 0
+  let building = true
+  const checks = new RevisionChecks(
+    async () => {
+      reads++
+      if (reads === 1) return undefined
+      if (reads === 2) throw new Error("worker timed out")
+      return "ready"
+    },
+    () => now,
+  )
+  const get = () => checks.get("r", () => building)
+  // Not there yet while it builds: asked again the next time.
+  expect(await get()).toBeUndefined()
+  building = false
+  expect(await get()).toBeUndefined()
+  expect(reads).toBe(2)
+  now += 1000
+  expect(await get()).toBeUndefined()
+  expect(reads).toBe(2)
+  now += 1000
+  expect(await get()).toBe("ready")
+  building = true
+  expect(await get()).toBe("ready")
+  expect(reads).toBe(3)
+})
+
+test("a service must pass a port scan when first ready, even after a recent failed HTTP probe", () => {
+  expect(needsPortCheck(null, 1000, 1500, false)).toBe(false)
+  expect(needsPortCheck(null, 1000, 1500, true)).toBe(true)
+  expect(needsPortCheck(1500, 1500, 2000, true)).toBe(false)
+  expect(needsPortCheck(1500, 1500, 61500, true)).toBe(true)
+})
+
+test("a stopped worker cannot hold a turn even when the launcher cannot signal it", async () => {
+  const proc = Bun.spawn(["/bin/sh", "-c", "kill -STOP $$"], { stdout: "pipe", stderr: "ignore" })
+  try {
+    let decoded = false
+    const blocked = Array.from({ length: 4 }, (_, i) =>
+      buildRevision.inTurn(() =>
+        waitForWorker(
+          {
+            exited: i === 0 ? proc.exited : Promise.resolve(0),
+            stdout: i === 0 ? proc.stdout : new ReadableStream<Uint8Array<ArrayBuffer>>(),
+            kill() {
+              throw new Error("unreachable")
+            },
+          },
+          100,
+          1024,
+          async () => {
+            decoded = true
+          },
+        ),
+      ),
+    )
+    const next = buildRevision.inTurn(async () => "started")
+    const results = await Promise.allSettled(blocked)
+    for (const result of results)
+      expect(result).toMatchObject({
+        status: "rejected",
+        reason: new Error("Job worker timed out"),
+      })
+    expect(await next).toBe("started")
+    expect(decoded).toBe(false)
+    expect(proc.exitCode).toBeNull()
+  } finally {
+    proc.kill("SIGKILL")
+    await proc.exited
+  }
 })

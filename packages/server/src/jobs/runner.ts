@@ -231,28 +231,51 @@ export const notStarted = "it did not start: "
 /** A revision folder identifies immutable code. Keep misses too, so a broken
  * revision cannot make each caller start another process. A rebuild replaces it. */
 export class RevisionChecks {
-  private readonly ready = new Map<string, string | undefined>()
+  private readonly ready = new Map<string, { code: string | undefined; retryAt?: number }>()
   private readonly pending = new Map<string, Promise<string | undefined>>()
-  constructor(private readonly read: (dir: string) => Promise<string | undefined>) {}
-  get(dir: string): Promise<string | undefined> {
-    if (this.ready.has(dir)) {
-      const code = this.ready.get(dir)
+  private reading = 0
+  private readonly queue: Array<() => void> = []
+  constructor(
+    private readonly read: (dir: string) => Promise<string | undefined>,
+    private readonly now = Date.now,
+  ) {}
+  /** Reads have turns of their own, never a build's: a stranger's call waits for no build. */
+  private async inTurn(dir: string): Promise<string | undefined> {
+    if (this.reading >= 8) await new Promise<void>((resolve) => this.queue.push(resolve))
+    else this.reading++
+    try {
+      return await this.read(dir)
+    } finally {
+      const next = this.queue.shift()
+      if (next) next()
+      else this.reading--
+    }
+  }
+  /** With `building`, a miss may only mean "not yet", and is not remembered. */
+  get(dir: string, building: () => boolean = () => false): Promise<string | undefined> {
+    const cached = this.ready.get(dir)
+    if (cached && (cached.retryAt === undefined || this.now() < cached.retryAt)) {
       this.ready.delete(dir)
-      this.ready.set(dir, code)
-      return Promise.resolve(code)
+      this.ready.set(dir, cached)
+      return Promise.resolve(cached.code)
     }
     const had = this.pending.get(dir)
     if (had) return had
-    const turn = this.read(dir)
-      .catch(() => undefined)
-      .then((code) => {
+    const busy = building()
+    const turn = this.inTurn(dir)
+      .then(
+        (code) => ({ code }),
+        () => ({ code: undefined, retryAt: this.now() + 2000 }),
+      )
+      .then((entry) => {
         if (this.pending.get(dir) === turn) {
           this.pending.delete(dir)
-          this.ready.set(dir, code)
+          if (entry.code === undefined && (busy || building())) return undefined
+          this.ready.set(dir, entry)
           // Up to 32 MiB of programs, without evicting a read still in flight.
           if (this.ready.size > 128) this.ready.delete(this.ready.keys().next().value!)
         }
-        return code
+        return entry.code
       })
     this.pending.set(dir, turn)
     return turn
@@ -645,8 +668,7 @@ export class JobRunner implements JobWorkService {
     if (job.spec.files?.[checkFile] === undefined) return undefined
     const dir = join(this.deps.root, job.id, `r${job.revision}`)
     if (!this.checks) return jobWork("checkOf", dir)
-    await this.building.get(dir)
-    return this.checks.get(dir)
+    return this.checks.get(dir, () => this.building.has(dir))
   }
   /** Builds the jobs whose check of who calls isn't there: an earlier throne made none, or the folder went. */
   async readyChecks(): Promise<void> {

@@ -38,7 +38,10 @@ export class BotError extends Error {
   }
 }
 
+// A failed folder check stops the bot independently of a timed alert hold.
+const folderStop = "bot-folder-stop:"
 interface Row {
+  folder_error?: string | null
   name: string
   folder: string
   machine: string | null
@@ -362,7 +365,12 @@ export class Bots {
 
   /** Every bot, by name. */
   async list(): Promise<ReadonlyArray<Bot>> {
-    const rows = await this.db.all<Row>("SELECT * FROM bots ORDER BY name")
+    const rows = agentMachine
+      ? await this.db.all<Row>(
+          "SELECT bots.*, kv.value AS folder_error FROM bots LEFT JOIN kv ON kv.key = ? || bots.name ORDER BY bots.name",
+          folderStop,
+        )
+      : await this.db.all<Row>("SELECT * FROM bots ORDER BY name")
     this.known = rows.map((row) => row.name)
     const health = await this.health()
     const codes = await claudeCodes(this.db)
@@ -377,7 +385,9 @@ export class Bots {
         held: row.held === 1,
         terminal: terminal?.address ?? null,
         status: terminal?.status ?? null,
-        error: terminal ? null : (this.errors.get(row.name) ?? null),
+        error: terminal
+          ? null
+          : (this.errors.get(row.name) ?? (row.held === 1 ? row.folder_error : null) ?? null),
         hold: holding(row, this.now())
           ? {
               until:
@@ -565,17 +575,26 @@ export class Bots {
     const row = await this.row(name)
     this.asked.set(name, this.now())
     if (session && /^[A-Za-z0-9_-]{1,128}$/.test(session)) this.resumeWith.set(name, session)
-    await this.db.run("UPDATE bots SET held = 1 WHERE name = ?", name)
+    await this.setHeld(name, 1)
     const terminal = this.terminalOf(name, row.machine, this.core.fleet())
     if (terminal) await this.core.kill(terminal.address)
     return this.start(name)
+  }
+
+  private async setHeld(name: string, held: number) {
+    const update = () => this.db.run("UPDATE bots SET held = ? WHERE name = ?", held, name)
+    if (!agentMachine) return update()
+    await this.db.tx(async () => {
+      await update()
+      await this.db.run("DELETE FROM kv WHERE key = ?", folderStop + name)
+    })
   }
 
   /** Starts a bot now and lets the supervisor keep it running again. */
   async start(name: string): Promise<string | null> {
     const row = await this.row(name)
     this.asked.set(name, this.now())
-    await this.db.run("UPDATE bots SET held = 0 WHERE name = ?", name)
+    await this.setHeld(name, 0)
     const inFlight = this.launching.get(name)
     if (inFlight) return inFlight
     this.attempts.delete(name)
@@ -599,7 +618,7 @@ export class Bots {
   /** Stops a bot and holds it: the supervisor leaves a held bot alone. */
   async stop(name: string): Promise<void> {
     const row = await this.row(name)
-    await this.db.run("UPDATE bots SET held = 1 WHERE name = ?", name)
+    await this.setHeld(name, 1)
     const terminal = this.terminalOf(name, row.machine, this.core.fleet())
     if (terminal) await this.core.kill(terminal.address)
   }
@@ -810,16 +829,22 @@ export class Bots {
     if (isAgentMachine(machine)) {
       if (!this.core.canEnter) throw new BotError("Could not check the bot’s folder.", 503)
       if (!(await this.core.canEnter(row.folder))) {
-        await this.db.run(
-          "UPDATE bots SET held = 1 WHERE name = ? AND folder = ? AND machine IS NOT DISTINCT FROM ?",
-          row.name,
-          row.folder,
-          row.machine,
-        )
-        throw new BotError(
-          `The agents user can’t enter ${row.folder}. Give it access or change the bot’s folder, then start the bot.`,
-          409,
-        )
+        const reason = `The agents user can’t enter ${row.folder}. Give it access or change the bot’s folder, then start the bot.`
+        await this.db.tx(async () => {
+          const stopped = await this.db.run(
+            "UPDATE bots SET held = 1 WHERE name = ? AND folder = ? AND machine IS NOT DISTINCT FROM ?",
+            row.name,
+            row.folder,
+            row.machine,
+          )
+          if (stopped.changes)
+            await this.db.run(
+              "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+              folderStop + row.name,
+              reason,
+            )
+        })
+        throw new BotError(reason, 409)
       }
     }
     await this.migrate(row, spec, pending)

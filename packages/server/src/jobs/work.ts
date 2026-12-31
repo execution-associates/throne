@@ -14,6 +14,7 @@ import {
   dropBuild,
   refreshSdk,
 } from "./build.ts"
+import { join } from "node:path"
 import { mkdirSync, rmSync, statSync } from "node:fs"
 
 const operations = {
@@ -55,13 +56,11 @@ export async function jobWork<K extends keyof typeof operations>(
       stdin: new Response(JSON.stringify({ key, args })),
       stdout: "pipe",
       stderr: "ignore",
-      ...(key === "checkOf" ? { timeout: 10_000 } : {}),
     })
-    try {
-      const [code, text] = await Promise.all([
-        proc.exited,
-        workerText(proc.stdout, key === "buildRevision" ? 8 * MiB : MiB),
-      ])
+    // A build has four steps of up to three minutes each (build.ts).
+    const ms =
+      key === "buildRevision" ? 780_000 : key === "checkOf" || key === "ports" ? 10_000 : 30_000
+    return waitForWorker(proc, ms, key === "buildRevision" ? 8 * MiB : MiB, async (code, text) => {
       if (code !== 0) throw new Error(`Could not ${key} as the work user`)
       const { result } = JSON.parse(text)
       if (key === "buildRevision")
@@ -69,21 +68,68 @@ export async function jobWork<K extends keyof typeof operations>(
           result,
           (args[1] as Parameters<typeof buildRevision>[1]).pipeline === true,
         )
-      if (key === "checkOf" && result !== undefined) return workerCheck(result)
+      if (key === "checkOf") return result === null ? undefined : workerCheck(result)
+      if (
+        key === "ports" &&
+        (!Array.isArray(result) ||
+          !result.every((port) => Number.isInteger(port) && port > 0 && port <= 65535))
+      )
+        throw new Error("Invalid service ports from the work user")
       return result
-    } catch (error) {
-      proc.kill()
-      await proc.exited
-      throw error
-    }
+    })
   }
   return key === "buildRevision" ? buildRevision.inTurn(run) : run()
+}
+
+// The launcher may be unable to signal its child, or a descendant may keep
+// stdout open after it exits. Neither cleanup nor EOF can hold a build turn.
+export async function waitForWorker<T>(
+  proc: Pick<Bun.Subprocess<"ignore", "pipe", "ignore">, "stdout" | "exited" | "kill">,
+  ms: number,
+  limit: number,
+  decode: (code: number, text: string) => Promise<T>,
+): Promise<T> {
+  const reader = proc.stdout.getReader()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let expired = false
+  try {
+    return await Promise.race([
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          expired = true
+          reject(new Error("Job worker timed out"))
+        }, ms)
+      }),
+      Promise.all([proc.exited, readWorker(reader, limit)]).then(([code, text]) => {
+        // Cancelling the pipe can resolve a pending read with partial output.
+        if (expired) throw new Error("Job worker timed out")
+        return decode(code, text)
+      }),
+    ])
+  } catch (error) {
+    // sudo passes SIGTERM on to the worker; SIGKILL, later, only ends sudo.
+    const kill = (signal: "SIGTERM" | "SIGKILL") => {
+      try {
+        proc.kill(signal)
+      } catch {
+        /* The launcher may already be gone. */
+      }
+    }
+    kill("SIGTERM")
+    setTimeout(() => kill("SIGKILL"), 2000).unref()
+    void reader.cancel().catch(() => {})
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 const MiB = 1024 * 1024
 /** Bound the pipe before parsing anything the work account sends. */
 export async function workerText(stream: ReadableStream<Uint8Array>, limit: number) {
-  const reader = stream.getReader()
+  return readWorker(stream.getReader(), limit)
+}
+async function readWorker(reader: ReadableStreamDefaultReader<Uint8Array>, limit: number) {
   const chunks: Uint8Array[] = []
   let bytes = 0
   for (;;) {
@@ -221,5 +267,13 @@ export async function runJobWork() {
   }
   if (!Object.hasOwn(operations, key)) throw new Error("Unknown job operation")
   const result = await Reflect.apply(operations[key], undefined, args)
+  // existsSync also returns false on permission errors. Only a confirmed
+  // missing check may be remembered for the life of the revision.
+  if (key === "checkOf" && result === undefined) {
+    if (statSync(join(args[0] as string, ".webhook.json"), { throwIfNoEntry: false }))
+      throw new Error("Could not read webhook.ts")
+    await Bun.write(Bun.stdout, JSON.stringify({ result: null }))
+    return
+  }
   await Bun.write(Bun.stdout, JSON.stringify({ result }))
 }
