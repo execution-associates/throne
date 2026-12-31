@@ -301,6 +301,8 @@ export const AppModel = Schema.Struct({
   recordingShortcut: Schema.NullOr(Schema.String),
   /** The rail's and the Agents page's agents: most urgent first, or by project. Kept by throne. */
   agentOrder: Schema.Literals(["priority", "grouped"]),
+  /** The sidebar's sections in the person's order, as kept; sectionOrderOf fills it out. */
+  sectionOrder: Schema.Array(Schema.String),
   /** Each bot's picture's revision, bumped when it is set or removed here. */
   pictureRev: Schema.Record(Schema.String, Schema.Number),
   /** A session's claude.ai page, by terminal address, when its remote control is on; null when off. */

@@ -28,12 +28,21 @@ const glyphs: Readonly<Record<string, IconName>> = {
   Ticket: "chat-ticket",
 }
 
-export const chatMark = <M>(h: Html.H<M>, chat: Pick<Chat, "icon" | "color" | "archived">) =>
+/** The main Duet channel: Claude itself. */
+export const isClaude = (chat: Pick<Chat, "kind" | "name">) =>
+  chat.kind === "duet" && chat.name === "Claude"
+
+export const chatMark = <M>(
+  h: Html.H<M>,
+  chat: Pick<Chat, "icon" | "color" | "archived" | "kind" | "name">,
+) =>
   h.span
     .class("claude-mark grid place-items-center [&_svg]:size-3.5")
-    .attr("data-tint", chat.archived ? undefined : chat.color || undefined)
+    .attr("data-tint", chat.archived || isClaude(chat) ? undefined : chat.color || undefined)
     .attr("aria-hidden", "true")
-    .children(Icon(h, glyphs[chat.icon.replace(/^Aibo2_/, "")] ?? "chat"))
+    .children(
+      Icon(h, isClaude(chat) ? "claude" : (glyphs[chat.icon.replace(/^Aibo2_/, "")] ?? "chat")),
+    )
 
 /** The dot of one with something unread. */
 export const unreadDot = <M>(h: Html.H<M>) =>

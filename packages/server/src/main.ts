@@ -68,6 +68,7 @@ import {
 import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
 import { ReplyInbox } from "./replies.ts"
 import { claudeChatRoute, claudeChats } from "./claude-chats.ts"
+import { Pins } from "./pins.ts"
 import { duetActions } from "./duet.ts"
 import { voiceActions } from "./voice.ts"
 import { throneActions, trustFolder, trustMessage, type ApiDeps, type OmpCatalogs } from "./api.ts"
@@ -3068,7 +3069,10 @@ function routesFor(role: Role) {
             ((local || proved === true) &&
               (request.method === "GET" || (hand === true && mayChangeAccess()))))
         return theirs
-          ? claudeChatRoute(toChats, request, url)
+          ? claudeChatRoute(toChats, request, url, async (key, pinned) => {
+              await new Pins(store).set(key, pinned)
+              fleet.refresh()
+            })
           : json({ error: "Claude chats are the machine owner's own." }, 403)
       }),
     ),

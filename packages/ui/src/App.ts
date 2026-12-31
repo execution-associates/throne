@@ -1,3 +1,4 @@
+import { type SectionKey, sectionDragKey, sectionOrderOf } from "./domain/pinOrder.ts"
 import { chatInput, isSessionCommand } from "./agent/Chat.ts"
 import {
   comboOf,
@@ -363,6 +364,7 @@ import {
   rowRoute,
   connectionsRoute,
   askRoute,
+  claudeRoute,
   chatLinkOf,
   href,
   oldLinkOf,
@@ -377,7 +379,13 @@ import {
 } from "./settings/rows.ts"
 import { ConnectionsView } from "./connections/Connections.ts"
 import { watchApps } from "./connections/watch.ts"
-import { libraryPinRoute, pinnedRows, UnpinLibrary, watchLibraryPins } from "./docs/pinned.ts"
+import {
+  chatPin,
+  libraryPinRoute,
+  pinnedRows,
+  UnpinLibrary,
+  watchLibraryPins,
+} from "./docs/pinned.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
 import { endPeek, leavePeek, peekEnding, peekOpen, turnPeek } from "./domain/peek.ts"
@@ -396,7 +404,15 @@ import { ParkedView, parkedAddress, parkedByAgentId, parkedTerminal } from "./ag
 import { AgentsList, BotsList } from "./shell/Lists.ts"
 import { RowMenu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
-import { doneAskRoute, pinLink, doneSection, Rail, RailStrip, TabBar } from "./shell/Rail.ts"
+import {
+  doneAskRoute,
+  pinLink,
+  sectionHeadRef,
+  doneSection,
+  Rail,
+  RailStrip,
+  TabBar,
+} from "./shell/Rail.ts"
 import { dragThreshold, dropOf, movedBy } from "./domain/pinOrder.ts"
 import { UsageFooter, UsageStrip } from "./shell/Usage.ts"
 import { Inbox } from "./shell/Inbox.ts"
@@ -1129,6 +1145,27 @@ const menuItemsOf = (
       ],
     }
   }
+  if (kind === "chat") {
+    const chat = model.claudeChats.find((one) => one.id === id)
+    if (!chat) return { label: id, items: [] }
+    return {
+      label: chat.name,
+      items: [
+        { id: "open", label: "Open", danger: false },
+        model.pins.includes(chatPin(chat.id))
+          ? { id: "unpin", label: "Unpin", danger: false }
+          : { id: "pin", label: "Pin", danger: false },
+      ],
+    }
+  }
+  if (kind === "section")
+    return {
+      label: "Section",
+      items: [
+        { id: "up", label: "Move up", danger: false },
+        { id: "down", label: "Move down", danger: false },
+      ],
+    }
   if (kind === "theme") {
     const theme = allThemes(model).find((one) => one.id === id)
     if (!theme) return { label: "Theme", items: [] }
@@ -1486,6 +1523,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   helpQuery: "",
   recordingShortcut: null,
   agentOrder: "priority",
+  sectionOrder: [],
   uiStateRead: false,
   remote: {},
   sdkLive: {},
@@ -1816,6 +1854,16 @@ export const App = Html.component({
         ? $.set(base)
         : $.set({ ...base, renaming: { id: `machine:${id}`, draft: name } })
     }
+    /** The sidebar's sections in a new order, on screen at once and kept for every device. */
+    const orderSections = (base: AppModel, order: ReadonlyArray<string>) =>
+      $.set({ ...base, sectionOrder: order }).run(
+        SaveUiState.make({ sectionOrder: order.map((one) => one.replace("section:", "")) }),
+      )
+    /** What a drag moves among: the pins on screen, or the sections. */
+    const draggedAmong = (name: string) =>
+      name.startsWith("section:")
+        ? sectionOrderOf(model.sectionOrder).map(sectionDragKey)
+        : shownPins()
     /** The pins on screen, and how a new order of them is kept: the page's, where there are several machines. */
     const shownPins = () => {
       return pinnedRows(together(model)).map((one) => one.key)
@@ -2976,6 +3024,18 @@ export const App = Html.component({
             })
           return $.set({ ...model, menu: null })
         }
+        if (kind === "section") {
+          const order = [...sectionOrderOf(model.sectionOrder)]
+          const at = order.indexOf(id as SectionKey)
+          const to = at + (message.id === "up" ? -1 : 1)
+          if (at < 0 || to < 0 || to >= order.length) return $.set({ ...model, menu: null })
+          order.splice(to, 0, ...order.splice(at, 1))
+          return orderSections({ ...model, menu: null }, order)
+        }
+        if (kind === "chat")
+          return message.id === "open"
+            ? $.set({ ...model, menu: null }).run(go(claudeRoute(id)))
+            : pin(chatPin(id), message.id === "pin")
         if (kind === "library") {
           const chosen = model.libraryPins.find((one) => libraryPinKey(one) === id)
           if (chosen === undefined) return $.set(model)
@@ -3849,9 +3909,13 @@ export const App = Html.component({
           empty &&
           (kept === "grouped" || kept === "priority")
         ) {
-          return $.set({ ...model, panes, uiStateRead: true, agentOrder: kept }).run(
-            SaveUiState.make({ agentOrder: kept }),
-          )
+          return $.set({
+            ...model,
+            panes,
+            uiStateRead: true,
+            sectionOrder: message.sectionOrder ?? model.sectionOrder,
+            agentOrder: kept,
+          }).run(SaveUiState.make({ agentOrder: kept }))
         }
         // throne's views, but a switch made here and not yet kept stays as it was made.
         const saving = Object.fromEntries(
@@ -3869,6 +3933,7 @@ export const App = Html.component({
         const read: AppModel = {
           ...model,
           uiStateRead: true,
+          sectionOrder: message.sectionOrder ?? model.sectionOrder,
           minimizedAsks: { ...message.minimizedAsks, ...minimizing },
           folded: pressed ? { ...message.folded, ...pressed.folded } : message.folded,
           agentOrder: (pressed && pressed.order) || (message.agentOrder ?? "priority"),
@@ -5351,7 +5416,7 @@ export const App = Html.component({
 
       // The pins' order: a drag on a pinned row, or Alt+↑/↓ on it.
       case "PressedPinRow": {
-        const shown = shownPins()
+        const shown = draggedAmong(message.key)
         if (!shown.includes(message.key)) return model
         return $.set({
           ...model,
@@ -5374,7 +5439,9 @@ export const App = Html.component({
                     height: rect.value.height,
                   })
                 : Component.noop
-            return HtmlCommand.measure(pinLink.at(key), measured)
+            return key.startsWith("section:")
+              ? HtmlCommand.measure(sectionHeadRef.at(key), measured)
+              : HtmlCommand.measure(pinLink.at(key), measured)
           }),
         )
       }
@@ -5397,10 +5464,15 @@ export const App = Html.component({
         const drag = model.pinDrag
         if (drag === null) return model
         // The order of the pins on screen; any pin of something not there keeps its place after.
-        const drop = drag.active ? dropOf(shownPins(), drag) : null
+        const drop = drag.active ? dropOf(draggedAmong(drag.name), drag) : null
         return drop === null
           ? $.set({ ...model, pinDrag: null })
-          : orderPins({ ...model, pinDrag: null }, drop.order)
+          : drag.name.startsWith("section:")
+            ? orderSections(
+                { ...model, pinDrag: null },
+                drop.order.map((one) => one.replace("section:", "")),
+              )
+            : orderPins({ ...model, pinDrag: null }, drop.order)
       }
       case "CancelledPinDrag":
         return model.pinDrag === null ? model : $.set({ ...model, pinDrag: null })

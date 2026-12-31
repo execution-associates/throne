@@ -156,7 +156,7 @@ export const pinActions = (deps: {
         pinned: S.Boolean,
       }),
       run: async ({ terminal: address, pinned }) => {
-        if (botOfPin(address) !== undefined || isLibraryPin(address))
+        if (botOfPin(address) !== undefined || isLibraryPin(address) || address.startsWith("chat:"))
           throw new ActionError("no such terminal", 404)
         if (pinned && !deps.live(address)) throw new ActionError("no such terminal", 404)
         return { pins: await deps.pins.set(address, pinned, goneOf(await deps.library())) }

@@ -1,3 +1,4 @@
+import { offers } from "../machines/machines.ts"
 import { Icon } from "../icons.ts"
 import type { Html } from "effect/ui/html"
 import { machineOf, ownAgents } from "../domain/fleet.ts"
@@ -69,9 +70,13 @@ const Section = (
     case "appearance":
       return Appearance(h, model, open)
     case "agents":
-      return hasRow("agents", "allowed-tools")
-        ? SettingList(h, AllowedToolsPanel(h, { props: { open }, onEmit }), Agents(h, model, open))
-        : Agents(h, model, open)
+      return SettingList(
+        h,
+        hasRow("agents", "allowed-tools") && AllowedToolsPanel(h, { props: { open }, onEmit }),
+        Agents(h, model, open),
+        offers("GET claude-chats") &&
+          ServerPanel(h, { props: { open, parts: ["claude"] }, onEmit }),
+      )
     case "models":
       return SettingList(
         h,

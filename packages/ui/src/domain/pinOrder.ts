@@ -51,3 +51,20 @@ export const dropOf = (
     ? { order, at: others[slot] as string, side: "before" }
     : { order, at: others[others.length - 1] as string, side: "after" }
 }
+
+/** The sidebar's sections that the person can put in their own order, by key. */
+export const sectionKeys = ["claude", "agents", "bots", "terminals"] as const
+export type SectionKey = (typeof sectionKeys)[number]
+
+/** All of them in the person's order: what they kept first, then any it does not name. */
+export const sectionOrderOf = (kept: ReadonlyArray<string>): ReadonlyArray<SectionKey> => [
+  ...new Set([
+    ...kept.filter((one): one is SectionKey =>
+      (sectionKeys as ReadonlyArray<string>).includes(one),
+    ),
+    ...sectionKeys,
+  ]),
+]
+
+/** A section's key among what is dragged, which pinned rows share. */
+export const sectionDragKey = (key: SectionKey): string => `section:${key}`

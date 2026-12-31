@@ -624,6 +624,18 @@ async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
     body: JSON.stringify({ text: "me too" }),
   })
   assert.equal(bare.status, 403)
+  // Pinned to the sidebar with the rest, and turned off in Settings altogether.
+  const pin = await fetch(`${at}/chan_doors/pin`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: s.base },
+    body: JSON.stringify({ pinned: true }),
+  })
+  assert.equal(pin.status, 200)
+  assert.ok((await s.tool<{ pins: string[] }>("list_pins")).pins.includes("chat:chan_doors"))
+  await s.tool("set_server_settings", { settings: { THRONE_CLAUDE_CHATS: "0" } })
+  assert.deepEqual(await read<unknown>(""), { chats: [] })
+  assert.equal((await fetch(`${at}/chan_doors`)).status, 403)
+  await s.tool("set_server_settings", { settings: { THRONE_CLAUDE_CHATS: "1" } })
   await assert.rejects(s.tool("post_claude_chat", { chat: "chan_doors", text: "me too" }))
   assert.equal(posted.length, 2)
 }

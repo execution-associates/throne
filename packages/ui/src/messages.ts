@@ -212,6 +212,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   LoadedUiState: {
     folded: Schema.Record(Schema.String, Schema.Boolean),
     agentOrder: Schema.NullOr(Schema.Literals(["priority", "grouped"])),
+    sectionOrder: Schema.optionalKey(Schema.Array(Schema.String)),
     railFolded: Schema.optionalKey(Schema.Boolean),
     /** Each agent's Chat or Terminal as throne keeps it, by agent id. */
     agentView: Schema.optionalKey(

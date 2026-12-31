@@ -460,6 +460,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     for (const address of arriving)
       if (now.terminals.some((one) => one.address === address)) arriving.delete(address)
     return (key) => {
+      // One of Claude's chats is nothing of a machine's: it stays.
+      if (key.startsWith("chat:")) return false
       const bot = botOfPin(key)
       if (bot !== undefined) return !names.has(bot)
       return now.connected && seenMachines.has(machine(key)) && !kept.has(key) && !arriving.has(key)

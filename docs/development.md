@@ -1610,7 +1610,10 @@ no agent has them as a tool, and a post is taken only from the person's own page
 terminal, carrying a token, or an Access service token). That stops an agent by accident, not one set on it: on
 this machine an agent runs as the person, can forge a page's headers, and has the same Claude login. Beside an open chat are a
 project’s threads or a Duet channel’s tasks with their steps, read again every 15 seconds. Cards and questions
-waiting on the person link to claude.ai to be answered.
+waiting on the person link to claude.ai to be answered. In the sidebar they are under Claude, as Duet and
+Projects; one can be pinned (`chat:<id>` among the pins). The sidebar’s sections are dragged by their grips into
+the person’s order (`sectionOrder` in the UI’s state). Settings › Agents › Claude chats turns all of it off
+(`THRONE_CLAUDE_CHATS`).
 
 A job's binding (`settings.hooks`, `{"ORDERS": "shop-orders"}`) names a webhook, kept by its id, so either may
 be renamed. `create_job` and `update_job` refuse one that is not there, or make it when given as `{name, to}`.

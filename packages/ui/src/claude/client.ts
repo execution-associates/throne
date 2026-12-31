@@ -67,6 +67,9 @@ const Page = Schema.Struct({ messages: Schema.Array(Said), before: Schema.String
 const at = (...parts: ReadonlyArray<string>) =>
   ["/api/claude-chats", ...parts.filter(Boolean).map(encodeURIComponent)].join("/")
 
+export const pinChat = (chat: string, pinned: boolean) =>
+  send(() => undefined)("POST", at(chat, "pin"), { pinned })
+
 export const readChats = () => send(Schema.decodeUnknownSync(Chats))("GET", at())
 /** A chat's messages, or one thread's; `before` asks for the ones before those read. */
 export const readMessages = (chat: string, thread: string, before = "") => {

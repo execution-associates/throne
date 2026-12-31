@@ -1,5 +1,6 @@
+import { type SectionKey, sectionDragKey, sectionKeys, sectionOrderOf } from "../domain/pinOrder.ts"
 import type { Chat } from "../claude/client.ts"
-import { chatMark, unreadDot } from "../claude/mark.ts"
+import { chatMark, isClaude, unreadDot } from "../claude/mark.ts"
 import { needsAnswer, waitReason } from "../jobs/spec.ts"
 import { GroupName, Kicker } from "../ui/Kicker.ts"
 import { ariaKeys, keyLabel, withKey, withKeyInBrackets } from "../domain/shortcuts.ts"
@@ -64,7 +65,13 @@ import { StripMenu } from "./StripMenu.ts"
 import { offers } from "../machines/machines.ts"
 import { hasConnections } from "../settings/rows.ts"
 import { type LibraryPin, libraryPinKey } from "../docs/client.ts"
-import { libraryPinHere, libraryPinRoute, pinnedRows, type PinnedRow } from "../docs/pinned.ts"
+import {
+  chatPin,
+  libraryPinHere,
+  libraryPinRoute,
+  pinnedRows,
+  type PinnedRow,
+} from "../docs/pinned.ts"
 import { Badge } from "../ui/Badge.ts"
 import { Tip } from "../ui/Tip.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
@@ -514,6 +521,8 @@ export const doneSection = Html.ref("Rail.doneSection", "section")
 
 /** A pinned row's link, by its pin key: focus follows it as it moves, and a drag measures it. */
 export const pinLink = Html.ref("Rail.pinLink", "a")
+/** A movable section's head, measured as its drag begins. */
+export const sectionHeadRef = Html.ref("Rail.sectionHead", "div")
 
 /** What a row in Pinned carries to move there: its grip, its keys and how a drag shows it. */
 interface PinRow {
@@ -710,11 +719,13 @@ export const PinnedRows = (h: Html.H<AppMessage>, model: AppModel, place: Place)
     h,
     { hook: "rows", label: "Pinned" },
     ...items.flatMap((one) =>
-      one.kind === "library"
-        ? LibraryPinRow(h, model, one.pin, place, pinOf(one.key))
-        : one.kind === "bot"
-          ? BotRow(h, model, one.bot, place, "rail", pinOf(one.key))
-          : AgentRow(h, model, one.terminal, place, "rail", true, pinOf(one.key)),
+      one.kind === "chat"
+        ? ChatRow(h, model, one.chat, place, pinOf(one.key))
+        : one.kind === "library"
+          ? LibraryPinRow(h, model, one.pin, place, pinOf(one.key))
+          : one.kind === "bot"
+            ? BotRow(h, model, one.bot, place, "rail", pinOf(one.key))
+            : AgentRow(h, model, one.terminal, place, "rail", true, pinOf(one.key)),
     ),
   ).on("pointermove", ({ y }) => (drag !== null ? AppMessage.MovedPinDrag({ y }) : undefined))
 }
@@ -850,26 +861,50 @@ const SectionHead = (
   extra?: View.Input<AppMessage, never>,
 ) => {
   const open = model.folded[section] !== true
-  return h.div.class("rail-head flex h-8 items-center gap-2 pr-2").children(
-    h.button
-      .class(
-        "rail-fold flex h-control min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-control pl-2 text-muted hover:text-strong focus-visible:-outline-offset-2",
-      )
-      .attr("type", "button")
-      .attr("aria-expanded", open ? "true" : "false")
-      .on("click", AppMessage.ToggledRailSection({ section }))
-      .children(
-        h.span
-          .class(
-            "caret grid w-gutter flex-none scale-75 place-items-center transition-transform",
-            open && "caret-open rotate-90",
-          )
-          .attr("aria-hidden", "true")
-          .children(Icon(h, "chevron")),
-        Kicker(h, label, count, "rail-head-label"),
-      ),
-    extra ?? false,
-  )
+  // One the person can move is dragged by its grip, or moved from its menu.
+  const key = (sectionKeys as ReadonlyArray<string>).includes(section)
+    ? sectionDragKey(section as SectionKey)
+    : undefined
+  const drag = model.pinDrag
+  const drop =
+    key !== undefined && drag?.active === true && drag.name.startsWith("section:")
+      ? dropOf(sectionOrderOf(model.sectionOrder).map(sectionDragKey), drag)
+      : null
+  const head = h.div
+    .class(
+      "rail-head group/row flex h-8 items-center gap-2 pr-2",
+      drag?.active === true && drag.name === key && "opacity-50",
+      drop?.at === key && drop?.side === "before" && "border-t-2 border-accent",
+      drop?.at === key && drop?.side === "after" && "border-b-2 border-accent",
+    )
+    .children(
+      h.button
+        .class(
+          "rail-fold flex h-control min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-control pl-2 text-muted hover:text-strong focus-visible:-outline-offset-2",
+        )
+        .attr("type", "button")
+        .attr("aria-expanded", open ? "true" : "false")
+        .on("click", AppMessage.ToggledRailSection({ section }))
+        .children(
+          h.span
+            .class(
+              "caret grid w-gutter flex-none scale-75 place-items-center transition-transform",
+              open && "caret-open rotate-90",
+            )
+            .attr("aria-hidden", "true")
+            .children(Icon(h, "chevron")),
+          Kicker(h, label, count, "rail-head-label"),
+        ),
+      extra ?? false,
+      key !== undefined && Grip(h, key),
+    )
+  return key === undefined
+    ? head
+    : head
+        .ref(sectionHeadRef.at(key))
+        .on("contextmenu", ({ x, y }) => AppMessage.OpenedMenu({ target: key, x, y }), {
+          preventDefault: true,
+        })
 }
 
 /** The rail's toggle, 28px. */
@@ -1113,30 +1148,100 @@ const ArchivedChats = (
           .attr("aria-hidden", "true")
           .children(Icon(h, "chevron", { small: true })),
       ),
-    open && ChatRows(h, chats, place),
+    open && ChatRows(h, model, chats, place),
   )
 }
 
-/** The Duet channels, or the Claude projects: each with its own mark, and a dot when unread. */
-const ChatRows = (h: Html.H<AppMessage>, chats: ReadonlyArray<Chat>, place: Place) =>
+/** Duet's channels or Claude's projects, under Claude: a fold of their own, the pinned gone up. */
+const ClaudeGroup = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  place: Place,
+  name: "Duet" | "Projects",
+  kind: Chat["kind"],
+) => {
+  const chats = model.claudeChats.filter(
+    (one) => one.kind === kind && !model.pins.includes(chatPin(one.id)),
+  )
+  if (chats.length === 0) return false
+  const section = name.toLowerCase()
+  const open = model.folded[section] !== true
+  const live = chats.filter((one) => !one.archived)
+  return h.div.class("claude-group-rail flex flex-col").children(
+    h.button
+      .class(
+        "claude-subhead mx-row flex min-h-row cursor-pointer items-center gap-2 rounded-control pl-4 text-12 text-muted hover:text-strong",
+      )
+      .attr("type", "button")
+      .attr("aria-expanded", open ? "true" : "false")
+      .on("click", AppMessage.ToggledRailSection({ section }))
+      .children(
+        `${name} ${live.length}`,
+        h.span
+          .class("grid place-items-center transition-transform", open && "rotate-90")
+          .attr("aria-hidden", "true")
+          .children(Icon(h, "chevron", { small: true })),
+      ),
+    open && ChatRows(h, model, live, place),
+    open &&
+      ArchivedChats(
+        h,
+        model,
+        `${section}-archived`,
+        chats.filter((one) => one.archived),
+        place,
+      ),
+  )
+}
+
+/** One chat's row; in Pinned it says whether it is a channel or a project. */
+const ChatRow = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  chat: Chat,
+  place: Place,
+  pin?: PinRow,
+) => {
+  const here = place.kind === "claude" && place.chat === chat.id
+  const target = `chat:${chat.id}`
+  const title = pin && isClaude(chat) ? "Claude Duet" : chat.name
+  const row = Row(h, {
+    key: chat.id,
+    href: href(claudeRoute(chat.id)),
+    mark: chatMark(h, chat),
+    title: h.span.class("flex min-w-0 items-center gap-2").children(
+      h.span.class("min-w-0 truncate-1").children(title),
+      pin &&
+        h.span
+          .class("claude-kind flex-none text-11 text-muted")
+          .attr("role", "img")
+          .attr("title", chat.kind === "duet" ? "Duet channel" : "Claude project")
+          .attr("aria-label", chat.kind === "duet" ? "Duet channel" : "Claude project")
+          .children(chat.kind === "duet" ? "#" : Icon(h, "folder", { small: true })),
+    ),
+    titleText: title,
+    titleTone: chat.unread ? "strong" : chat.archived ? "muted" : "ink",
+    meta: chat.unread ? unreadDot(h) : undefined,
+    actions: [More(h, title, target)],
+    gutter: pin ? { fold: pin.grip } : true,
+    here,
+    hook: cx("row-claude", here && "row-here", pin && "row-pinned"),
+    context: contextOf(target),
+    ...(pin ? { movable: pin.movable } : {}),
+  })
+  return pin ? row.on("pointerdown", pin.press) : row
+}
+
+const ChatRows = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  chats: ReadonlyArray<Chat>,
+  place: Place,
+) =>
   List(
     h,
     { hook: "rows", label: "Claude chats" },
-    ...chats.map((chat) => {
-      const here = place.kind === "claude" && place.chat === chat.id
-      return Row(h, {
-        key: chat.id,
-        href: href(claudeRoute(chat.id)),
-        mark: chatMark(h, chat),
-        title: chat.name,
-        titleText: chat.name,
-        titleTone: chat.unread ? "strong" : chat.archived ? "muted" : "ink",
-        meta: chat.unread ? unreadDot(h) : undefined,
-        gutter: true,
-        here,
-        hook: cx("row-claude", here && "row-here"),
-      })
-    }),
+    ...chats.map((chat) => ChatRow(h, model, chat, place)),
   )
 
 /** What is pinned, the agents, the bots and the terminals: of every machine, where there are several. */
@@ -1153,14 +1258,17 @@ const WorkSections = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     head: View.Input<AppMessage, never>,
     body: View.Input<AppMessage, never>,
   ) => railSection(h, model, name, head, body)
-  return [
+  const first = [
     pinned.length > 0 &&
       section(
         "Pinned",
         SectionHead(h, model, "pinned", "Pinned", pinned.length),
         PinnedRows(h, model, place),
       ),
-    (running.length > 0 || offers("GET fleet")) &&
+  ]
+  const movable: Record<SectionKey, View.Input<AppMessage, never>> = {
+    agents:
+      (running.length > 0 || offers("GET fleet")) &&
       section(
         "Agents",
         SectionHead(
@@ -1174,48 +1282,29 @@ const WorkSections = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         ),
         h.div.class("flex flex-col gap-1").children(AgentGroups(h, model, place)),
       ),
-    (bots.length > 0 || offers("POST bots")) &&
+    bots:
+      (bots.length > 0 || offers("POST bots")) &&
       section(
         "Bots",
         SectionHead(h, model, "bots", "Bots", model.world.botsLoaded ? bots.length : undefined),
         BotRows(h, model, place),
       ),
-    ...(
-      [
-        ["Duet", "duet"],
-        ["Projects", "project"],
-      ] as const
-    ).map(([name, kind]) => {
-      const chats = model.claudeChats.filter((one) => one.kind === kind)
-      return (
-        chats.length > 0 &&
-        section(
-          name,
-          SectionHead(
-            h,
-            model,
-            name.toLowerCase(),
-            name,
-            chats.filter((one) => !one.archived).length,
-          ),
-          h.div.class("flex flex-col").children(
-            ChatRows(
-              h,
-              chats.filter((one) => !one.archived),
-              place,
-            ),
-            ArchivedChats(
-              h,
-              model,
-              `${name.toLowerCase()}-archived`,
-              chats.filter((one) => one.archived),
-              place,
-            ),
-          ),
-        )
-      )
-    }),
-    plain.length > 0 &&
+    claude:
+      model.claudeChats.length > 0 &&
+      section(
+        "Claude",
+        SectionHead(h, model, "claude", "Claude", undefined),
+        h.div.class("flex flex-col gap-1").children(
+          ...(
+            [
+              ["Duet", "duet"],
+              ["Projects", "project"],
+            ] as const
+          ).map(([name, kind]) => ClaudeGroup(h, model, place, name, kind)),
+        ),
+      ),
+    terminals:
+      plain.length > 0 &&
       section(
         "Terminals",
         SectionHead(
@@ -1229,7 +1318,8 @@ const WorkSections = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
           .class("flex flex-col gap-1")
           .children(AgentGroups(h, model, place, "rail", "terminals")),
       ),
-  ]
+  }
+  return [...first, ...sectionOrderOf(model.sectionOrder).map((key) => movable[key])]
 }
 
 export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
@@ -1267,22 +1357,26 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
           .children(
             ...WorkSections(h, all, place),
             MachineNotes(h, model),
-            (all.jobRuns?.live.length ?? 0) > 0 &&
-              railSection(
-                h,
-                all,
-                "Running",
-                SectionHead(h, all, "running", "Running", all.jobRuns?.live.length ?? 0),
-                RunningRows(h, all, place),
-              ),
-            doneItems(all.world).length > 0 &&
-              railSection(
-                h,
-                all,
-                "Done",
-                SectionHead(h, all, "done", "Done", doneItems(all.world).length),
-                DoneRows(h, all, "rail", place),
-                true,
+            h.div
+              .class("rail-foot-sections mt-auto flex flex-col")
+              .children(
+                (all.jobRuns?.live.length ?? 0) > 0 &&
+                  railSection(
+                    h,
+                    all,
+                    "Running",
+                    SectionHead(h, all, "running", "Running", all.jobRuns?.live.length ?? 0),
+                    RunningRows(h, all, place),
+                  ),
+                doneItems(all.world).length > 0 &&
+                  railSection(
+                    h,
+                    all,
+                    "Done",
+                    SectionHead(h, all, "done", "Done", doneItems(all.world).length),
+                    DoneRows(h, all, "rail", place),
+                    true,
+                  ),
               ),
           ),
         h.div
@@ -1337,6 +1431,21 @@ export const StripPin = (
   where: "rail" | "now" = "rail",
 ) => {
   if (one.kind === "library") return StripLibraryPin(h, model, one.pin, place, where)
+  if (one.kind === "chat") {
+    const name = isClaude(one.chat) ? "Claude Duet" : one.chat.name
+    const here = place.kind === "claude" && place.chat === one.chat.id
+    return h.a
+      .key(one.key)
+      .class(
+        "strip-pin relative grid size-8 flex-none place-items-center rounded-control no-underline",
+        here ? "row-here bg-here" : "hover:bg-hover",
+      )
+      .attr("href", href(claudeRoute(one.chat.id)))
+      .attr("title", `${name} · ${one.chat.kind === "duet" ? "Duet channel" : "Claude project"}`)
+      .attr("aria-label", name)
+      .attr("aria-current", here ? "page" : undefined)
+      .children(chatMark(h, one.chat))
+  }
   const tip = `${where === "rail" ? "" : `${where}-`}pin:${one.key}`
   const label = one.kind === "bot" ? one.bot.name : rowTitleOf(one.terminal)
   const kind =

@@ -423,12 +423,19 @@ export async function claudeChatRoute(
   chats: ClaudeChats,
   request: Request,
   url: URL,
+  /** Pins a chat to the sidebar, or unpins it. */
+  pin: (key: string, pinned: boolean) => Promise<void>,
 ): Promise<Response> {
   const [chat, root = "", more] = url.pathname.split("/").slice(3).filter(Boolean)
   const json = (body: unknown, status = 200) =>
     Response.json(body, { status, headers: { "cache-control": "no-store" } })
   try {
     if (more !== undefined) return json({ error: "no such route" }, 404)
+    // Turned off in Settings: nothing of Claude's is read or written.
+    if (process.env.THRONE_CLAUDE_CHATS === "0")
+      return chat === undefined && request.method === "GET"
+        ? json({ chats: [] })
+        : json({ error: "Claude chats are turned off in Settings." }, 403)
     if (request.method === "GET") {
       if (chat === undefined) return json({ chats: await chats.list() })
       if (root === "beside")
@@ -449,9 +456,14 @@ export async function claudeChatRoute(
     const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()
     if (type !== "application/json") return json({ error: "send the message as JSON" }, 415)
     const body = (await request.json().catch(() => null)) as {
+      pinned?: unknown
       text?: unknown
       id?: unknown
     } | null
+    if (root === "pin") {
+      await pin(`chat:${channelId(chat)}`, body?.pinned === true)
+      return json({ pinned: body?.pinned === true })
+    }
     await chats.send(chat, text(body?.text), root, text(body?.id))
     return json({ sent: true })
   } catch (error) {
