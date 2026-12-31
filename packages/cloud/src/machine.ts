@@ -270,6 +270,10 @@ export class Machine extends DurableObject<Env> {
   async ownLeft(page: string): Promise<void> {
     this.own?.left(page)
   }
+  /** A notice only concerns a call of this running machine. */
+  async modelWaiting(id: string, queued: boolean, revision: number): Promise<void> {
+    if (this.throne) (await this.throne).agents.modelWaiting(id, queued, revision)
+  }
   /** The person gave the browser back (browser/browser.ts). */
   async browserBack(agent: string): Promise<void> {
     await (await this.ready()).agents.browserBack(agent)

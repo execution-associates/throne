@@ -804,6 +804,9 @@ export class Agents {
         labels: { [othersLabel]: others ? "1" : "" },
       })
   }
+  modelWaiting(id: string, queued: boolean, revision: number): void {
+    this.turns.modelWaiting(id, queued, revision)
+  }
   /** The person gave the browser back to an agent that waits for it. */
   async browserBack(address: string): Promise<void> {
     if (!this.core.fleet().terminals.some((one) => one.address === address)) return

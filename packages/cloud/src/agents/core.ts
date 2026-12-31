@@ -164,7 +164,7 @@ export class Core implements SdkAgents {
       kind && dialog ? { msg: status.msg, since: agent.statusMs, dialog } : undefined,
     )
   }
-  private raw({ address, sdk, title, labels, status, statusMs, turn, createdMs }: Agent) {
+  private raw({ address, sdk, session, title, labels, status, statusMs, turn, createdMs }: Agent) {
     const cwd = labels["throne.bot"] ? (labels[trustedLabel] ?? home) : home
     return {
       address,
@@ -177,7 +177,8 @@ export class Core implements SdkAgents {
       status: {
         state: status.state,
         kind: status.dialog ? "permission" : null,
-        msg: status.msg,
+        msg:
+          status.state === "working" ? (this.turns.modelNotice(session) ?? status.msg) : status.msg,
       },
       status_ms: statusMs,
       turn,

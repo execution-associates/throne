@@ -159,6 +159,9 @@ export class Accounts {
 
   // ---- which models there are -------------------------------------------------------------------
 
+  get hasOwnAccount(): boolean {
+    return this.providers.length > 0
+  }
   /** Those of the person's own accounts that are on. */
   private get own(): ReadonlyArray<ModelView> {
     return this.providers.flatMap((provider) =>
