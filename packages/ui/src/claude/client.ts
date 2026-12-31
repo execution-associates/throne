@@ -26,6 +26,23 @@ export const Said = Schema.Struct({
 })
 export type Said = typeof Said.Type
 
+export const Item = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  line: Schema.String,
+  group: Schema.Literals(["waiting", "working", "open", "done"]),
+  at: Schema.String,
+  unread: Schema.Boolean,
+  thread: Schema.String,
+  about: Schema.String,
+  steps: Schema.Array(Schema.Struct({ text: Schema.String, state: Schema.String })),
+})
+export type Item = typeof Item.Type
+
+const Beside = Schema.Struct({ items: Schema.Array(Item) })
+export const readBeside = (chat: string) =>
+  send(Schema.decodeUnknownSync(Beside))("GET", at(chat, "beside"))
+
 const Chats = Schema.Struct({ chats: Schema.Array(Chat) })
 const Page = Schema.Struct({ messages: Schema.Array(Said), before: Schema.String })
 

@@ -11,11 +11,19 @@ import { fieldClass } from "../ui/Field.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Prose } from "../ui/Prose.ts"
 import { chatMark, unreadDot } from "./mark.ts"
-import { Chat, postMessage, readChats, readMessages, Said } from "./client.ts"
+import { Chat, Item, postMessage, readBeside, readChats, readMessages, Said } from "./client.ts"
+import { Panel } from "./panel.ts"
 
 export const ClaudePageMessage = UiSchema.TaggedEnum({
   Ticked: {},
   ListTicked: {},
+  BesideTicked: {},
+  Beside: { items: Schema.Array(Item) },
+  BesideFailed: { reason: Schema.String },
+  ReadThread: { messages: Schema.Array(Said) },
+  ToggledBeside: {},
+  Picked: { id: Schema.String },
+  ToggledDone: {},
   Listed: { chats: Schema.Array(Chat) },
   ListFailed: { reason: Schema.String },
   Read: { messages: Schema.Array(Said), before: Schema.String },
@@ -84,6 +92,28 @@ export const latest = (messages: ReadonlyArray<Said>): ReadonlyArray<Said> => {
 /** What is typed and not sent, by chat and thread, while this page of throne is open. */
 const drafts = new Map<string, string>()
 
+export const ReadClaudeBeside = Command.make(
+  "claude/ReadBeside",
+  { args: { chat: Schema.String }, mode: "switch" },
+  ({ chat }) =>
+    Effect.promise(async () => {
+      const got = await readBeside(chat)
+      return got.ok ? M.Beside({ items: got.value.items }) : M.BesideFailed({ reason: got.reason })
+    }),
+)
+
+export const ReadClaudeThread = Command.make(
+  "claude/ReadThread",
+  { args: { chat: Schema.String, thread: Schema.String }, mode: "switch" },
+  ({ chat, thread }) =>
+    Effect.promise(async () => {
+      const got = await readMessages(chat, thread)
+      return got.ok
+        ? M.ReadThread({ messages: got.value.messages })
+        : M.Failed({ reason: got.reason })
+    }),
+)
+
 /** Duet's links to its own tasks lead nowhere outside its app: their words stay. */
 const readable = (text: string) => text.replace(/\[([^\]]+)\]\(aibo:[^)]*\)/g, "$1")
 
@@ -112,6 +142,15 @@ export const ClaudePage = Html.component({
     unsent: Schema.String,
     /** What last failed to send, and its id, for sending it again. */
     failed: Schema.NullOr(Schema.Struct({ text: Schema.String, id: Schema.String })),
+    /** The open thread, shown beside the chat. */
+    replies: Schema.NullOr(Schema.Array(Said)),
+    items: Schema.NullOr(Schema.Array(Item)),
+    itemsError: Schema.String,
+    /** On a narrow window: what is beside the chat shows in its place. */
+    beside: Schema.Boolean,
+    /** The task open in the panel. */
+    picked: Schema.String,
+    done: Schema.Boolean,
   }),
   message: ClaudePageMessage,
   restore: false,
@@ -130,16 +169,42 @@ export const ClaudePage = Html.component({
       error: "",
       unsent: "",
       failed: null,
+      replies: null,
+      items: null,
+      itemsError: "",
+      beside: false,
+      picked: "",
+      done: false,
     }).run(ListClaudeChats.make())
-    return chat === "" ? set : set.run(ReadClaudeChat.make({ chat, thread }))
+    if (chat === "") return set
+    const read = set
+      .run(ReadClaudeChat.make({ chat, thread: "" }))
+      .run(ReadClaudeBeside.make({ chat }))
+    return thread === "" ? read : read.run(ReadClaudeThread.make({ chat, thread }))
   },
   update: {
     Ticked: ($) => {
       const { chat, thread } = $.props
       return chat === "" || $.model.busy
         ? $.model
-        : $.evolve({ busy: true }).run(ReadClaudeChat.make({ chat, thread }))
+        : thread === ""
+          ? $.evolve({ busy: true }).run(ReadClaudeChat.make({ chat, thread }))
+          : $.evolve({ busy: true })
+              .run(ReadClaudeChat.make({ chat, thread: "" }))
+              .run(ReadClaudeThread.make({ chat, thread }))
     },
+    BesideTicked: ($) =>
+      $.props.chat === ""
+        ? $.model
+        : $.evolve({ itemsError: $.model.itemsError }).run(
+            ReadClaudeBeside.make({ chat: $.props.chat }),
+          ),
+    Beside: ($, { items }) => $.evolve({ items, itemsError: "" }),
+    BesideFailed: ($, { reason }) => $.evolve({ itemsError: reason }),
+    ReadThread: ($, { messages }) => $.evolve({ replies: messages, busy: false }),
+    ToggledBeside: ($) => $.evolve({ beside: !$.model.beside }),
+    Picked: ($, { id }) => $.evolve({ picked: id }),
+    ToggledDone: ($) => $.evolve({ done: !$.model.done }),
     ListTicked: ($) => $.evolve({ listError: $.model.listError }).run(ListClaudeChats.make()),
     Listed: ($, { chats }) => $.evolve({ chats, listError: "" }),
     ListFailed: ($, { reason }) => $.evolve({ listError: reason }),
@@ -175,7 +240,7 @@ export const ClaudePage = Html.component({
         : $.evolve({ older: true }).run(
             ReadOlderClaude.make({
               chat: $.props.chat,
-              thread: $.props.thread,
+              thread: "",
               before: $.model.before,
             }),
           ),
@@ -200,9 +265,12 @@ export const ClaudePage = Html.component({
       // What was typed while it went stays.
       const draft = $.model.draft === text ? "" : $.model.draft
       drafts.set(`${$.props.chat}/${$.props.thread}`, draft)
-      return $.evolve({ sending: false, draft, failed: null, busy: true }).run(
-        ReadClaudeChat.make({ chat: $.props.chat, thread: $.props.thread }),
+      const sent = $.evolve({ sending: false, draft, failed: null, busy: true }).run(
+        ReadClaudeChat.make({ chat: $.props.chat, thread: "" }),
       )
+      return $.props.thread === ""
+        ? sent
+        : sent.run(ReadClaudeThread.make({ chat: $.props.chat, thread: $.props.thread }))
     },
     SendFailed: ($, { reason, text, id }) =>
       $.evolve({ sending: false, unsent: reason, failed: { text, id } }),
@@ -212,6 +280,12 @@ export const ClaudePage = Html.component({
       Stream.tick(every).pipe(
         Stream.drop(1),
         Stream.map(() => M.Ticked()),
+      ),
+    ),
+    Subscription.make("claude-beside", "15 seconds", (every) =>
+      Stream.tick(every).pipe(
+        Stream.drop(1),
+        Stream.map(() => M.BesideTicked()),
       ),
     ),
     Subscription.make("claude-chats", "45 seconds", (every) =>
@@ -258,7 +332,7 @@ export const ClaudePage = Html.component({
             .map(entry),
         )
 
-    const message = (one: Said) => {
+    const message = (one: Said, inThread = false) => {
       const under = [
         one.working && "Working…",
         one.ask !== "" &&
@@ -269,7 +343,7 @@ export const ClaudePage = Html.component({
             .attr("target", "_blank")
             .attr("rel", "noreferrer")
             .children("Needs you: answer in claude.ai"),
-        thread === "" &&
+        !inThread &&
           h.a
             .key("thread")
             .class(
@@ -303,73 +377,92 @@ export const ClaudePage = Html.component({
         )
     }
 
-    const conversation = () =>
-      h.div.class("claude-open flex min-h-0 min-w-0 flex-1 flex-col").children(
-        // Drawn from the bottom up, so it stays at the newest as more arrives.
-        h.div
-          .class("flex min-h-0 flex-1 flex-col-reverse overflow-auto px-page py-3 max-md:px-3")
-          .children(
-            h.div.class("mx-auto flex w-full max-w-chat flex-col gap-4").children(
-              model.before !== "" &&
-                h.div.class("self-center").children(
-                  Button(h, {
-                    label: model.older ? "Loading…" : "Older",
-                    pending: model.older,
-                    hook: "claude-older",
-                  }).on("click", M.ClickedOlder()),
-                ),
-              model.messages === null
-                ? model.error === "" && Loading(h, "Loading the chat…")
-                : model.messages.length === 0
-                  ? h.p.class("text-13 text-muted").children("Nothing here yet.")
-                  : h.div
-                      .class("flex flex-col gap-4")
-                      .children(...latest(model.messages).map(message)),
-              model.error !== "" && Problem(h, model.error),
-            ),
-          ),
-        open?.archived === true
-          ? h.p
-              .class("claude-closed px-3 pb-4 text-center text-13 text-muted")
-              .children("This one is archived.")
-          : h.form
-              .class("claude-composer mx-auto flex w-full max-w-chat flex-col gap-1 px-3 pb-3")
-              .on("submit", M.ClickedSend(), { preventDefault: true })
-              .children(
-                model.unsent !== "" && Problem(h, model.unsent),
-                h.div.class("flex items-end gap-2").children(
-                  h.textarea
-                    .class(fieldClass("claude-input min-h-row flex-1 resize-none py-2"))
-                    .attr("rows", "2")
-                    .attr("aria-label", thread === "" ? "Message" : "Reply")
-                    .attr("placeholder", thread === "" ? `Message ${open?.name ?? ""}` : "Reply…")
-                    .value(model.draft)
-                    .on("input", ({ value }) => M.Typed({ text: value }))
-                    .on(
-                      "keydown",
-                      ({ key, shift, meta, ctrl, composing }) =>
-                        sends({ key, shift, meta, ctrl, composing }) ? M.ClickedSend() : undefined,
-                      { preventDefault: true },
-                    ),
-                  Button(h, {
-                    label: "Send",
-                    type: "submit",
-                    pending: model.sending,
-                    hook: "claude-send",
-                  }),
-                ),
+    const composer = () =>
+      open?.archived === true
+        ? h.p
+            .class("claude-closed px-3 pb-4 text-center text-13 text-muted")
+            .children("This one is archived.")
+        : h.form
+            .class("claude-composer mx-auto flex w-full max-w-chat flex-col gap-1 px-3 pb-3")
+            .on("submit", M.ClickedSend(), { preventDefault: true })
+            .children(
+              model.unsent !== "" && Problem(h, model.unsent),
+              h.div.class("flex items-end gap-2").children(
+                h.textarea
+                  .class(fieldClass("claude-input min-h-row flex-1 resize-none py-2"))
+                  .attr("rows", "2")
+                  .attr("aria-label", thread === "" ? "Message" : "Reply")
+                  .attr("placeholder", thread === "" ? `Message ${open?.name ?? ""}` : "Reply…")
+                  .value(model.draft)
+                  .on("input", ({ value }) => M.Typed({ text: value }))
+                  .on(
+                    "keydown",
+                    ({ key, shift, meta, ctrl, composing }) =>
+                      sends({ key, shift, meta, ctrl, composing }) ? M.ClickedSend() : undefined,
+                    { preventDefault: true },
+                  ),
+                Button(h, {
+                  label: "Send",
+                  type: "submit",
+                  pending: model.sending,
+                  hook: "claude-send",
+                }),
               ),
-      )
+            )
 
+    const conversation = () =>
+      h.div
+        .class(
+          "claude-open flex min-h-0 min-w-0 flex-1 flex-col",
+          (model.beside || thread !== "") && "max-md:hidden",
+        )
+        .children(
+          // Drawn from the bottom up, so it stays at the newest as more arrives.
+          h.div
+            .class("flex min-h-0 flex-1 flex-col-reverse overflow-auto px-page py-3 max-md:px-3")
+            .children(
+              h.div.class("mx-auto flex w-full max-w-chat flex-col gap-4").children(
+                model.before !== "" &&
+                  h.div.class("self-center").children(
+                    Button(h, {
+                      label: model.older ? "Loading…" : "Older",
+                      pending: model.older,
+                      hook: "claude-older",
+                    }).on("click", M.ClickedOlder()),
+                  ),
+                model.messages === null
+                  ? model.error === "" && Loading(h, "Loading the chat…")
+                  : model.messages.length === 0
+                    ? h.p.class("text-13 text-muted").children("Nothing here yet.")
+                    : h.div
+                        .class("flex flex-col gap-4")
+                        .children(...latest(model.messages).map((one) => message(one))),
+                model.error !== "" && Problem(h, model.error),
+              ),
+            ),
+          thread === "" && composer(),
+        )
+
+    const beside = open?.kind === "duet" ? "Tasks" : "Threads"
+    const waiting = (model.items ?? []).filter((one) => one.group === "waiting").length
     return h.div.class(pageClass, "claude-page h-full").children(
       Bar(h, {
-        title: chat === "" ? "Claude" : thread === "" ? (open?.name ?? "Claude") : "Thread",
+        title: chat === "" ? "Claude" : (open?.name ?? "Claude"),
         back:
-          thread !== ""
+          narrow && thread !== ""
             ? { href: href(claudeRoute(chat)), label: open?.name ?? "the chat" }
-            : chat !== "" && narrow
+            : narrow && chat !== ""
               ? { href: href(claudeRoute()), label: "Claude" }
               : null,
+        controls:
+          chat !== "" && narrow && thread === ""
+            ? [
+                Button(h, {
+                  label: model.beside ? "Chat" : waiting > 0 ? `${beside} · ${waiting}` : beside,
+                  hook: "claude-toggle-beside",
+                }).on("click", M.ToggledBeside()),
+              ]
+            : [],
       }),
       h.div.class("flex min-h-0 flex-1").children(
         h.nav
@@ -389,6 +482,60 @@ export const ClaudePage = Html.component({
               .class("m-auto text-13 text-muted max-md:hidden")
               .children("Pick a channel or a project in the sidebar.")
           : conversation(),
+        chat !== "" &&
+          h.aside
+            .class(
+              "claude-beside flex w-beside min-w-0 flex-none flex-col border-l border-line wrap-anywhere max-md:w-full max-md:border-l-0",
+              !model.beside && thread === "" && "max-md:hidden",
+            )
+            .attr("aria-label", thread === "" ? beside : "Thread")
+            .children(
+              thread === ""
+                ? Panel(h, {
+                    name: beside,
+                    items: model.items,
+                    error: model.itemsError,
+                    picked: model.picked,
+                    done: model.done,
+                    chat,
+                    now,
+                    pick: (id) => M.Picked({ id }),
+                    toggleDone: M.ToggledDone(),
+                  })
+                : [
+                    h.div
+                      .key("head")
+                      .class("flex items-center gap-2 border-b border-line px-3 py-2 text-13")
+                      .children(
+                        h.a
+                          .class("claude-close text-muted no-underline hover:text-ink")
+                          .attr("href", href(claudeRoute(chat)))
+                          .children(`← ${beside}`),
+                        h.span
+                          .class("truncate-1 min-w-0 font-medium text-strong")
+                          .children(
+                            model.items?.find((one) => one.thread === thread)?.title ?? "Thread",
+                          ),
+                      ),
+                    h.div
+                      .key("replies")
+                      .class("flex min-h-0 flex-1 flex-col-reverse overflow-auto px-3 py-3")
+                      .children(
+                        h.div
+                          .class("flex flex-col gap-4")
+                          .children(
+                            model.replies === null
+                              ? Loading(h, "Loading the thread…")
+                              : h.div
+                                  .class("flex flex-col gap-4")
+                                  .children(
+                                    ...latest(model.replies).map((one) => message(one, true)),
+                                  ),
+                          ),
+                      ),
+                    composer(),
+                  ],
+            ),
       ),
     )
   },

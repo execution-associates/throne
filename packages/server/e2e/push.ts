@@ -593,6 +593,20 @@ async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
     ],
   )
   assert.equal((await read<Page>("/chan_doors/cmsg_1")).messages[0]!.text, "They are open.")
+  type Beside = {
+    items: Array<{ title: string; line: string; group: string; thread: string }>
+  }
+  const beside = async (chat: string) =>
+    (await read<Beside>(`/${chat}/beside`)).items.map((one) => [
+      one.title,
+      one.line,
+      one.group,
+      one.thread,
+    ])
+  assert.deepEqual(await beside("chan_doors"), [
+    ["Oil the hinges", "Waiting on Sam", "open", "cmsg_1"],
+  ])
+  assert.deepEqual(await beside("chan_ticket"), [["Seats", "Which seat?", "waiting", "cmsg_9"]])
   assert.equal((await say("/chan_doors", "Thanks")).status, 200)
   assert.equal((await say("/chan_doors/cmsg_1", "Good")).status, 200)
   assert.deepEqual(
@@ -760,6 +774,36 @@ export async function claudeStandIn(s: System) {
         return Response.json({ channel: { id: "chan_doors", has_unread: true } })
       // Reading an unread one marks it read.
       if (pathname === "/v1/code/channels/chan_doors/mark_read") return Response.json({})
+      if (pathname === "/v1/code/aibo/channels/chan_doors/tasks")
+        return Response.json({
+          tasks: [
+            {
+              id: "u1",
+              data: {
+                title: "Oil the hinges",
+                done: false,
+                blocked: { waitingOn: "Sam" },
+                threadRootId: "cmsg_1",
+                steps: [{ content: "Buy oil", state: "completed" }],
+              },
+            },
+          ],
+        })
+      if (pathname === "/v1/code/channels/chan_ticket/threads")
+        return Response.json({
+          sections: [
+            {
+              status: "needs_input",
+              data: [
+                {
+                  id: "cmsg_9",
+                  thread_preview: "Which seat?",
+                  bound_sessions: [{ title: "Seats" }],
+                },
+              ],
+            },
+          ],
+        })
       if (pathname === "/v1/code/channels/chan_doors/timeline")
         return Response.json({
           data: [

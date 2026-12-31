@@ -45,6 +45,22 @@ export interface ClaudePage {
   readonly before: string
 }
 
+/** A project's thread, or a Duet channel's task, as the panel beside a chat lists it. */
+export interface ClaudeItem {
+  readonly id: string
+  readonly title: string
+  /** One line on where it stands. */
+  readonly line: string
+  readonly group: "waiting" | "working" | "open" | "done"
+  readonly at: string
+  readonly unread: boolean
+  /** The message its thread starts at; empty when it has none. */
+  readonly thread: string
+  /** A task's own words; empty for a thread. */
+  readonly about: string
+  readonly steps: ReadonlyArray<{ readonly text: string; readonly state: string }>
+}
+
 type Row = Readonly<Record<string, unknown>>
 const text = (value: unknown) => (typeof value === "string" ? value : "")
 const rows = (value: unknown) => (Array.isArray(value) ? (value as ReadonlyArray<Row>) : [])
@@ -59,6 +75,62 @@ function said(body: string): { text: string; note: string } {
     return { text: "", note: line }
   } catch {
     return { text: body, note: "" }
+  }
+}
+
+const record = (value: unknown) => (typeof value === "object" && value ? (value as Row) : {})
+
+/** A project's thread, by the list's section it is in. */
+export function threadItem(status: string, row: Row): ClaudeItem {
+  const session = record(rows(row.bound_sessions)[0])
+  const id = text(row.id)
+  return {
+    id,
+    title: text(session.title) || text(row.body).split("\n")[0]!.slice(0, 120),
+    line: text(row.thread_preview),
+    group:
+      status === "needs_input" || status === "failed"
+        ? "waiting"
+        : status === "working"
+          ? "working"
+          : status === "idle"
+            ? "open"
+            : "done",
+    at: text(row.last_reply_at) || text(row.created_at),
+    unread: row.has_unread === true,
+    thread: id,
+    about: "",
+    steps: [],
+  }
+}
+
+/** A Duet channel's task. */
+export function taskItem(row: Row): ClaudeItem {
+  const data = record(row.data)
+  const blocked = record(data.blocked)
+  const state = record(row.card).state
+  const steps = rows(data.steps).map((step) => ({
+    text: text(step.content) || text(step.step),
+    state: text(step.state),
+  }))
+  const waiting = text(blocked.waitingOn)
+  return {
+    id: text(row.id),
+    title: text(data.title),
+    line: waiting ? `Waiting on ${waiting}` : text(record(data.note).next) || text(blocked.reason),
+    group:
+      data.done === true
+        ? "done"
+        : state === "needs_input" || data.section === "now"
+          ? "waiting"
+          : steps.some((step) => step.state === "in_progress") && state !== "blocked"
+            ? "working"
+            : "open",
+    at: text(row.updated_at) || text(data.updatedAt),
+    unread: false,
+    thread: /^cmsg_[A-Za-z0-9]+$/.test(text(data.threadRootId)) ? text(data.threadRootId) : "",
+    about: text(data.description),
+    steps,
   }
 }
 
@@ -206,6 +278,23 @@ export function claudeChats(deps: {
       if (!cursor) void seen(chat)
       return page(got, text(got.next_cursor))
     },
+    /** What stands beside a chat: a project's threads, or a Duet channel's tasks. */
+    async beside(chat: string): Promise<ReadonlyArray<ClaudeItem>> {
+      const id = channelId(chat)
+      const one = (await list()).find((each) => each.id === id)
+      if (!one) throw new ActionError("not a chat", 404)
+      if (one.kind === "project") {
+        const got = await read("The threads", `/v1/code/channels/${id}/threads`)
+        return rows(got.sections).flatMap((section) =>
+          rows(section.data).map((row) => threadItem(text(section.status), row)),
+        )
+      }
+      // Today, where the person is: the machine's own day.
+      const today = new Date().toLocaleDateString("sv")
+      const query = `limit=200&include_today=true&today_on=${today}`
+      const got = await read("The tasks", `/v1/code/aibo/channels/${id}/tasks?${query}`)
+      return rows(got.tasks).map(taskItem)
+    },
     async thread(chat: string, root: string): Promise<ClaudePage> {
       const path = `/v1/code/channels/${channelId(chat)}/threads/${messageId(root)}?limit=200`
       return page(await read("The thread", path), "")
@@ -246,6 +335,7 @@ export async function claudeChatRoute(
     if (more !== undefined) return json({ error: "no such route" }, 404)
     if (request.method === "GET") {
       if (chat === undefined) return json({ chats: await chats.list() })
+      if (root === "beside") return json({ items: await chats.beside(chat) })
       return json(
         root
           ? await chats.thread(chat, root)
