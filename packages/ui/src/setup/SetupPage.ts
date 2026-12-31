@@ -568,7 +568,7 @@ export const SetupPage = Html.component({
     }
 
     const installWords = (ids: ReadonlyArray<ToolId>) =>
-      `Install runs ${ids.map((id) => `${tool(id).label}'s own installer (${tool(id).installer})`).join(" and ")} as ${view.user} on this machine.`
+      `Install runs ${ids.map((id) => `${tool(id).label}'s own installer (${tool(id).installer})`).join(" and ")} as ${view.user} on this machine.${ids.includes("claude") ? " Claude Code's voice input is turned on with it: type /voice in an agent to turn it off." : ""}`
     /** "Remove x?" with its two answers, below the three. */
     const confirm = (what: string, words: string, go: SetupMessage, label = "Sign out") =>
       model.removing === what &&

@@ -2032,6 +2032,47 @@ for inherited defaults under the archive id, independent of address reuse.
 Resuming restores that selection to the new terminal. Deleting an agent, bot
 or archive clears its own saved access.
 
+## Claude Code voice input
+
+What throne starts in a local terminal has `~/.throne/mic/bin` first on `PATH`. A shell
+keeps its own `PATH`: a `claude` typed there is a function that adds the folder for it alone.
+Claude Code probes `arecord` there. When it records, the shim streams `GET /api/mic`
+from this server's local listener using `THRONE_MIC_URL` and `HC_TERMINAL_ID`.
+Other invocations fall through to the system recorder. Restart an existing agent to pick up the shim.
+
+The last interactive viewer to type in that terminal gets a `mic` notice over
+`/ws/term`. Only that viewer can answer for the recording ID. While the browser
+asks permission, the server feeds silence for up to a minute. Live `audio` frames
+carry base64 mono 16 kHz signed 16-bit little-endian PCM. Throne forwards the bytes
+without saving them. Closing either end stops the stream.
+
+The browser records only within 3 seconds of a key pressed in that pane. Anything on the
+machine may ask, so once a machine can have several people, one's agent could ask for the
+microphone of another who just typed: the page has to ask that person first then.
+
+It does not work for agents on other machines, or for agents with an account of
+their own (`THRONE_AGENT_MACHINE`): neither reaches the local listener.
+
+Claude Code takes Spaces that come late for the key let go. The button goes on holding, so it
+records again, and the server hands that recording the sound that came too late for the one
+before (`late`, `mic.ts`).
+
+A Chat and a phone's dock have a microphone button for it, held while speaking or tapped to
+start and stop (`ui/src/terminal/talk.ts`). It types Space into the terminal as a held key
+does, or once where `voice.mode` is `tap`, so Claude Code records and transcribes. The dock
+has it beside its Enter key and does it on the terminal on screen: the words stay at Claude
+Code's prompt until Enter sends them (pressed as it listens, it ends the talk and waits for the
+last words), or the person goes to the Chat, which takes them in after
+what its field holds, or sends from the dock's field, which puts them first in the same message. The Chat's button
+(`agent/ChatVoice.ts`) opens a stream of its own at the size the terminal has. It reads the
+prompt as Claude Code writes there and shows the words in its field, which takes no typing
+meanwhile, then moves them in through the draft exchange (`drafts.ts`). Send stops the
+recording and sends all of it.
+The button shows for a terminal labelled `throne.voice`, which it gets when it starts with the
+shim, while `voice` is on in Claude Code's user settings: the fleet a page hears has the mode on that
+label (`shownFleet`). Nothing says when Claude Code has finished writing down what it heard, so
+the words are taken 1.5 seconds after the recording ends, once two reads agree.
+
 ## Working on it
 
 Installs, checks, tests and builds run in this directory's isb sandbox
@@ -2070,6 +2111,7 @@ bun run build      # the UI, then one binary with the UI inside: dist/throne, an
 bun run dev        # the UI with hot reload at https://<tailnet name>:<port>/, talking to the throne on 127.0.0.1:8390
 bun run dev --server       # the same, plus this checkout's server with hot reload (bun --watch)
 bun run dev --own-data     # --server on a database of this checkout's own, with samples in it
+bun run dev --server --tap # --server with this checkout's tap, which agents started there use until the run ends
 bun run plan       # what a deploy would change
 bun run deploy     # install what dist/ holds; the host restarts what changed
 bun run deploy:script  # build in the sandbox (checks first unless verified), then deploy
@@ -2602,7 +2644,9 @@ be closed at any point.
   (code.claude.com/docs/en/setup), `https://chatgpt.com/codex/install.sh`
   (learn.chatgpt.com/docs/codex/cli) and `https://omp.sh/install` (its README).
   Each is downloaded whole before it runs. It is done when a login shell, which
-  is how agents start, finds the program.
+  is how agents start, finds the program. Claude Code installed here gets
+  `"voice": {"enabled": true, "mode": "hold"}` in its user settings, unless they
+  have `voice` or `voiceEnabled` already.
 - **Sign-ins** are the program's own command in a terminal on the page:
   `claude auth login`, `codex login --device-auth`, `omp login
   openai-codex-device`. Throne takes the address and the one-time code to show
@@ -3143,6 +3187,7 @@ What it covers and what it does not:
 | `THRONE_THEMES_DIR`     | the person's own themes (default `$XDG_CONFIG_HOME/throne/themes`, i.e. `~/.config/throne/themes`)                                                                                                              |
 | `THRONE_TAP`            | `0`: Claude Code agents and bots start without the tap, even while it runs (their Chats then show each reply once it is whole, and network secrets are not added)                                               |
 | `THRONE_TAP_PORT`       | `throne tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                          |
+| `THRONE_TAP_DIR`        | where the tap keeps its socket and certificates (default `tap` in the state folder). Only `bun run dev --tap` sets it, and that server then hands its tap the secrets                                           |
 | `THRONE_RUNNER`         | `0` for a throne beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                                  |
 | `THRONE_OWN_DATA_SINCE` | when the data of a dev server with its own was made (ms): it writes docs and leaves the home folder's themes alone. Only `bun run dev --own-data` sets it                                                       |
 | `THRONE_UI_DIR`         | serve the UI from a folder; a release binary carries it inside                                                                                                                                                  |
@@ -3205,8 +3250,8 @@ throne's email and Telegram channels are not here.
 
 An agent's or a bot's page is one pane: the agent (its chat or its terminal:
 the one last switched to, kept in throne's UI state, else what Settings ›
-Agents › New agents says, the Chat unless set; a phone always shows the
-chat) and, once anything is open beside it, one side area of tabs with a divider
+Agents › New agents says, the Chat unless set; a phone opens on the Chat and
+keeps its own pick, under `phone:<id>`) and, once anything is open beside it, one side area of tabs with a divider
 between them (`ui/src/agent/Pane.ts`, `ui/src/domain/pane.ts`). The side area
 sits beside the agent from 1024px wide, below it under that, until the person
 turns it (its tab bar's turn button or ⌘⇧D). Its tabs are its Files, always
@@ -3223,11 +3268,31 @@ tabs kept and its terminals running, or shows it, and that choice is kept. While
 it is away the button carries a number only for open asks. ⌘⇧Enter from a
 tab's terminal expands the tabs over the agent, and the divider drags or takes
 the arrow keys (the agent keeps 30% to 80%). On a phone the page shows the
-agent or one tab at a time, picked from a bar over them. Each page's
+agent's Chat, its Terminal or one tab at a time, picked from a bar over them. Each page's
 orientation, divider, tabs and their order, tab shown, whether it is shown,
 what its Files show and its pages are kept in the UI state (`panes`, by an
 agent's id or `bot:<name>`), read once as a page loads, so another tab or
 device never moves a pane live.
+
+On a phone a terminal has a dock under it (`ui/src/terminal/TouchDock.ts`):
+Esc, Tab, Ctrl, the arrows, ^C and Enter, more keys behind the ⋯ button, and a
+text field that is sent whole, so dictation and autocorrect work. Beside a Chat
+the field holds the Chat's draft. A modifier is held for one key, locked by a
+second tap and let go by a third; the arrows, Backspace and paging repeat while
+held. The keyboard button types straight into the program instead. While the
+program waits for an answer the field does not send, and the keys still work: an
+agent's text goes through `send_terminal`, which refuses it then, with the files
+attached in its Chat; a shell's goes on its stream, its Enter with it.
+A key is dispatched as a keyboard event on xterm's own field (`touchKeys.ts`),
+so xterm writes it for the mode the program is in, and it never takes the focus.
+The header, the usage strip and the tab bar are hidden while a terminal shows; the bar
+over it has the way back.
+
+A terminal has one size, and the screen in use sets it: opening a terminal on a
+screen, or a press, scroll, key or focus there, gives it that screen's size
+(`claim` in `TerminalPane.ts`). A stream that is only rejoined is attached as
+`resumed`, which herdr-core gives its size only once it is used, so a phone left open does not take it back, and a phone that leaves puts back
+the size it found.
 
 Files is the folder of the agent or of its focused terminal tab (a bot's own
 folder), on its machine through herdr-core (`list_files`, `find_path`,

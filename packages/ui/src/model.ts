@@ -306,6 +306,19 @@ export const AppModel = Schema.Struct({
   remote: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   /** An Agent SDK agent's turn as it streams, by its address (domain/sdk.ts). */
   sdkLive: Schema.Record(Schema.String, SdkLive),
+  /** A Chat's microphone, on, or with something to say of itself. */
+  chatVoice: Schema.NullOr(
+    Schema.Struct({
+      id: Schema.String,
+      on: Schema.Boolean,
+      /** Its words are still to be the field's own, which shows them meanwhile. */
+      busy: Schema.Boolean,
+      status: Schema.String,
+      words: Schema.String,
+      /** Send was pressed meanwhile: it goes once they are. */
+      sending: Schema.Boolean,
+    }),
+  ),
   /**
    * omp's roles and thinking levels on each machine, by machine ("" for this
    * one): read from its config when an omp agent's Chat first shows. Its full
@@ -512,12 +525,10 @@ export const viewOf = (
       model.world.transcripts[terminal.address]?.state !== "absent"
       ? "chat"
       : "terminal"
-    : // A phone shows an agent only as its Chat: a terminal does not work well there. Nor does what has none.
-      (model.narrow || !agentsInTerminals()) &&
-        terminal.labels["throne.kind"] !== "terminal" &&
-        agentLike(terminal)
+    : // Where agents run in no terminal, its Chat is all an agent has.
+      !agentsInTerminals() && terminal.labels["throne.kind"] !== "terminal" && agentLike(terminal)
       ? "chat"
-      : (model.agentView[terminal.name ?? terminal.address.replaceAll("/", "~")] ??
+      : (model.agentView[viewKey(model, terminal.name ?? terminal.address.replaceAll("/", "~"))] ??
         // An API-credits agent opens on its Chat everywhere: its terminal is a plain render.
         (isSdkAgent(terminal) ||
         // A phone opens a Claude Code or omp agent on its Chat; a desktop on what Settings › Agents says.
@@ -528,16 +539,39 @@ export const viewOf = (
           ? "chat"
           : "terminal"))
 
-/** Whether there is no choice of Chat or Terminal here, and so none to keep: a phone, the panel in Claude, or a throne with no terminals. */
-export const chatOnly = (model: { readonly narrow: boolean }): boolean =>
-  model.narrow || inClaude() || !agentsInTerminals()
+/**
+ * How Claude Code's voice input is worked in a terminal: null where it runs without
+ * throne's recorder, or its `/voice` is off. The server says which on the label (`shownFleet`).
+ */
+export const voiceOf = (terminal: {
+  readonly live: boolean
+  readonly program: string | null
+  readonly labels: Readonly<Record<string, string>>
+}): "hold" | "tap" | null => {
+  const voice = terminal.labels["throne.voice"]
+  return terminal.live && terminal.program === "claude" && (voice === "hold" || voice === "tap")
+    ? voice
+    : null
+}
+
+/** Whether there is no choice of Chat or Terminal here, and so none to keep: the panel in Claude, or a throne with no terminals. */
+export const chatOnly = (): boolean => inClaude() || !agentsInTerminals()
+
+/**
+ * Where the pick of Chat or Terminal is kept for an agent's id or a bot's key. A phone's
+ * is its own: one made there leaves a desk's as it was, and the other way round.
+ */
+export const viewKey = (model: { readonly narrow: boolean }, id: string): string =>
+  model.narrow ? `phone:${id}` : id
 
 /** Where a bot's Chat or Terminal pick is kept: beside the agents' views, under a key no agent id has. */
 export const botViewKey = (name: string) => `bot:${name}`
 
-/** The tab a bot opens on: its last pick of Chat or Terminal, and Chat on a phone or before any pick. */
+/** The tab a bot opens on: its last pick of Chat or Terminal, and Chat before any pick. */
 export const botViewOf = (model: AppModel, name: string): "chat" | "terminal" =>
-  !chatOnly(model) && model.agentView[botViewKey(name)] === "terminal" ? "terminal" : "chat"
+  !chatOnly() && model.agentView[viewKey(model, botViewKey(name))] === "terminal"
+    ? "terminal"
+    : "chat"
 
 /** Throne in the cloud, where whatever an agent wrote may come from a page it read, and nobody sits at a machine of theirs. */
 export const inCloud = (model: AppModel): boolean => model.world.news !== undefined

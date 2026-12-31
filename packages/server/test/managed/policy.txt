@@ -372,6 +372,7 @@
 /api/mcp-events/subscriptions GET refused: agents
 /api/mcp-events/subscriptions POST refused: agents
 /api/mcp-events/subscriptions/:id DELETE refused: agents
+/api/mic GET refused: agents
 /api/mod-commands POST refused: agents
 /api/mod-frames POST refused: agents
 /api/mod-mirror/:session GET refused: agents

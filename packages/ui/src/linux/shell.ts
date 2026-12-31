@@ -650,7 +650,7 @@ class LocalTerminal implements TermSocket {
     const { hc, channel } = this
     if (!hc || channel === undefined || this.query.get("observe") === "1") return
     if (typeof data === "string") {
-      const control = JSON.parse(data) as TerminalControl
+      const control = JSON.parse(data) as Extract<TerminalControl, { type: "resize" | "focus" }>
       if (control.type === "resize") hc.resize(channel, control.cols, control.rows)
       else hc.send(channel, 4, new Uint8Array([control.focused ? 1 : 0]))
       return

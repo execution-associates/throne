@@ -22,11 +22,95 @@ async function file(command: string[], question: string) {
   return (JSON.parse(out) as { ask_id: string }).ask_id
 }
 
+// Match Claude Code's discovery, probe and recording sequence on Linux.
+const recorderAvailable = () => Bun.spawnSync(["arecord", "--version"]).success
+async function hear(input: string) {
+  if (!recorderAvailable()) return "Recorder missing"
+  const args = ["arecord", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "raw"]
+  const probe = Bun.spawn([...args, "/dev/null"])
+  // Model the hold before Claude starts listening. The warm recording must
+  // include sound from this interval, even before the recorder exists.
+  await Bun.sleep(input === "RECORD WARM" ? 550 : 150)
+  if (probe.exitCode !== null) return "Recorder probe failed"
+  probe.kill("SIGTERM")
+  await probe.exited
+  if (!recorderAvailable()) return "Recorder disappeared"
+  const recorder = Bun.spawn([...args, "-q", "-"], { stdout: "pipe" })
+  const chunks: Uint8Array[] = []
+  let heard = 0
+  for await (const bytes of recorder.stdout) {
+    chunks.push(bytes)
+    heard += bytes.length
+    if (heard >= 32_000) {
+      recorder.kill("SIGTERM")
+      break
+    }
+  }
+  const code = await recorder.exited
+  await Bun.write(`${process.env.HOME}/${input}.pcm`, Buffer.concat(chunks))
+  return `${input} heard ${heard ? "audio" : "0 bytes"} (${recorder.signalCode ?? code})`
+}
+
+/**
+ * Claude Code's voice input, once `VOICE ON` turned it on: Space held records, and what it
+ * heard is at the prompt, which its mod's hook (mod/hooks/draft.ts) lets throne read and clear.
+ */
+const voice = { on: false, spaces: 0, last: 0, prompt: "" }
+async function offerPrompt() {
+  const at = (path: string) => new URL(path, process.env.THRONE_MIC_URL)
+  const headers = { "x-throne-terminal": process.env.HC_TERMINAL_ID! }
+  const post = (path: string, body: unknown) =>
+    fetch(at(path), { method: "POST", headers, body: JSON.stringify(body) })
+  for (;;) {
+    const job = await post("/api/draft/mine", {})
+      .then((answer) => answer.json() as Promise<{ id?: string; expected?: string; text?: string }>)
+      .catch(() => ({ id: undefined, expected: undefined, text: undefined }))
+    if (!job.id) {
+      await Bun.sleep(250)
+      continue
+    }
+    const same = job.expected === undefined || job.expected === voice.prompt
+    if (same && job.text !== undefined) voice.prompt = job.text
+    const status = same ? "ok" : "conflict"
+    await post("/api/draft/mine/result", { id: job.id, status, text: voice.prompt, cursor: 0 })
+  }
+}
+async function listen() {
+  const recorder = Bun.spawn(
+    ["arecord", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "raw", "-q", "-"],
+    { stdout: "pipe" },
+  )
+  const quiet = setInterval(() => {
+    if (Date.now() - voice.last > 300) recorder.kill("SIGTERM")
+  }, 50)
+  // What it shows as it listens is not yet what it makes of it.
+  const before = voice.prompt
+  let sound = false
+  const heard = (words: string) => {
+    if (sound) voice.prompt = `${before} ${words}`.trim()
+  }
+  for await (const bytes of recorder.stdout) {
+    if (sound || bytes.every((one) => one === 0)) continue
+    sound = true
+    heard("Survey the wreath")
+  }
+  clearInterval(quiet)
+  await Bun.sleep(900)
+  heard("Survey the reef")
+  voice.spaces = 0
+}
+
 // The agent asks through throne's ask command, by its link's name (ASK:) or as
 // `throne ask` (THRONE ASK:). The answer comes back over the PTY.
 async function respond(input: string) {
   status("working")
-  if (input.startsWith("ASK: ")) {
+  if (/^RECORD (COLD|WARM|STALE)$/.test(input)) {
+    turn(input, await hear(input))
+  } else if (input.endsWith("VOICE ON")) {
+    voice.on = true
+    void offerPrompt()
+    turn(input, "Listening from now on")
+  } else if (input.startsWith("ASK: ")) {
     turn(input, `Filed ${await file(["throne-ask"], input.slice(5))}`)
   } else if (input.startsWith("THRONE ASK: ")) {
     turn(input, `Filed ${await file(["throne", "ask"], input.slice(11))}`)
@@ -82,10 +166,20 @@ for await (const chunk of process.stdin) {
     turn(`PERMIT: ${command}`, `${key === "1" ? "Allowed" : "Denied"} ${command}`)
     continue
   }
+  if (voice.on && /^ +$/.test(chunk)) {
+    if (Date.now() - voice.last > 1000) voice.spaces = 0
+    voice.last = Date.now()
+    const before = voice.spaces
+    voice.spaces += chunk.length
+    if (before < 5 && voice.spaces >= 5) void listen()
+    continue
+  }
   const lines = (pending + chunk).split("\r")
   pending = lines.pop()!
   for (const line of lines) {
-    const input = line.replaceAll("\x1b[200~", "").replaceAll("\x1b[201~", "").trim()
+    const typed = line.replaceAll("\x1b[200~", "").replaceAll("\x1b[201~", "").trim()
+    const input = voice.prompt + typed
+    voice.prompt = ""
     if (input) await respond(input)
   }
 }

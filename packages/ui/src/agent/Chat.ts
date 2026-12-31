@@ -42,7 +42,15 @@ import {
   throneMentions,
   withoutLinks,
 } from "../domain/mentions.ts"
-import { inCloud, type AppModel, type ChatFile, chatOnly, draftOf, mentionsOf } from "../model.ts"
+import {
+  inCloud,
+  type AppModel,
+  type ChatFile,
+  chatOnly,
+  draftOf,
+  mentionsOf,
+  voiceOf,
+} from "../model.ts"
 import { loadHarnesses, loadOmpModels } from "../client.ts"
 import { AgentCard, AskCard } from "../now/Cards.ts"
 import { OwnChromeChatLine } from "../now/OwnChromeLine.ts"
@@ -62,6 +70,8 @@ import { type AppRoute, agentRoute, href } from "../routes.ts"
 import { Icon, type IconName } from "../icons.ts"
 import { Plus } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
+import { joined } from "../terminal/talk.ts"
+import { ChatVoice } from "./ChatVoice.ts"
 import { cx } from "../ui/cx.ts"
 import { MentionList, mentionListId, ScrollsWithField, Words } from "../ui/Mentions.ts"
 import { livePrompt, onScreen, type ShownBlock, type SdkLive } from "../domain/sdk.ts"
@@ -1720,6 +1730,8 @@ const mentionRows = (model: AppModel, terminal: Terminal, key: string): Readonly
 /** A session's model and effort, each switchable, and how full its context is. */
 /** The most characters a narrow composer keeps in one row with its buttons. */
 const oneRow = 34
+/** With a microphone among them. */
+const oneRowTalking = 20
 
 const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, id: string) => {
   const omp = isOmpAgent(terminal)
@@ -1884,7 +1896,10 @@ export const ChatView = (
       ? withWholePlan(mirrored, pendingPlan(events))
       : undefined
   const key = `chat:${id}`
-  const draft = draftOf(model, key)
+  // Its microphone gone, as when Claude Code left, nothing is being said to it any more.
+  const talking = model.chatVoice?.id === id && voiceOf(terminal) !== null ? model.chatVoice : null
+  // What is being said shows after what is written, as it is heard.
+  const draft = joined(draftOf(model, key), talking?.words ?? "")
   const slash = /^\/\S*$/.test(draft)
     ? commandsOffered(model, terminal.address)
         .filter((command) => command.name.startsWith(draft))
@@ -1893,6 +1908,7 @@ export const ChatView = (
   const drawn = draftSegments(draft, mentionsOf(model, key))
   const chips = drawn.some((one) => typeof one !== "string")
   const mentions = mentionRows(model, terminal, key)
+  const voice = voiceOf(terminal)
   const picked = Math.min(model.mention?.index ?? 0, mentions.length - 1)
   /** What a key does while the @ list is up, or at a chip's end. */
   const mentionKey = (press: Html.KeyPayload): AppMessage | undefined => {
@@ -2079,9 +2095,9 @@ export const ChatView = (
                       h.span
                         .class("mono muted font-mono text-12 text-muted")
                         .children(elapsed(model.now - (terminal.statusMs ?? model.now))),
-                      // A phone shows no terminal and has no Esc: neither is offered there. Where the
-                      // chat is all there is (throne inside Claude), Esc alone.
-                      !chatOnly(model) &&
+                      // A phone has no Esc in its chat. Where the chat is all there is (throne
+                      // inside Claude), Esc alone.
+                      !chatOnly() &&
                         Button(h, { kind: "link", hook: "link-button", label: "Terminal" }).on(
                           "click",
                           AppMessage.ToggledAgentView({ id, view: "terminal" }),
@@ -2186,6 +2202,16 @@ export const ChatView = (
               onHighlight: (index) => AppMessage.HighlightedMention({ index }),
               onPick: (mention) => AppMessage.PickedMention({ id, mention }),
             }),
+          talking !== null &&
+            talking.status !== "" &&
+            h.p
+              .key("talking")
+              .class("chat-talking mb-2 text-13 text-strong")
+              .attr("role", "status")
+              .children(
+                talking.on && h.span.class("mr-2 inline-block size-2 rounded-full bg-accent"),
+                talking.status,
+              ),
           OwnChromeChatLine(h, model, terminal),
           files.length > 0 && ChatFiles(h, id, terminal.address, files),
           // What is queued for the agent and not yet taken: each can be pulled
@@ -2232,7 +2258,9 @@ export const ChatView = (
               cx(
                 "compose-box flex items-end gap-2 rounded-box p-2",
                 // Longer than a narrow box's one row (app.css); a wide one just grows.
-                (draft.includes("\n") || draft.length > oneRow) && "compose-tall",
+                (draft.includes("\n") ||
+                  draft.length > (voice === null ? oneRow : oneRowTalking)) &&
+                  "compose-tall",
               ),
             )
             .children(
@@ -2259,6 +2287,12 @@ export const ChatView = (
                   .ref(chatInput(peeked ? `behind:${id}` : id))
                   .attr("data-chat-draft", id)
                   .attr("aria-busy", transfer === "pending" ? "true" : "false")
+                  // Its end is still being spoken.
+                  .attrs(
+                    talking?.busy === true
+                      ? { readonly: "", "data-said": `${talking.words.length}` }
+                      : {},
+                  )
                   .class(
                     cx(
                       "compose-field min-h-control min-w-0 flex-1 resize-none border-0 bg-transparent text-14 text-strong placeholder:text-muted focus:outline-none",
@@ -2318,6 +2352,34 @@ export const ChatView = (
                     { preventDefault: true },
                   ),
               ),
+              voice !== null &&
+                h.button
+                  .key("talk")
+                  .class(
+                    buttonClass("icon", talking?.on === true),
+                    "talk-button chat-talk flex-none touch-none select-none",
+                  )
+                  .attr("type", "button")
+                  .attr("data-talk", "")
+                  .attr("data-mode", voice)
+                  .attr("data-sending", talking?.sending === true ? "true" : "false")
+                  .attr("data-blocked", blocked ? "true" : "false")
+                  .attr("data-cols", `${terminal.cols}`)
+                  .attr("data-rows", `${terminal.rows}`)
+                  .attr("aria-pressed", talking?.on === true ? "true" : "false")
+                  .attr("aria-label", "Talk: hold, or tap to start and stop")
+                  .attr("title", "Talk: hold, or click to start and stop")
+                  .disabled(blocked)
+                  .onMount(
+                    ChatVoice({ address: terminal.address }).pipe(
+                      Mount.map((report) =>
+                        "heard" in report
+                          ? AppMessage.HeardChatVoice({ id, text: report.heard })
+                          : AppMessage.ChangedChatVoice({ id, ...report }),
+                      ),
+                    ),
+                  )
+                  .children(Icon(h, "microphone")),
               // Shown once there is something to send (app.css).
               Button(h, {
                 kind: "primary",

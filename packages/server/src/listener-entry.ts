@@ -38,6 +38,17 @@ export async function listenerEntry(
 > {
   const refusal = refuse(request, role === "local", deps.assetTokens)
   if (refusal) return refusal
+  if (url.pathname === "/api/mic") {
+    if (role !== "local") return new Response("not found", { status: 404 })
+    // The guard covers cross-site GETs. Require a non-simple header and refuse
+    // browser requests even from this origin. Only the recorder needs this.
+    if (
+      request.headers.get("x-throne-mic") !== "1" ||
+      request.headers.has("origin") ||
+      request.headers.has("sec-fetch-site")
+    )
+      return new Response("recorder only", { status: 403 })
+  }
   let caller: AccessIdentity | undefined
   const eventHook = eventHookPath.test(url.pathname)
   if (eventHook && (role === "bots" || (role === "local" && request.method !== "POST")))

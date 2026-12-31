@@ -237,6 +237,11 @@ export async function run(s: System) {
       JSON.parse(await readFile(join(s.home, ".claude.json"), "utf8")).hasCompletedOnboarding,
       true,
     )
+    // Installed from here, it listens.
+    assert.deepEqual(
+      JSON.parse(await readFile(join(s.home, ".claude/settings.json"), "utf8")).voice,
+      { enabled: true, mode: "hold" },
+    )
 
     // Codex: two programs, installed at once, and a code to type for each one's own sign-in.
     await click(way("codex", ".setup-install"))

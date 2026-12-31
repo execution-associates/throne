@@ -9,6 +9,7 @@ import {
   ownRowTicked,
   permissionDialog,
 } from "../src/dialogs.ts"
+import { words } from "../src/permission-asks.ts"
 
 /** Records what was pressed and pasted; the screen is what the test says. */
 function terminal(screens: Array<string> = []) {
@@ -163,6 +164,39 @@ test("a file's dialog and a fetch's dialog keep their own question and fields", 
   expect(permissionDialog(fetch)?.body).toBe(
     "Claude wants to fetch content from example.com\nurl: https://example.com/\nprompt: What is the title?",
   )
+})
+
+test("a dialog at a phone's width is read whole, and is the same dialog as at a desk's", () => {
+  const at = (width: number, title: string[], path: string[], question: string[]) =>
+    permissionDialog(
+      [
+        "─".repeat(width),
+        ...title,
+        ...path,
+        "╌".repeat(width),
+        "  1 hello",
+        "╌".repeat(width),
+        ...question,
+        " ❯ 1. Yes",
+        "   2. No",
+      ].join("\n"),
+    )
+  const desk = at(
+    120,
+    [" Create file · from the general-purpose agent"],
+    [" packages/server/src/connections/provider-settings.ts"],
+    [" Do you want to create packages/server/src/connections/provider-settings.ts?"],
+  )
+  const phone = at(
+    44,
+    [" Create file · from the general-purpose", " agent"],
+    [" packages/server/src/connections/provider-se", " ttings.ts"],
+    [" Do you want to create", " packages/server/src/connections/provider-se", " ttings.ts?"],
+  )
+  expect(phone?.question).toMatch(/^Do you want to create packages.*ttings\.ts\?$/)
+  expect(phone?.body).toContain("1 hello")
+  expect(words(phone)).toBe(words(desk))
+  expect(words(phone)).not.toBe("")
 })
 
 test("a screen without a permission dialog reads as none", () => {

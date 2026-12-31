@@ -26,6 +26,7 @@ import { run as push } from "./push.ts"
 import { run as formerName } from "./former-name.ts"
 import { run as gatewaySignIn } from "./gateway-signin.ts"
 import { run as tabs } from "./tabs.ts"
+import { run as phoneTerminal } from "./phone-terminal.ts"
 
 // THRONE_TEST_SHARD="1/2" runs every second journey, from the first: CI splits them
 // over runners (infra/verify/jobs.ts). Dealt in turn, as the longest come first.
@@ -88,7 +89,7 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
   )
   test(
     "an agent receives its Inbox answer and resumes the same conversation",
-    () => journey("agent", agent, { motion: true }),
+    () => journey("agent", agent, { motion: true, microphone: true }),
     420_000,
   )
   test(
@@ -185,6 +186,11 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
     "three tabs of one browser each show their agent and hear it, over plain HTTP and a restart",
     () => journey("tabs", tabs),
     120_000,
+  )
+  test(
+    "a phone works a terminal by its keys and its text field, and a terminal takes the size of the screen in use",
+    () => journey("phone-terminal", phoneTerminal, { microphone: true }),
+    180_000,
   )
   test("two editors share a document and reload it", () => journey("docs", docs), 90_000)
   test(

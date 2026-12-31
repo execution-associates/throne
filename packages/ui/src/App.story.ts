@@ -40,6 +40,7 @@ import {
   SaveUiState,
   SavePane,
   SaveAgentView,
+  SendToTerminal,
   ExchangeDraft,
   LoadSdkStream,
   LoadRemote,
@@ -1595,6 +1596,53 @@ describe("the app", () => {
     }),
   )
 
+  it.effect("a send from under the terminal that a dialog refuses comes back with its files", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      const id = "t1"
+      const file = {
+        key: "f1",
+        name: "a.png",
+        image: true,
+        state: "sending" as const,
+        sent: 0,
+        size: 1,
+        path: null,
+        error: null,
+      }
+      s.send(
+        AppMessage.ChangedFleet({
+          fleet: fleetOf({
+            ...blocked(id, 100),
+            program: "claude",
+            status: { state: "idle", kind: null, msg: null },
+          }),
+        }),
+      )
+      s.send(AppMessage.UpdatedDraft({ key: "chat:t1", value: "what is wrong here?" }))
+      s.send(AppMessage.ChangedChatFile({ id, file }))
+      s.send(
+        AppMessage.ChangedChatFile({
+          id,
+          file: { ...file, state: "landed", sent: 1, path: "/tmp/a.png" },
+        }),
+      )
+      // Into the prompt there, checked by throne, never the chat's queue.
+      s.send(AppMessage.SentChat({ id, typed: true }))
+      assert.strictEqual(s.model.drafts["chat:t1"], "")
+      s.resolve(
+        SendToTerminal,
+        AppMessage.NotSentChat({
+          id,
+          text: "what is wrong here?",
+          reason: "it is waiting on a dialog; answer that first",
+        }),
+      )
+      assert.strictEqual(s.model.drafts["chat:t1"], "what is wrong here?")
+      assert.strictEqual(s.model.chatFiles[id]?.length, 1)
+    }),
+  )
+
   it.effect("switching views during an omp review leaves drafts alone without a warning", () =>
     Effect.gen(function* () {
       const s = yield* story()
@@ -1612,6 +1660,58 @@ describe("the app", () => {
       assert.strictEqual(s.model.drafts["chat:t1"], "unsent")
       assert.isNotOk(s.model.notice)
       s.expectNone()
+    }),
+  )
+
+  it.effect("a phone's Chat takes in what was said at the terminal's prompt", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      const id = "t1"
+      const key = "phone:t1"
+      const reply = { id, terminal: id, original: "", cursor: 0, status: "ok" as const }
+      const pick = (view: "chat" | "terminal") => {
+        s.send(AppMessage.PickedPaneView({ page: id, view }))
+        s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id: key, ok: true }))
+      }
+      s.send(AppMessage.ChangedNarrow({ narrow: true }))
+      const claude = terminal(id, { program: "claude", labels: { "throne.voice": "hold" } })
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(claude) }))
+      pick("terminal")
+      s.send(AppMessage.UpdatedDraft({ key: "chat:t1", value: "typed" }))
+      pick("chat")
+      s.resolve(
+        ExchangeDraft,
+        AppMessage.ExchangedDraft({ ...reply, action: "read", text: "said" }),
+      )
+      assert.strictEqual(s.model.drafts["chat:t1"], "typed said")
+      s.resolve(ExchangeDraft, AppMessage.ExchangedDraft({ ...reply, action: "clear", text: "" }))
+      // The prompt changed as it was taken: going back to the Chat reads it again.
+      pick("terminal")
+      pick("chat")
+      s.resolve(
+        ExchangeDraft,
+        AppMessage.ExchangedDraft({ ...reply, action: "read", text: "more" }),
+      )
+      s.resolve(
+        ExchangeDraft,
+        AppMessage.ExchangedDraft({ ...reply, action: "clear", text: "more!", status: "conflict" }),
+      )
+      assert.strictEqual(s.model.draftTransfers[id], "conflict")
+      pick("terminal")
+      pick("chat")
+      s.resolve(ExchangeDraft, AppMessage.ExchangedDraft({ ...reply, action: "read", text: "" }))
+      assert.isUndefined(s.model.draftTransfers[id])
+      s.send(AppMessage.UpdatedDraft({ key: "chat:t1", value: "typed said" }))
+      // A prompt that cannot be read holds nothing up.
+      pick("terminal")
+      pick("chat")
+      s.resolve(
+        ExchangeDraft,
+        AppMessage.ExchangedDraft({ ...reply, action: "read", text: "", status: "unavailable" }),
+      )
+      assert.isUndefined(s.model.draftTransfers[id])
+      assert.isTrue(s.model.notice?.text.startsWith("Chat couldn't read"))
+      assert.strictEqual(s.model.drafts["chat:t1"], "typed said")
     }),
   )
 
@@ -1755,15 +1855,30 @@ describe("the app", () => {
       }),
   )
 
-  it.effect("a phone keeps no Chat or Terminal pick: the desktop's stays as it was", () =>
+  it.effect("a phone's Chat or Terminal pick is its own: the desktop's stays as it was", () =>
     Effect.gen(function* () {
       const s = yield* story(undefined, {}, { t1: "terminal", "bot:jessica": "terminal" })
       s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1", { program: "claude" })) }))
+      const shown = () => viewOf(s.model, s.model.world.terminals[0]!)
+      assert.strictEqual(shown(), "terminal")
+      // A phone opens on the Chat, whatever a desk picked.
       s.send(AppMessage.ChangedNarrow({ narrow: true }))
-      s.send(AppMessage.ToggledAgentView({ id: "t1", view: "chat" }))
+      assert.strictEqual(shown(), "chat")
+      s.expectNone()
+      s.send(AppMessage.PickedPaneView({ page: "t1", view: "terminal" }))
+      s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id: "phone:t1", ok: true }))
+      assert.strictEqual(shown(), "terminal")
+      s.send(AppMessage.PickedPaneView({ page: "t1", view: "chat" }))
+      s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id: "phone:t1", ok: true }))
       s.send(AppMessage.ChangedRoute({ route: botRoute("jessica", "chat") }))
       s.expectNone()
-      assert.deepStrictEqual(s.model.agentView, { t1: "terminal", "bot:jessica": "terminal" })
+      assert.deepStrictEqual(s.model.agentView, {
+        t1: "terminal",
+        "bot:jessica": "terminal",
+        "phone:t1": "chat",
+      })
+      s.send(AppMessage.ChangedNarrow({ narrow: false }))
+      assert.strictEqual(shown(), "terminal")
     }),
   )
 
@@ -1822,14 +1937,14 @@ describe("the app", () => {
         s.model.world.transcripts.t1?.events.map((event) => event.text),
         ["Fix it", "Done."],
       )
-      // A desktop opens it on its Chat until Settings says the Terminal; a phone always does.
+      // A desktop opens it on its Chat until Settings says the Terminal; a phone does whatever that says.
       assert.strictEqual(viewOf(s.model, s.model.world.terminals[0]!), "chat")
       s.send(AppMessage.ChangedNarrow({ narrow: true }))
       assert.strictEqual(viewOf(s.model, s.model.world.terminals[0]!), "chat")
     }),
   )
 
-  it.effect("an omp agent has a chat as a Claude Code one does, the only view on a phone", () =>
+  it.effect("an omp agent has a chat as a Claude Code one does, the first view on a phone", () =>
     Effect.gen(function* () {
       const s = yield* story()
       const omp = done("t5", 5, {
