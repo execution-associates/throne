@@ -10,6 +10,7 @@ export const Chat = Schema.Struct({
   at: Schema.String,
   icon: Schema.String,
   color: Schema.String,
+  archived: Schema.Boolean,
 })
 export type Chat = typeof Chat.Type
 

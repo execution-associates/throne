@@ -758,6 +758,8 @@ export async function claudeStandIn(s: System) {
         return Response.json({ session: { created_for_hearth_channel_id: "chan_doors" } })
       if (pathname === "/v1/code/channels/chan_doors")
         return Response.json({ channel: { id: "chan_doors", has_unread: true } })
+      // Reading an unread one marks it read.
+      if (pathname === "/v1/code/channels/chan_doors/mark_read") return Response.json({})
       if (pathname === "/v1/code/channels/chan_doors/timeline")
         return Response.json({
           data: [

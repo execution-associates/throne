@@ -1087,6 +1087,36 @@ const railSection = (
     .children(head, folded ? false : body)
 }
 
+/** The archived ones of a section, under a fold of their own that starts closed. */
+const ArchivedChats = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  section: string,
+  chats: ReadonlyArray<Chat>,
+  place: Place,
+) => {
+  if (chats.length === 0) return false
+  // A section is open unless folded, so what is kept of this one says it is open.
+  const open = model.folded[section] === true
+  return h.div.class("flex flex-col").children(
+    h.button
+      .class(
+        "claude-archived mx-row flex min-h-row cursor-pointer items-center gap-2 rounded-control pl-6 text-12 text-muted hover:text-strong",
+      )
+      .attr("type", "button")
+      .attr("aria-expanded", open ? "true" : "false")
+      .on("click", AppMessage.ToggledRailSection({ section }))
+      .children(
+        `Archived ${chats.length}`,
+        h.span
+          .class("grid place-items-center transition-transform", open && "rotate-90")
+          .attr("aria-hidden", "true")
+          .children(Icon(h, "chevron", { small: true })),
+      ),
+    open && ChatRows(h, chats, place),
+  )
+}
+
 /** The Duet channels, or the Claude projects: each with its own mark, and a dot when unread. */
 const ChatRows = (h: Html.H<AppMessage>, chats: ReadonlyArray<Chat>, place: Place) =>
   List(
@@ -1100,7 +1130,7 @@ const ChatRows = (h: Html.H<AppMessage>, chats: ReadonlyArray<Chat>, place: Plac
         mark: chatMark(h, chat),
         title: chat.name,
         titleText: chat.name,
-        titleTone: chat.unread ? "strong" : "ink",
+        titleTone: chat.unread ? "strong" : chat.archived ? "muted" : "ink",
         meta: chat.unread ? unreadDot(h) : undefined,
         gutter: true,
         here,
@@ -1161,8 +1191,27 @@ const WorkSections = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         chats.length > 0 &&
         section(
           name,
-          SectionHead(h, model, name.toLowerCase(), name, chats.length),
-          ChatRows(h, chats, place),
+          SectionHead(
+            h,
+            model,
+            name.toLowerCase(),
+            name,
+            chats.filter((one) => !one.archived).length,
+          ),
+          h.div.class("flex flex-col").children(
+            ChatRows(
+              h,
+              chats.filter((one) => !one.archived),
+              place,
+            ),
+            ArchivedChats(
+              h,
+              model,
+              `${name.toLowerCase()}-archived`,
+              chats.filter((one) => one.archived),
+              place,
+            ),
+          ),
         )
       )
     }),

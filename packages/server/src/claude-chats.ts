@@ -17,6 +17,7 @@ export interface ClaudeChat {
   readonly kind: "duet" | "project"
   readonly unread: boolean
   readonly at: string
+  readonly archived: boolean
   /** The icon and colour Claude draws it with, by Claude's names; empty when it has none. */
   readonly icon: string
   readonly color: string
@@ -122,7 +123,8 @@ export function claudeChats(deps: {
       id,
       name,
       kind: "duet",
-      unread: channel.has_unread === true,
+      unread: channel.has_unread === true && channel.archived_at == null,
+      archived: channel.archived_at != null,
       at: text(channel.last_activity_at),
       icon: text(channel.icon),
       color: text(channel.color),
@@ -132,15 +134,13 @@ export function claudeChats(deps: {
   const projects = async (): Promise<ReadonlyArray<ClaudeChat>> => {
     const got = await read("Claude's projects", "/v1/code/channels?scope=all")
     return rows(got.data)
-      .filter(
-        (one) =>
-          one.caller_own_project === true && one.archived_at == null && one.disabled_at == null,
-      )
+      .filter((one) => one.caller_own_project === true && one.disabled_at == null)
       .map((one) => ({
         id: text(one.id),
         name: text(one.name),
         kind: "project" as const,
-        unread: one.has_unread === true,
+        unread: one.has_unread === true && one.archived_at == null,
+        archived: one.archived_at != null,
         at: text(one.last_activity_at),
         icon: text(one.icon),
         color: text(one.color),

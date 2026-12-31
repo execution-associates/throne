@@ -237,9 +237,14 @@ export const ClaudePage = Html.component({
         .children(
           chatMark(h, one),
           h.span
-            .class("truncate-1 min-w-0 flex-1", one.unread && "font-medium text-strong")
+            .class(
+              "truncate-1 min-w-0 flex-1",
+              one.unread && "font-medium text-strong",
+              one.archived && "text-muted",
+            )
             .children(one.name),
           one.unread && unreadDot(h),
+          one.archived && h.span.class("flex-none text-12 text-muted").children("archived"),
         )
     const group = (title: string, kind: Chat["kind"]) =>
       h.section
@@ -247,7 +252,10 @@ export const ClaudePage = Html.component({
         .class("flex flex-col gap-1")
         .children(
           h.h2.class("px-2 pt-2 text-12 font-medium text-muted").children(title),
-          ...(model.chats ?? []).filter((one) => one.kind === kind).map(entry),
+          ...(model.chats ?? [])
+            .filter((one) => one.kind === kind)
+            .toSorted((a, b) => Number(a.archived) - Number(b.archived))
+            .map(entry),
         )
 
     const message = (one: Said) => {
@@ -320,33 +328,37 @@ export const ClaudePage = Html.component({
               model.error !== "" && Problem(h, model.error),
             ),
           ),
-        h.form
-          .class("claude-composer mx-auto flex w-full max-w-chat flex-col gap-1 px-3 pb-3")
-          .on("submit", M.ClickedSend(), { preventDefault: true })
-          .children(
-            model.unsent !== "" && Problem(h, model.unsent),
-            h.div.class("flex items-end gap-2").children(
-              h.textarea
-                .class(fieldClass("claude-input min-h-row flex-1 resize-none py-2"))
-                .attr("rows", "2")
-                .attr("aria-label", thread === "" ? "Message" : "Reply")
-                .attr("placeholder", thread === "" ? `Message ${open?.name ?? ""}` : "Reply…")
-                .value(model.draft)
-                .on("input", ({ value }) => M.Typed({ text: value }))
-                .on(
-                  "keydown",
-                  ({ key, shift, meta, ctrl, composing }) =>
-                    sends({ key, shift, meta, ctrl, composing }) ? M.ClickedSend() : undefined,
-                  { preventDefault: true },
+        open?.archived === true
+          ? h.p
+              .class("claude-closed px-3 pb-4 text-center text-13 text-muted")
+              .children("This one is archived.")
+          : h.form
+              .class("claude-composer mx-auto flex w-full max-w-chat flex-col gap-1 px-3 pb-3")
+              .on("submit", M.ClickedSend(), { preventDefault: true })
+              .children(
+                model.unsent !== "" && Problem(h, model.unsent),
+                h.div.class("flex items-end gap-2").children(
+                  h.textarea
+                    .class(fieldClass("claude-input min-h-row flex-1 resize-none py-2"))
+                    .attr("rows", "2")
+                    .attr("aria-label", thread === "" ? "Message" : "Reply")
+                    .attr("placeholder", thread === "" ? `Message ${open?.name ?? ""}` : "Reply…")
+                    .value(model.draft)
+                    .on("input", ({ value }) => M.Typed({ text: value }))
+                    .on(
+                      "keydown",
+                      ({ key, shift, meta, ctrl, composing }) =>
+                        sends({ key, shift, meta, ctrl, composing }) ? M.ClickedSend() : undefined,
+                      { preventDefault: true },
+                    ),
+                  Button(h, {
+                    label: "Send",
+                    type: "submit",
+                    pending: model.sending,
+                    hook: "claude-send",
+                  }),
                 ),
-              Button(h, {
-                label: "Send",
-                type: "submit",
-                pending: model.sending,
-                hook: "claude-send",
-              }),
-            ),
-          ),
+              ),
       )
 
     return h.div.class(pageClass, "claude-page h-full").children(

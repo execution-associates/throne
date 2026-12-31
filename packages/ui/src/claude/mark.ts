@@ -28,10 +28,10 @@ const glyphs: Readonly<Record<string, IconName>> = {
   Ticket: "chat-ticket",
 }
 
-export const chatMark = <M>(h: Html.H<M>, chat: Pick<Chat, "icon" | "color">) =>
+export const chatMark = <M>(h: Html.H<M>, chat: Pick<Chat, "icon" | "color" | "archived">) =>
   h.span
     .class("claude-mark grid place-items-center [&_svg]:size-3.5")
-    .attr("data-tint", chat.color || undefined)
+    .attr("data-tint", chat.archived ? undefined : chat.color || undefined)
     .attr("aria-hidden", "true")
     .children(Icon(h, glyphs[chat.icon.replace(/^Aibo2_/, "")] ?? "chat"))
 
