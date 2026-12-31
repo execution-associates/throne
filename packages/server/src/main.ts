@@ -48,7 +48,8 @@ import { Services } from "./jobs/services.ts"
 import { Pipelines } from "./jobs/pipeline.ts"
 import { JobError, JobStore } from "./jobs/store.ts"
 import { serveJobUi } from "./jobs/ui.ts"
-import { agentMachine, workParams } from "./agent-machine.ts"
+import { jobWork } from "./jobs/work.ts"
+import { agentHome, agentMachine, isAgentMachine, workParams } from "./agent-machine.ts"
 import { AgentAsks } from "./agent-asks.ts"
 import { AskCloudDelivery, reachable } from "./ask-cloud-delivery.ts"
 import { AskDelivery } from "./ask-delivery.ts"
@@ -914,7 +915,7 @@ const bots = new Bots(store, {
   connected: () => fleet.client() !== undefined,
   fleet: () => fleet.snapshot(),
   made: (name) => people.worksFor("bot", name),
-  run: (params) => runProgram(params, coreCall),
+  run: (params) => runProgram(params, agentMachine ? call : coreCall),
   kill: async (terminal) => {
     await call("terminal.kill", { terminal })
     // Nobody reads a stopped bot's finished record, and they would pile up.
@@ -943,7 +944,9 @@ const bots = new Bots(store, {
     // The gateway is on this machine's loopback; a bot elsewhere does not reach it.
     return profileEnv(profile, {
       gateway:
-        bot.machine === null ? sessionGateway(gatewayUrl(), llmService.current()) : undefined,
+        bot.machine === null || isAgentMachine(bot.machine)
+          ? sessionGateway(gatewayUrl(), llmService.current())
+          : undefined,
       resolve: resolveRef,
       db: store,
     })
@@ -951,14 +954,24 @@ const bots = new Bots(store, {
   chat: async (bot) => refreshChat(bot, (await provisionSettings()).chat, folderOf(bot)),
   gatewayServers: (bot) => startBotGateway(bot, folderOf(bot), gateway, botToolsSettings()),
   omp: async (bot) => ({
-    extension: await prepareOmpExtension(),
-    overlay: await prepareOmpBotOverlay(undefined, bot.model ?? ""),
+    ...(agentMachine
+      ? await jobWork("omp", bot.model ?? "")
+      : {
+          extension: await prepareOmpExtension(),
+          overlay: await prepareOmpBotOverlay(undefined, bot.model ?? ""),
+        }),
     note: ompBotNote,
     // Where its extension reaches this throne.
-    env: { THRONE_URL: `http://127.0.0.1:${server.port}` },
+    env: { THRONE_URL: pushBase(bot)! },
   }),
-  importClaude: (bot, configDir, session) => importClaudeSession(bot.folder, configDir, session),
-  ompSessionExists: async (path) => (await stat(path).catch(() => undefined))?.isFile() === true,
+  importClaude: (bot, configDir, session) =>
+    agentMachine
+      ? jobWork("session", bot.folder, configDir, session)
+      : importClaudeSession(bot.folder, configDir, session),
+  ompSessionExists: async (path) =>
+    agentMachine
+      ? jobWork("hasSession", path)
+      : (await stat(path).catch(() => undefined))?.isFile() === true,
   mcpNames: async (bot) => Object.keys((await readMcpFile(folderOf(bot))).mcpServers ?? {}),
   // Its chat token and throne's own address, which its channel servers push with.
   // The address is this throne's own, never one a file kept: a file outlives a move of throne's port.
@@ -975,6 +988,12 @@ const bots = new Bots(store, {
   tidyFolder: (bot: BotSpec) => removeStaleBrowserEntries(folderOf(bot)),
 })
 // Bots' names are read before anything asks for them (pins, nesting, bot tokens).
+if (agentMachine) {
+  const { adoptWorkFolders } = await import("./work-folders.ts")
+  await adoptWorkFolders(store, stateDir()).catch(() =>
+    console.error("Check the ownership of work folders. Transfer will retry on restart."),
+  )
+}
 await bots.load()
 // Bot liveness (alerts.ts): judged, alerted and heartbeaten only by the
 // runner lease's holder; every throne on the database reads the stored result.
@@ -1113,7 +1132,7 @@ const jobRunner = new JobRunner({
   store: jobStore,
   asJob: (job, work) => asWorker(people.whom("job", job), work),
   secrets: agentSecrets,
-  root: join(stateDir(), "jobs"),
+  root: join(agentMachine ? join(agentHome, ".throne") : stateDir(), "jobs"),
   localUrl: () => localListening.promise,
   sendToBot: async (bot, text, clientId) => {
     const admin = await chat.admin()
@@ -1199,7 +1218,7 @@ const jobClock = new JobClock(jobStore, jobRunner, console.log, Date.now, (event
 const services = new Services({
   store: jobStore,
   runner: jobRunner,
-  root: join(stateDir(), "services"),
+  root: join(agentMachine ? join(agentHome, ".throne") : stateDir(), "services"),
   held: () => runsLoops && !shuttingDown && runner.held(),
   failing: (run) => jobAlerts.ended(run),
   log: (line) => console.log(line),
@@ -2882,7 +2901,17 @@ function routesFor(role: Role) {
       }),
     )
   }
-  if (role === "bots") return httpHandler(routes)
+  if (role === "bots") {
+    if (agentMachine)
+      routes.push(
+        route("/api/job-sdk/*", ({ request, url }) =>
+          request.method === "POST"
+            ? jobRunner.serveSdk(request, url.pathname.slice("/api/job-sdk/".length))
+            : apiMissing(),
+        ),
+      )
+    return httpHandler(routes)
+  }
   routes.push(
     route("/hooks/mcp-events/*", ({ request, url }) => {
       const match = eventHookPath.exec(url.pathname)
@@ -3254,11 +3283,20 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
   })
 
 listeners = Context.get(
-  await buildLayer(runtime, httpListenersLive({ port, env: process.env, listen })),
+  await buildLayer(
+    runtime,
+    httpListenersLive({
+      port,
+      env: agentMachine
+        ? { ...process.env, THRONE_LISTEN_BOTS: process.env.THRONE_LISTEN_BOTS || "8390" }
+        : process.env,
+      listen,
+    }),
+  ),
   HttpListeners,
 )
 const server = listeners.local
-localListening.resolve(`http://127.0.0.1:${server.port}`)
+localListening.resolve(`http://127.0.0.1:${agentMachine ? listeners.bots!.port : server.port}`)
 console.log(`throne listening on http://${server.hostname}:${server.port}`)
 
 const botsServer = listeners.bots

@@ -1,4 +1,4 @@
-import { isAgentMachine } from "./agent-machine.ts"
+import { agentMachine, isAgentMachine } from "./agent-machine.ts"
 // Bots: long-lived Claude Code (or omp) sessions throne keeps running. A bot is a row
 // (its folder, its machine, how to launch it) and, while it runs, a terminal
 // carrying its name as a label. herdr-core never reruns a program, so throne
@@ -182,7 +182,7 @@ const harnessOf = (row: Pick<Row, "harness">): BotHarness =>
 const specOf = (row: Row): BotSpec => ({
   name: row.name,
   folder: row.folder,
-  machine: row.machine,
+  machine: row.machine ?? agentMachine,
   harness: harnessOf(row),
   model: row.model,
   profile: row.profile,
@@ -474,9 +474,7 @@ export class Bots {
     if (harness !== "claude" && harness !== "omp") {
       throw new BotError("a harness is claude or omp", 400)
     }
-    if (input.machine && isAgentMachine(String(input.machine)))
-      throw new BotError("Choose a separate machine for a bot or leave its machine blank.", 400)
-    if (harness === "omp" && input.machine) {
+    if (harness === "omp" && input.machine && !isAgentMachine(String(input.machine))) {
       // Its channel events reach it through throne's omp extension, on this machine only.
       throw new BotError("an omp bot runs on this machine only", 400)
     }
@@ -660,6 +658,7 @@ export class Bots {
   }
 
   private terminalOf(name: string, machine: string | null, fleet: Fleet): Terminal | undefined {
+    machine ??= agentMachine
     // Around a restart the old terminal and the new can both be listed: the newest is the bot.
     return fleet.terminals
       .filter(
@@ -712,7 +711,7 @@ export class Bots {
     return {
       terminal,
       folder: row.folder,
-      machine: row.machine,
+      machine: row.machine ?? agentMachine,
       harness: terminal.labels["throne.harness"] === "omp" ? "omp" : "claude",
     }
   }
@@ -774,7 +773,7 @@ export class Bots {
     }
     this.attempts.set(row.name, attempt)
     const spec = specOf(row)
-    const machine = row.machine
+    const machine = spec.machine
     await this.migrate(row, spec)
     // Its environment is its fnox store: the session runs under `fnox exec`.
     const environment = this.core.environment(spec)

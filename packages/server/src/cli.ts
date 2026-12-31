@@ -26,6 +26,11 @@ if (process.argv[2] === "update-worker") {
   process.exit(0)
 }
 const command = process.argv[2]
+if (command === "job-work") {
+  const { runJobWork } = await import("./jobs/work.ts")
+  await runJobWork()
+  process.exit(0)
+}
 if (
   command !== undefined &&
   ![

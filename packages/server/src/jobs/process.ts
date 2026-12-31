@@ -1,3 +1,4 @@
+import { agentMachine, supervisedWork } from "../agent-machine.ts"
 // A part's script as this machine runs it: a process of Bun's in the revision's folder, in a group
 // of its own that dies with throne. What is asked of it, and what is kept of what it says, is the
 // runner's (runner.ts).
@@ -30,19 +31,22 @@ const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
 export function startScript(dir: string, env: Readonly<Record<string, string>>): ScriptProcess {
   const runner = bun()
   const line = [...runner.command, starterFile].map(shellQuote).join(" ")
-  const proc = Bun.spawn(["/bin/sh", "-c", supervise, "throne", line], {
-    cwd: dir,
+  const work = supervisedWork(supervise, line, dir, bothVariables({ ...runner.env, ...env }))
+  const proc = Bun.spawn(work.argv, {
+    cwd: work.cwd,
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
     detached: true,
-    env: bothVariables({
-      HOME: homedir(),
-      PATH: process.env.PATH ?? "/usr/bin:/bin",
-      LANG: process.env.LANG ?? "C.UTF-8",
-      ...runner.env,
-      ...env,
-    }),
+    env: agentMachine
+      ? {}
+      : bothVariables({
+          HOME: homedir(),
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+          LANG: process.env.LANG ?? "C.UTF-8",
+          ...runner.env,
+          ...env,
+        }),
   })
   return {
     pid: proc.pid,
@@ -56,7 +60,7 @@ export function startScript(dir: string, env: Readonly<Record<string, string>>):
       return proc.signalCode
     },
     begin: () => {
-      proc.stdin.write("start\n")
+      proc.stdin.write(work.start)
       proc.stdin.flush()
     },
     release: () => {
@@ -65,6 +69,7 @@ export function startScript(dir: string, env: Readonly<Record<string, string>>):
       } catch {}
     },
     kill: () => {
+      if (agentMachine) proc.stdin.end()
       try {
         process.kill(-proc.pid, "SIGKILL")
       } catch {}

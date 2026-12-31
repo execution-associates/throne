@@ -1,3 +1,4 @@
+import { agentMachine } from "../agent-machine.ts"
 // Service jobs: jobs whose spec has `service`, each a program kept running.
 //
 // `enabled` is what is wanted; the supervisor makes it so, once a second, in
@@ -6,7 +7,8 @@
 // end, so there is nothing to replay. Its process is throne's child, in a
 // group that dies with throne, so a throne that restarts starts it again.
 import { randomBytes } from "node:crypto"
-import { mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync } from "node:fs"
+import { jobWork } from "./work.ts"
+import { readdirSync, readFileSync, readlinkSync } from "node:fs"
 import { join } from "node:path"
 import { type JobRunner, runLog, type Script } from "./runner.ts"
 import { type Job, JobError, type JobStore, type RunSummary } from "./store.ts"
@@ -108,6 +110,7 @@ function alive(pgid: number): boolean {
 }
 
 function signal(script: Script, name: "SIGTERM" | "SIGKILL"): void {
+  if (agentMachine && name === "SIGKILL") script.proc.release()
   try {
     process.kill(-script.proc.pid, name)
   } catch {}
@@ -475,7 +478,7 @@ export class Services {
       restarts: Number(had?.restarts ?? 0) + (again ? 1 : 0),
     })
     const data = this.dataDir(job.id)
-    mkdirSync(data, { recursive: true, mode: 0o700 })
+    await jobWork("makeData", data)
     const script = await runner.serve(run, job, {
       ...service.env,
       THRONE_SERVICE: "1",
@@ -573,7 +576,9 @@ export class Services {
         }
       }
       if (one.script !== script || one.stopping) return
-      const wide = openPorts(script.proc.pid)
+      const wide = agentMachine
+        ? await jobWork("ports", script.proc.pid)
+        : openPorts(script.proc.pid)
       if (wide.length > 0) {
         await this.giveUp(
           one,
@@ -694,7 +699,7 @@ export class Services {
       await this.end(one)
       this.going.delete(jobId)
     }
-    rmSync(this.dataDir(jobId), { recursive: true, force: true })
+    await jobWork("dropData", this.dataDir(jobId))
   }
 
   /** Throne is stopping: they all are, and it waits for them. */

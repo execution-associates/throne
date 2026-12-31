@@ -1,3 +1,4 @@
+import { agentLauncher, agentMachine } from "../agent-machine.ts"
 import type { GatewayServer } from "@throne/protocol"
 import { discovery, eventError, eventParams, type EventFrame, type Upstream } from "./client.ts"
 import {
@@ -438,7 +439,11 @@ export class StdioClient implements Upstream {
     if (!s.command) throw new Error("no command")
     const { plain, secret } = await this.environment()
     const secrets = Object.entries(secret)
-    const machine = s.host ? await this.options.machine?.(s.host) : undefined
+    const machine = s.host
+      ? await this.options.machine?.(s.host)
+      : agentMachine
+        ? { via: true, target: agentLauncher }
+        : undefined
     if (s.host && !machine) throw new Error("could not start the command")
     const launch = machine ? remoteLaunch(s, machine, { ...plain, ...secret }) : undefined
     const env: Record<string, string> = {}

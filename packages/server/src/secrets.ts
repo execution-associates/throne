@@ -1,3 +1,4 @@
+import { agentMachine } from "./agent-machine.ts"
 // Throne's own secrets. One typed into Settings (the calendar's password, a
 // model profile's auth token) is kept in the database's `secrets` table, read only
 // where it is used and never returned by an API, written to a log or put in
@@ -43,6 +44,8 @@ export async function resolveRef(value: string): Promise<string> {
     return keptSecret(value.slice(7))
   }
   if (value.startsWith("env:")) {
+    if (agentMachine)
+      throw new SecretError("Service environment references are unavailable on this machine")
     const found = process.env[value.slice(4)]
     if (found === undefined) throw new SecretError(`${value} is not set`)
     return found

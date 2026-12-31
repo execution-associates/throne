@@ -18,15 +18,8 @@ import type { PushItem } from "../push/model.ts"
 import { createHash, randomBytes } from "node:crypto"
 import { join } from "node:path"
 import type { AgentSecrets } from "../agent-secrets.ts"
-import {
-  type Build,
-  buildRevision,
-  built,
-  checkOf,
-  copyBuild,
-  dropBuild,
-  refreshSdk,
-} from "./build.ts"
+import { type Build } from "./build.ts"
+import { jobWork } from "./work.ts"
 import { checkFile } from "./hook-check.ts"
 import { type ScriptProcess, startScript } from "./process.ts"
 import { retryDelaySeconds, secretsOf, hooksOf, type JobSpec } from "./spec.ts"
@@ -565,7 +558,7 @@ export class JobRunner implements JobWorkService {
     if (spec.bot) return { ok: true, at: Date.now() }
     const dir = join(this.deps.root, jobId, `r${revision}`)
     return this.once(dir, async () => {
-      const done = await buildRevision(dir, spec)
+      const done = await jobWork("buildRevision", dir, spec)
       await this.deps.store.setBuild(jobId, revision, done)
       return done
     })
@@ -578,10 +571,10 @@ export class JobRunner implements JobWorkService {
   async reuse(jobId: string, from: number, revision: number): Promise<Build | undefined> {
     const kept = await this.deps.store.buildOf(jobId, from)
     const had = join(this.deps.root, jobId, `r${from}`)
-    if (!kept?.ok || !built(had, kept.lock)) return undefined
+    if (!kept?.ok || !(await jobWork("built", had, kept.lock))) return undefined
     const dir = join(this.deps.root, jobId, `r${revision}`)
     return this.once(dir, async () => {
-      copyBuild(had, dir)
+      await jobWork("copyBuild", had, dir)
       const build = { ...kept, at: Date.now() }
       await this.deps.store.setBuild(jobId, revision, build)
       return build
@@ -595,7 +588,7 @@ export class JobRunner implements JobWorkService {
   async checkCode(job: Job): Promise<string | undefined> {
     return job.spec.files?.[checkFile] === undefined
       ? undefined
-      : checkOf(join(this.deps.root, job.id, `r${job.revision}`))
+      : jobWork("checkOf", join(this.deps.root, job.id, `r${job.revision}`))
   }
   /** Builds the jobs whose check of who calls isn't there: an earlier throne made none, or the folder went. */
   async readyChecks(): Promise<void> {
@@ -627,9 +620,9 @@ export class JobRunner implements JobWorkService {
     if (spec.bot) return { ok: true, at: Date.now() }
     const dir = join(this.deps.root, `.check-${randomBytes(8).toString("hex")}`)
     try {
-      return await buildRevision(dir, spec)
+      return await jobWork("buildRevision", dir, spec)
     } finally {
-      dropBuild(dir)
+      await jobWork("dropBuild", dir)
     }
   }
 
@@ -853,11 +846,11 @@ export class JobRunner implements JobWorkService {
     const build = await this.once(dir, async () => {
       // Looked at again under the folder's turn: a build that just finished counts.
       const kept = await store.buildOf(job.id, run.revision)
-      if (kept?.ok && built(dir, kept.lock)) {
-        refreshSdk(dir)
+      if (kept?.ok && (await jobWork("built", dir, kept.lock))) {
+        await jobWork("refreshSdk", dir)
         return kept
       }
-      const done = await buildRevision(dir, spec, kept?.ok ? kept.lock : undefined)
+      const done = await jobWork("buildRevision", dir, spec, kept?.ok ? kept.lock : undefined)
       await store.setBuild(job.id, run.revision, done)
       return done
     })

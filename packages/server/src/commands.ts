@@ -1,3 +1,4 @@
+import { agentHome, agentMachine, supervisedWork } from "./agent-machine.ts"
 import { homedir } from "node:os"
 import { isAbsolute } from "node:path"
 import type { Db } from "@throne/chat-server/pg"
@@ -124,6 +125,7 @@ class Run {
   }
   stop() {
     if (!this.proc || this.result) return
+    if (agentMachine) this.proc.stdin.end()
     // Pipelines and children may keep the output pipes open after the shell exits.
     try {
       process.kill(-this.proc.pid, "SIGKILL")
@@ -152,7 +154,14 @@ export class Commands {
     return row
   }
   private async create(args: typeof schedule.Type) {
-    const { command, cwd = homedir(), once_at, every_seconds, monitor, notify_agent } = args
+    const {
+      command,
+      cwd = agentMachine ? agentHome : homedir(),
+      once_at,
+      every_seconds,
+      monitor,
+      notify_agent,
+    } = args
     if (!command.trim() || command.includes("\0") || !isAbsolute(cwd) || cwd.includes("\0"))
       throw new Error("Supply a nonempty command and an absolute cwd")
     if (
@@ -362,8 +371,13 @@ export class Commands {
     const { row } = run
     let code: number | null = null
     try {
-      const proc = Bun.spawn(["/bin/sh", "-c", supervise, "throne", row.command], {
-        cwd: row.cwd,
+      const work = supervisedWork(
+        supervise,
+        row.command,
+        agentMachine && row.cwd === homedir() ? agentHome : row.cwd,
+      )
+      const proc = Bun.spawn(work.argv, {
+        cwd: work.cwd,
         stdin: "pipe",
         stdout: "pipe",
         stderr: "pipe",
@@ -382,7 +396,7 @@ export class Commands {
         ).changes
       )
         throw new Error("cancelled")
-      proc.stdin.write("start\n")
+      proc.stdin.write(work.start)
       await proc.stdin.flush()
       const [exit] = await Promise.all([
         proc.exited.then((value) => {

@@ -1444,7 +1444,7 @@ On the admin `/mcp` endpoint, call `schedule_command` with one of these argument
 { "command": "tail -n 0 -F /srv/app/events.log", "monitor": true, "notify_agent": "t7" }
 ```
 
-The server runs `/bin/sh -c` as its own user with `HOME`, `PATH` and `LANG`.
+The server runs `/bin/sh -c` as its own user, or as `agents` on a two-user install.
 The default directory is that user's home. Keep secrets out of commands and
 output. Throne stores both in throne's database and exposes them to admins.
 
@@ -2524,9 +2524,13 @@ for later changes from an administrator’s shell.
 Agents share their account with each other. They use the separate model gateway on
 loopback. Their terminals, file access and transcripts use the remote machine path.
 Live omp streams, draft transfer, local usage windows and stdio MCP handoff are unavailable
-for these agents. Bots (including omp bots) and jobs remain trusted service-user programs.
-Keep their code and credentials out of agent-writable folders. Administrators with access
-to the machine or its disk can still read it.
+for these agents. On this install bots, local stdio servers, scheduled commands,
+job builds and runs share the `agents` account. The bots listener on loopback
+(port 8390 by default) accepts bot tokens and per-run job SDK tokens. It does
+not serve the owner API. Service data and standard `~/bots/<name>` folders
+are copied once to the work account. Move any custom private bot directories
+to that account and update their paths before upgrading. Administrators with
+access to the machine or its disk can still read it.
 
 `packages/server/test/managed` has the relay in hostile hands and a browser that
 lies; the `link` and `link-browser` journeys have the rest of throne behind them,
