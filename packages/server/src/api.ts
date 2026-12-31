@@ -439,6 +439,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
   const gateway =
     deps.gateway ?? new Gateway(deps.store, { origins: () => ["http://127.0.0.1:8290"] })
   const pins = new Pins(deps.store)
+  /** Terminals just relaunched that the fleet has yet to list: their pins stay. */
+  const arriving = new Set<string>()
   /**
    * Which pins are of things gone: a bot deleted, or a terminal no longer
    * live on a machine throne sees now (one out of reach keeps its pins). A
@@ -455,10 +457,12 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         .filter((one) => one.live || (one.labels["throne.kind"] === "agent" && one.cwd))
         .map((one) => one.address),
     )
+    for (const address of arriving)
+      if (now.terminals.some((one) => one.address === address)) arriving.delete(address)
     return (key) => {
       const bot = botOfPin(key)
       if (bot !== undefined) return !names.has(bot)
-      return now.connected && seenMachines.has(machine(key)) && !kept.has(key)
+      return now.connected && seenMachines.has(machine(key)) && !kept.has(key) && !arriving.has(key)
     }
   }
   const terminal = (address: string) => fleet().terminals.find((one) => one.address === address)
@@ -1687,6 +1691,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     if (ran.address !== found.address) {
       await bind(ran.address, selected)
       // Everybody's, whoever brought it back.
+      arriving.add(ran.address)
       await pins.replace(found.address, ran.address)
       await projects.release(found.address)
       // If removal fails, the finished terminal is still resumable.
@@ -3325,7 +3330,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "resume_agent",
       description:
-        "Bring back an agent whose terminal finished: its own conversation (--resume, else --continue) in its folder, on its machine, with its title and labels, in a new terminal that stays as a shell when the agent exits. The finished one is removed; its folder is kept. Returns the new terminal.",
+        "Bring back an agent whose terminal finished: its own conversation (--resume, else --continue) in its folder, on its machine, with its title and labels, in a new terminal that stays as a shell when the agent exits. Its pin moves to it. The finished one is removed; its folder is kept. Returns the new terminal.",
       method: "POST",
       path: "agents/resume",
       input: S.Struct(agentArg),

@@ -170,6 +170,36 @@ export async function run(s: System) {
   // samples goes back under the bot: still itself, not the bot, to the inbox.
   await s.tool("move_agent", { agent: samples.address, parent: "ada" })
   await replyOwnership(s, restarted.address, [samples.address, tide.address])
+  await resumedKeepsPin(s, restarted.address)
+}
+
+/**
+ * As after a reboot: the terminal is finished, something else is pinned before
+ * it is back, and Resume brings it back under Pinned in the same place.
+ */
+async function resumedKeepsPin(s: System, address: string) {
+  const { page } = s
+  const pins = async () => (await s.api<Pins>("pins")).pins
+  const before = await pins()
+  await Bun.$`hc kill ${address}`.env(s.env).quiet()
+  await page.goto(`${s.base}/agent/${address}`)
+  await s.until(async () => {
+    const all = await s.tool<Array<Listed>>("list_agents", {})
+    return !all.some((one) => one.address === address)
+  }, "the survey finished")
+  await s.tool("pin_bot", { name: "dee", pinned: true })
+  assert.deepEqual(await pins(), [...before, "bot:dee"])
+  await s.tool("resume_agent", { agent: address })
+  const back = await s.until(async () => {
+    const all = await s.tool<Array<Listed & { title: string }>>("list_agents", {})
+    return all.find((one) => one.title === "Reef survey" && one.address !== address)
+  }, "the resumed survey")
+  assert.deepEqual(await pins(), [
+    ...before.map((key) => (key === address ? back.address : key)),
+    "bot:dee",
+  ])
+  await page.goto(`${s.base}/now`)
+  await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
 }
 
 /**
