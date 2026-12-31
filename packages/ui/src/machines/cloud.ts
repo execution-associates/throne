@@ -45,9 +45,9 @@ export const openCloud = (
 ) => {
   // This address belongs to the cloud machine even while another is in front.
   const { id, name, slug } = given
-  const path = machinePath(slug)
-  if (!path) throw new Error("Invalid cloud machine address")
-  const prefix = path.slice(0, -1)
+  const base = machinePath(slug)
+  if (!base) throw new Error("Invalid cloud machine address")
+  const prefix = base.slice(0, -1)
   const machine = { id, name }
   let times: Times = given.times
   let heard: number | null = null
