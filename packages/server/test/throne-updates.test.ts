@@ -2,7 +2,19 @@ import { test, expect } from "bun:test"
 import { readdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { upgrades, selectedDay, jobsQuiet } from "../src/throne-updates.ts"
+import { memoryStore } from "../src/store.ts"
+import {
+  configureUpdates,
+  readUpdates,
+  writeUpdates,
+  splitHost,
+  throneUpdates,
+  tickUpdates,
+  upgrades,
+  selectedDay,
+  jobsQuiet,
+  maySwitch,
+} from "../src/throne-updates.ts"
 import { updateHost } from "../src/update-host.ts"
 import {
   compatible,
@@ -132,5 +144,94 @@ test("a unit changing its main PID cancels escalation against the old process", 
   } finally {
     p.kill("SIGKILL")
     await p.exited
+  }
+})
+
+test("split service requests only a checked upgrade and reconciles the matching root result", async () => {
+  const db = await memoryStore()
+  const host = { ...splitHost }
+  const globals = globalThis as typeof globalThis & { THRONE_RELEASE_INFO?: string }
+  const info = globals.THRONE_RELEASE_INFO
+  let result: unknown = null
+  const requests: string[] = []
+  try {
+    configureUpdates(db)
+    splitHost.machine = "home"
+    splitHost.request = async (version) => {
+      requests.push(version)
+    }
+    splitHost.result = () => result
+    globals.THRONE_RELEASE_INFO = "host.schema.gateway"
+    const s = await readUpdates(db)
+    expect(s.mode).toBe("service")
+    expect(s.enabled).toBe(false)
+    const major = Number(s.current.split(".")[0])
+    const version = `${major}.999999.0`
+    const next = `${major + 1}.0.0`
+    s.latest = version
+    s.checkedAt = Date.now()
+    s.automaticVersion = next
+    await writeUpdates(db, s)
+    const update = { action: "update", version }
+    await expect(throneUpdates(false, update)).rejects.toThrow("owner")
+    await expect(throneUpdates(true, { ...update, version: next })).rejects.toThrow("again")
+    await expect(throneUpdates(true, { ...update, unverified: true })).rejects.toThrow("verified")
+    expect(requests).toEqual([])
+    expect(
+      (await throneUpdates(true, { ...update, pending: { version: next }, ok: true })).busy,
+    ).toBe(true)
+    expect(requests).toEqual([version])
+    const started = (await readUpdates(db)).pending!.started
+    const success = { version, ok: true, at: started + 1, message: "Installed." }
+    for (result of [
+      null,
+      { ...success, at: started - 1 },
+      { ...success, version: next },
+      { ...success, ok: "yes" },
+    ])
+      expect((await throneUpdates(true)).busy).toBe(true)
+    result = { ...success, ok: false, bad: true, message: "Verification failed." }
+    expect(await throneUpdates(true)).toMatchObject({
+      busy: false,
+      failed: true,
+      result: "Verification failed.",
+    })
+    const schedule = await readUpdates(db)
+    expect(schedule.failedVersions).toContain(version)
+    schedule.enabled = true
+    schedule.time = new Date(Date.now() - 60000).toISOString().slice(11, 16)
+    schedule.zone = "UTC"
+    await writeUpdates(db, schedule)
+    await tickUpdates(async () => true)
+    expect(requests).toEqual([version])
+    schedule.automaticVersion = version
+    schedule.failedVersions = []
+    await writeUpdates(db, schedule)
+    await tickUpdates(async () => false)
+    expect(requests).toEqual([version])
+    await tickUpdates(async () => true)
+    expect(requests).toEqual([version, version])
+    expect(await maySwitch(async () => false)).toBe(false)
+    expect(await maySwitch(async () => true)).toBe(true)
+    // A turn that could not switch yet leaves the release and the day to try again.
+    result = { ...success, at: Date.now(), ok: false, later: true, message: "Waiting." }
+    expect(await throneUpdates(true)).toMatchObject({ busy: false, result: "Waiting." })
+    expect((await readUpdates(db)).day).toBeUndefined()
+    await tickUpdates(async () => true)
+    expect(requests).toEqual([version, version, version])
+    result = { ...success, at: Date.now() }
+    await tickUpdates(async () => true)
+    expect(await readUpdates(db)).toMatchObject({
+      busy: false,
+      failed: false,
+      result: "Installed.",
+    })
+    expect((await readUpdates(db)).pending).toBeUndefined()
+    expect((await throneUpdates(true)).latest).toBeNull()
+  } finally {
+    Object.assign(splitHost, host)
+    if (info === undefined) delete globals.THRONE_RELEASE_INFO
+    else globals.THRONE_RELEASE_INFO = info
+    await db.close()
   }
 })

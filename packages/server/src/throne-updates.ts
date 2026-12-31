@@ -1,16 +1,23 @@
 import type { Db } from "@throne/chat-server/pg"
 import { cloudUpdates, type UpdateState } from "@throne/protocol"
-import { accessSync, constants, existsSync, readdirSync, readFileSync } from "node:fs"
+import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { homedir } from "node:os"
 import { defaultTime, dueDay, localZone, newer, timeRule, validZone } from "./claude-updates.ts"
 import { throneVersion } from "./version.ts"
 import type { RunSummary } from "./jobs/store.ts"
 import { verificationProblem } from "./update-provenance.ts"
+import { agentMachine } from "./agent-machine.ts"
+import { updateState } from "./agent-layout.ts"
 import { updateHost } from "./update-host.ts"
+import { standIn } from "./update-stand-in.ts"
 
 const repo = "execution-associates/throne"
-const testApi = Bun.env.NODE_ENV === "test" ? process.env.THRONE_TEST_RELEASE_API : undefined
+const testApi = standIn()
+  ? `${standIn()}/releases`
+  : Bun.env.NODE_ENV === "test"
+    ? process.env.THRONE_TEST_RELEASE_API
+    : undefined
 export const stable = (v: unknown): v is string =>
   typeof v === "string" && /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(v)
 export const upgrades = (v: string, current: string, auto: boolean) =>
@@ -26,8 +33,32 @@ export const selectedDay = (
   return day && s.days.includes(new Date(day).getUTCDay()) ? day : undefined
 }
 export const installFolder = () => updateHost.folder
+// The split install's root worker verifies and installs the release independently.
+// Only the version crosses the privilege boundary, never the server's update record.
+export const splitHost = {
+  machine: agentMachine,
+  async request(version: string) {
+    const child = Bun.spawn(
+      ["/usr/bin/sudo", "-n", "/usr/local/sbin/throne-update-request", version],
+      { cwd: "/", stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 10000 },
+    )
+    if ((await child.exited) !== 0) throw new Error("Could not start the updater.")
+  },
+  result(): unknown {
+    const path = `${updateState}/result.json`
+    try {
+      const file = lstatSync(path)
+      if (file.isFile() && file.uid === 0 && !(file.mode & 0o022))
+        return JSON.parse(readFileSync(path, "utf8"))
+    } catch {
+      // The worker publishes its result after the server comes back up.
+    }
+    return null
+  },
+}
 function installMode(): UpdateState["mode"] {
   if (process.env.THRONE_INSTALL_KIND === "source" || !releaseBuild()) return "source"
+  if (splitHost.machine) return "service"
   if (process.env.THRONE_INSTALL_KIND === "unsupported") return "unsupported"
   if (process.env.THRONE_INSTALL_KIND === "service")
     return updateHost.hasUnit() ? "service" : "legacy"
@@ -100,6 +131,7 @@ export async function readUpdates(db: Db, worker = false): Promise<RecordState> 
     delete s.staged
   }
   if (s.latest && (!upgrades(s.latest, s.current, false) || s.staged === s.latest)) s.latest = null
+  if (splitHost.machine) s.unverified = null
   if (s.latest && s.latest === s.installer && s.mode === "service") s.mode = "legacy"
   return s
 }
@@ -143,7 +175,9 @@ async function check(s: RecordState) {
       ? v
       : null
     const mode = installMode()
+    // A machine with two accounts takes its host files from the release itself.
     const fits = (r: typeof release) =>
+      !!splitHost.machine ||
       mode !== "service" ||
       r.assets?.some((a) => a.name === `throne-host-${releaseBuild().split(".")[0]}`)
     if (mode === "service" && !fits(release)) s.installer = v
@@ -164,11 +198,20 @@ async function check(s: RecordState) {
   }
 }
 let database: Db
+/** Whether the root updater may switch now: it asks once the release is fetched and checked. */
+export async function maySwitch(quiet: () => Promise<boolean>) {
+  const s = await readUpdates(database)
+  if (!s.busy || !s.pending) return false
+  if (!s.pending.automatic) return true
+  return !!s.day && s.day === selectedDay(s, Date.now()) && (await quiet())
+}
 export function configureUpdates(db: Db) {
   database = db
 }
 let changing = false
 async function start(db: Db, s: RecordState, automatic: boolean, day?: string, unverified = false) {
+  if (splitHost.machine && unverified)
+    throw new Error("This installation requires verified updates.")
   const version = automatic ? s.automaticVersion : s.latest
   if (
     !version ||
@@ -192,15 +235,50 @@ async function start(db: Db, s: RecordState, automatic: boolean, day?: string, u
   if (day) s.day = day
   await writeUpdates(db, s)
   try {
-    await updateHost.start(installMode() === "service")
+    if (splitHost.machine) await splitHost.request(version)
+    else await updateHost.start(installMode() === "service")
   } catch {
     s.busy = false
     s.failed = true
     delete s.pending
     s.result = "Could not start the update. Run the installer."
-    if (installMode() === "service") s.installer = version
+    if (splitHost.machine) s.result = "Could not start the update. Try again later."
+    else if (installMode() === "service") s.installer = version
     await writeUpdates(db, s)
   }
+}
+// Called under the same lock as starts so a delayed read cannot finish a retry.
+async function reconcile(s: RecordState) {
+  if (!splitHost.machine || !s.busy || !s.pending) return
+  const { version, started } = s.pending
+  const result = splitHost.result() as Partial<{
+    version: string
+    at: number
+    ok: boolean
+    message: string
+    bad: boolean
+    later: boolean
+  }> | null
+  if (
+    result?.version !== version ||
+    typeof result.at !== "number" ||
+    !Number.isSafeInteger(result.at) ||
+    result.at < started ||
+    typeof result.ok !== "boolean" ||
+    typeof result.message !== "string"
+  )
+    return
+  s.busy = false
+  delete s.pending
+  s.failed = !result.ok
+  s.result = result.message
+  if (result.later === true) delete s.day
+  if (result.bad === true) s.failedVersions = [...new Set([...(s.failedVersions ?? []), version])]
+  else if (!s.failed) {
+    if (s.latest === version) s.latest = null
+    if (s.automaticVersion === version) delete s.automaticVersion
+  }
+  await writeUpdates(database, s)
 }
 function publicState(s: RecordState, owner: boolean): UpdateState {
   const out = cloudUpdates()
@@ -208,14 +286,17 @@ function publicState(s: RecordState, owner: boolean): UpdateState {
   return { ...out, owner }
 }
 export async function throneUpdates(owner: boolean, body?: unknown): Promise<UpdateState> {
-  if (body === undefined) return publicState(await readUpdates(database), owner)
-  if (!owner) throw new Error("Only the owner can change updates.")
+  if (body === undefined && (!splitHost.machine || changing))
+    return publicState(await readUpdates(database), owner)
+  if (body !== undefined && !owner) throw new Error("Only the owner can change updates.")
   // The hourly look takes a moment: a press that lands in it waits.
   for (const over = Date.now() + 15_000; changing && Date.now() < over;) await Bun.sleep(50)
   if (changing) throw new Error("An update check is already running.")
   changing = true
   try {
     const s = await readUpdates(database)
+    await reconcile(s)
+    if (body === undefined) return publicState(s, owner)
     if (s.busy) throw new Error("An update is already running.")
     const b = body as Partial<Omit<UpdateState, "unverified">> & { unverified?: boolean } & {
       action?: string
@@ -301,6 +382,8 @@ export async function tickUpdates(quiet: () => Promise<boolean>) {
   try {
     const s = await readUpdates(database)
     if (s.busy) {
+      await reconcile(s)
+      if (!s.busy) return
       // A pending exchange belongs to the recovery worker even after a long power cut.
       if (s.pending?.stage && installMode() === "service") return
       if (s.pending && Date.now() - s.pending.started > 15 * 60_000) {

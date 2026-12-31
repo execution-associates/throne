@@ -1,3 +1,4 @@
+import { agentMachine } from "./agent-machine.ts"
 // Throne's model gateway in a process of its own: `throne llm`, under
 // throne-llm.service. Sessions on a gateway model, and the subagents the mod
 // routes to one (an Astra reviewer), talk to it straight, so a throne restart
@@ -112,12 +113,13 @@ export async function runLlm(): Promise<void> {
   serveMasks(llmSocket(), book)
   const health = llmHealth()
   const port = Number(process.env.THRONE_LLM_PORT ?? defaultLlmPort)
+  const unix = agentMachine ? join(stateDir(), "models.sock") : undefined
+  if (unix) rmSync(unix, { force: true })
   const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port,
+    ...(unix ? { unix } : { hostname: "127.0.0.1", port, idleTimeout: 0 }),
     // A reply may stream for as long as a model takes; the gateway pings it.
-    idleTimeout: 0,
-    fetch(request) {
+    fetch(request, server) {
+      if (unix) server.timeout(request, 0)
       // The local guard throne's own listener runs first: this machine's names
       // only, and no request a browser sends from another site.
       const refusal = refuse(request, true)

@@ -15,7 +15,7 @@ import { type Db, isConflict } from "@throne/chat-server/pg"
 import type { Profile } from "@throne/protocol"
 import { codexName, codexProvider } from "./llm/codex.ts"
 import { findModel, listProviders } from "./llm/providers.ts"
-import { readSecret, writeSecret } from "./secrets.ts"
+import { envRefusal, serviceEnvRef, readSecret, writeSecret } from "./secrets.ts"
 import { FORMER_NAME } from "@throne/protocol"
 
 export class ProfileError extends Error {}
@@ -146,6 +146,8 @@ export class Profiles {
   async set(input: unknown): Promise<Profile> {
     const body = (input ?? {}) as Record<string, unknown>
     const profile = validateProfile(body)
+    if (serviceEnvRef(profile.authToken))
+      throw new ProfileError(`${envRefusal} Enter the token directly or use an op:// reference.`)
     const hasReference = Object.hasOwn(body, "authToken")
     const hasValue = Object.hasOwn(body, "authTokenValue")
     const direct = text(body.authTokenValue)

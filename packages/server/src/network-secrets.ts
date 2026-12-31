@@ -18,7 +18,7 @@
 import type { Db } from "@throne/chat-server/pg"
 import { randomUUID } from "node:crypto"
 import type { AgentSecrets } from "./agent-secrets.ts"
-import { readSecret, writeSecret } from "./secrets.ts"
+import { readSecret, serviceEnvRef, writeSecret } from "./secrets.ts"
 import type { MaskBook } from "./mask-book.ts"
 import type { Unmasked } from "./mask.ts"
 import type { MaskHolder, TapMask, TapRules } from "./tap-client.ts"
@@ -75,6 +75,10 @@ export async function foldNetworkSecrets(
   const left: typeof rules = []
   for (const rule of rules) {
     const stored = ((await readSecret(db, `network-secret:${rule.id}`)) ?? "").trim()
+    if (serviceEnvRef(stored)) {
+      left.push(rule)
+      continue
+    }
     const value = stored.startsWith("env:") ? (env[stored.slice(4)] ?? "").trim() : stored
     const upper = `${rule.host}_${rule.header}`
       .toUpperCase()

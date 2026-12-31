@@ -26,6 +26,43 @@ if (process.argv[2] === "update-worker") {
   process.exit(0)
 }
 const command = process.argv[2]
+if (command === "supervise-work") {
+  const { superviseWork } = await import("./work-supervisor.ts")
+  await superviseWork()
+  process.exit(0)
+}
+// A machine with two accounts: what root owns there, and its updater.
+if (command === "agent-layout") {
+  const { agentLayout } = await import("./agent-layout.ts")
+  const { releaseBuild } = await import("./throne-updates.ts")
+  const { throneVersion } = await import("./version.ts")
+  const [uid = "", agents = ""] = process.argv.slice(3)
+  if (!/^\d+$/.test(uid) || !/^\d+$/.test(agents)) process.exit(2)
+  console.log(
+    JSON.stringify({
+      version: throneVersion,
+      build: releaseBuild(),
+      files: agentLayout(uid, agents),
+    }),
+  )
+  process.exit(0)
+}
+if (command === "agent-update-request" || command === "agent-update") {
+  const update = await import("./agent-update.ts")
+  try {
+    if (command === "agent-update") await update.runAgentUpdate()
+    else update.requestAgentUpdate(process.argv.slice(3))
+  } catch (error) {
+    console.error(`throne: ${error instanceof Error ? error.message : error}`)
+    process.exit(1)
+  }
+  process.exit(0)
+}
+if (command === "job-work") {
+  const { runJobWork } = await import("./jobs/work.ts")
+  await runJobWork()
+  process.exit(0)
+}
 if (
   command !== undefined &&
   ![

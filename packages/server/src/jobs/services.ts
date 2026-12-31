@@ -1,3 +1,4 @@
+import { agentMachine } from "../agent-machine.ts"
 // Service jobs: jobs whose spec has `service`, each a program kept running.
 //
 // `enabled` is what is wanted; the supervisor makes it so, once a second, in
@@ -6,7 +7,8 @@
 // end, so there is nothing to replay. Its process is throne's child, in a
 // group that dies with throne, so a throne that restarts starts it again.
 import { randomBytes } from "node:crypto"
-import { mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync } from "node:fs"
+import { jobWork } from "./work.ts"
+import { readdirSync, readFileSync, readlinkSync } from "node:fs"
 import { join } from "node:path"
 import { type JobRunner, runLog, type Script } from "./runner.ts"
 import { type Job, JobError, type JobStore, type RunSummary } from "./store.ts"
@@ -69,6 +71,7 @@ interface Going {
   startedAt: number
   healthyAt: number | null
   probedAt: number
+  portsAt?: number
   probing: boolean
   misses: number
   /** When its last failures were. */
@@ -108,13 +111,23 @@ function alive(pgid: number): boolean {
 }
 
 function signal(script: Script, name: "SIGTERM" | "SIGKILL"): void {
+  if (script.proc.signal) return script.proc.signal(name)
   try {
     process.kill(-script.proc.pid, name)
   } catch {}
 }
 
-/** The ports a process group listens on beyond loopback; Linux only, elsewhere none are seen. */
-export function openPorts(pgid: number): ReadonlyArray<number> {
+// A split service runs in its own group below sudo and the supervisor.
+function descendant(pid: number, ancestor: number) {
+  for (let depth = 0; pid > 1 && depth < 64; depth++) {
+    if (pid === ancestor) return true
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+    pid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1])
+  }
+  return false
+}
+/** The ports a process group listens on beyond loopback. Linux only. */
+export function openPorts(pgid: number, includeChildren = false): ReadonlyArray<number> {
   try {
     const wide = new Map<string, number>()
     for (const file of ["/proc/net/tcp", "/proc/net/tcp6"]) {
@@ -136,7 +149,11 @@ export function openPorts(pgid: number): ReadonlyArray<number> {
       if (!/^\d+$/.test(pid)) continue
       try {
         const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
-        if (Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]) !== pgid) continue
+        if (
+          Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]) !== pgid &&
+          !(includeChildren && descendant(Number(pid), pgid))
+        )
+          continue
         for (const fd of readdirSync(`/proc/${pid}/fd`)) {
           const inode = /^socket:\[(\d+)\]$/.exec(readlinkSync(`/proc/${pid}/fd/${fd}`))?.[1]
           const port = inode === undefined ? undefined : wide.get(inode)
@@ -145,9 +162,19 @@ export function openPorts(pgid: number): ReadonlyArray<number> {
       } catch {}
     }
     return [...found]
-  } catch {
+  } catch (error) {
+    if (includeChildren) throw error
     return []
   }
+}
+
+export function needsPortCheck(
+  healthyAt: number | null,
+  portsAt: number | undefined,
+  now: number,
+  ready: boolean,
+) {
+  return (healthyAt === null && ready) || !portsAt || now - portsAt >= 60_000
 }
 
 /** A loopback port nothing listens on now. */
@@ -464,6 +491,7 @@ export class Services {
     one.startedAt = Date.now()
     one.healthyAt = null
     one.probedAt = 0
+    one.portsAt = 0
     one.misses = 0
     one.stopping = undefined
     await this.put(job.id, {
@@ -475,7 +503,7 @@ export class Services {
       restarts: Number(had?.restarts ?? 0) + (again ? 1 : 0),
     })
     const data = this.dataDir(job.id)
-    mkdirSync(data, { recursive: true, mode: 0o700 })
+    await jobWork("makeData", data)
     const script = await runner.serve(run, job, {
       ...service.env,
       THRONE_SERVICE: "1",
@@ -573,7 +601,20 @@ export class Services {
         }
       }
       if (one.script !== script || one.stopping) return
-      const wide = openPorts(script.proc.pid)
+      // A failed HTTP probe may precede bind. Inspect again on the first
+      // successful probe, even if the previous scan was only a moment ago.
+      let wide: ReadonlyArray<number> = []
+      if (!agentMachine) wide = openPorts(script.proc.pid)
+      else if (needsPortCheck(one.healthyAt, one.portsAt, now, bad === undefined)) {
+        try {
+          wide = await jobWork("ports", script.proc.pid)
+          if (one.script !== script || one.stopping) return
+          one.portsAt = Date.now()
+        } catch {
+          if (one.script !== script || one.stopping) return
+          bad = "could not check the service’s listening ports"
+        }
+      }
       if (wide.length > 0) {
         await this.giveUp(
           one,
@@ -694,7 +735,7 @@ export class Services {
       await this.end(one)
       this.going.delete(jobId)
     }
-    rmSync(this.dataDir(jobId), { recursive: true, force: true })
+    await jobWork("dropData", this.dataDir(jobId))
   }
 
   /** Throne is stopping: they all are, and it waits for them. */

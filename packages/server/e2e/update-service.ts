@@ -21,6 +21,7 @@ function build(home: string, version: string, gateway: string) {
   const root = join(home, version)
   mkdirSync(join(root, "packages/server"), { recursive: true })
   for (const path of [
+    "deploy",
     "infra",
     "mod",
     "node_modules",

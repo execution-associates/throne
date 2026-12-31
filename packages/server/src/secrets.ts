@@ -1,3 +1,4 @@
+import { agentMachine } from "./agent-machine.ts"
 // Throne's own secrets. One typed into Settings (the calendar's password, a
 // model profile's auth token) is kept in the database's `secrets` table, read only
 // where it is used and never returned by an API, written to a log or put in
@@ -14,6 +15,11 @@ import type { Db } from "@throne/chat-server/pg"
 import type { OnePasswordItem } from "./onepassword.ts"
 
 export class SecretError extends Error {}
+
+/** A split install keeps the service account's environment private. */
+export const serviceEnvRef = (value: string | undefined): boolean =>
+  !!agentMachine && value?.trimStart().startsWith("env:") === true
+export const envRefusal = "This machine can’t use env: references."
 
 let keptSecret: ((name: string) => Promise<string>) | undefined
 /** How `secret:NAME`, one of the secrets throne keeps for agents (agent-secrets.ts), is read here. */
@@ -43,6 +49,8 @@ export async function resolveRef(value: string): Promise<string> {
     return keptSecret(value.slice(7))
   }
   if (value.startsWith("env:")) {
+    if (serviceEnvRef(value))
+      throw new SecretError(`${envRefusal} Replace the reference in Settings.`)
     const found = process.env[value.slice(4)]
     if (found === undefined) throw new SecretError(`${value} is not set`)
     return found

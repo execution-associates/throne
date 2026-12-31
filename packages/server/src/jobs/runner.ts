@@ -18,15 +18,9 @@ import type { PushItem } from "../push/model.ts"
 import { createHash, randomBytes } from "node:crypto"
 import { join } from "node:path"
 import type { AgentSecrets } from "../agent-secrets.ts"
-import {
-  type Build,
-  buildRevision,
-  built,
-  checkOf,
-  copyBuild,
-  dropBuild,
-  refreshSdk,
-} from "./build.ts"
+import { type Build } from "./build.ts"
+import { agentMachine } from "../agent-machine.ts"
+import { jobWork } from "./work.ts"
 import { checkFile } from "./hook-check.ts"
 import { type ScriptProcess, startScript } from "./process.ts"
 import { retryDelaySeconds, secretsOf, hooksOf, type JobSpec } from "./spec.ts"
@@ -234,6 +228,64 @@ function pushedItem(given: unknown): PushItem | undefined {
 /** How the error of a run that never began starts. */
 export const notStarted = "it did not start: "
 
+/** A revision folder identifies immutable code. Keep misses too, so a broken
+ * revision cannot make each caller start another process. A rebuild replaces it. */
+export class RevisionChecks {
+  private readonly ready = new Map<string, { code: string | undefined; retryAt?: number }>()
+  private readonly pending = new Map<string, Promise<string | undefined>>()
+  private reading = 0
+  private readonly queue: Array<() => void> = []
+  constructor(
+    private readonly read: (dir: string) => Promise<string | undefined>,
+    private readonly now = Date.now,
+  ) {}
+  /** Reads have turns of their own, never a build's: a stranger's call waits for no build. */
+  private async inTurn(dir: string): Promise<string | undefined> {
+    if (this.reading >= 8) await new Promise<void>((resolve) => this.queue.push(resolve))
+    else this.reading++
+    try {
+      return await this.read(dir)
+    } finally {
+      const next = this.queue.shift()
+      if (next) next()
+      else this.reading--
+    }
+  }
+  /** With `building`, a miss may only mean "not yet", and is not remembered. */
+  get(dir: string, building: () => boolean = () => false): Promise<string | undefined> {
+    const cached = this.ready.get(dir)
+    if (cached && (cached.retryAt === undefined || this.now() < cached.retryAt)) {
+      this.ready.delete(dir)
+      this.ready.set(dir, cached)
+      return Promise.resolve(cached.code)
+    }
+    const had = this.pending.get(dir)
+    if (had) return had
+    const busy = building()
+    const turn = this.inTurn(dir)
+      .then(
+        (code) => ({ code }),
+        () => ({ code: undefined, retryAt: this.now() + 2000 }),
+      )
+      .then((entry) => {
+        if (this.pending.get(dir) === turn) {
+          this.pending.delete(dir)
+          if (entry.code === undefined && (busy || building())) return undefined
+          this.ready.set(dir, entry)
+          // Up to 32 MiB of programs, without evicting a read still in flight.
+          if (this.ready.size > 128) this.ready.delete(this.ready.keys().next().value!)
+        }
+        return entry.code
+      })
+    this.pending.set(dir, turn)
+    return turn
+  }
+  forget(dir: string) {
+    this.ready.delete(dir)
+    this.pending.delete(dir)
+  }
+}
+
 export class JobRunner implements JobWorkService {
   private controlled: RunControl | undefined
   /** Those waiting for DBOS to start (`ready`). */
@@ -263,6 +315,10 @@ export class JobRunner implements JobWorkService {
   private readonly going = new Map<string, ScriptProcess>()
   /** The last build of each revision folder, so the next waits its turn. */
   private readonly building = new Map<string, Promise<void>>()
+
+  private readonly checks = agentMachine
+    ? new RevisionChecks((dir) => jobWork("checkOf", dir))
+    : undefined
 
   constructor(private readonly deps: RunnerDeps) {}
 
@@ -558,6 +614,15 @@ export class JobRunner implements JobWorkService {
     await this.wake(runId)
   }
 
+  private async buildIn(dir: string, spec: JobSpec, lock?: string): Promise<Build> {
+    const built = await jobWork("buildRevision", dir, spec, lock)
+    if (!this.checks || spec.files?.[checkFile] === undefined) return built
+    this.checks.forget(dir)
+    if (built.ok && (await this.checks.get(dir)) === undefined)
+      return { ok: false, at: built.at, error: "Could not load webhook.ts from the work user" }
+    return built
+  }
+
   /** Builds a revision's folder now (as it is saved), and keeps how that went. */
   async build(jobId: string, revision: number): Promise<Build> {
     const spec = await this.deps.store.specAt(jobId, revision)
@@ -565,7 +630,7 @@ export class JobRunner implements JobWorkService {
     if (spec.bot) return { ok: true, at: Date.now() }
     const dir = join(this.deps.root, jobId, `r${revision}`)
     return this.once(dir, async () => {
-      const done = await buildRevision(dir, spec)
+      const done = await this.buildIn(dir, spec)
       await this.deps.store.setBuild(jobId, revision, done)
       return done
     })
@@ -573,15 +638,22 @@ export class JobRunner implements JobWorkService {
 
   /**
    * Makes a revision ready from one that was built before, as it was built: no
-   * package is fetched and nothing checked again. Undefined when its folder is gone.
+   * package is fetched. A split install checks the copied webhook in the server.
    */
   async reuse(jobId: string, from: number, revision: number): Promise<Build | undefined> {
     const kept = await this.deps.store.buildOf(jobId, from)
     const had = join(this.deps.root, jobId, `r${from}`)
-    if (!kept?.ok || !built(had, kept.lock)) return undefined
+    if (!kept?.ok || !(await jobWork("built", had, kept.lock))) return undefined
     const dir = join(this.deps.root, jobId, `r${revision}`)
     return this.once(dir, async () => {
-      copyBuild(had, dir)
+      await jobWork("copyBuild", had, dir)
+      if (
+        this.checks &&
+        (await this.deps.store.specAt(jobId, revision)).files?.[checkFile] !== undefined
+      ) {
+        this.checks.forget(dir)
+        if ((await this.checks.get(dir)) === undefined) return undefined
+      }
       const build = { ...kept, at: Date.now() }
       await this.deps.store.setBuild(jobId, revision, build)
       return build
@@ -593,9 +665,10 @@ export class JobRunner implements JobWorkService {
    * nothing is built for it: that is done as the job is saved, and as throne starts (`readyChecks`).
    */
   async checkCode(job: Job): Promise<string | undefined> {
-    return job.spec.files?.[checkFile] === undefined
-      ? undefined
-      : checkOf(join(this.deps.root, job.id, `r${job.revision}`))
+    if (job.spec.files?.[checkFile] === undefined) return undefined
+    const dir = join(this.deps.root, job.id, `r${job.revision}`)
+    if (!this.checks) return jobWork("checkOf", dir)
+    return this.checks.get(dir, () => this.building.has(dir))
   }
   /** Builds the jobs whose check of who calls isn't there: an earlier throne made none, or the folder went. */
   async readyChecks(): Promise<void> {
@@ -627,9 +700,10 @@ export class JobRunner implements JobWorkService {
     if (spec.bot) return { ok: true, at: Date.now() }
     const dir = join(this.deps.root, `.check-${randomBytes(8).toString("hex")}`)
     try {
-      return await buildRevision(dir, spec)
+      return await this.buildIn(dir, spec)
     } finally {
-      dropBuild(dir)
+      this.checks?.forget(dir)
+      await jobWork("dropBuild", dir)
     }
   }
 
@@ -853,11 +927,11 @@ export class JobRunner implements JobWorkService {
     const build = await this.once(dir, async () => {
       // Looked at again under the folder's turn: a build that just finished counts.
       const kept = await store.buildOf(job.id, run.revision)
-      if (kept?.ok && built(dir, kept.lock)) {
-        refreshSdk(dir)
+      if (kept?.ok && (await jobWork("built", dir, kept.lock))) {
+        await jobWork("refreshSdk", dir)
         return kept
       }
-      const done = await buildRevision(dir, spec, kept?.ok ? kept.lock : undefined)
+      const done = await this.buildIn(dir, spec, kept?.ok ? kept.lock : undefined)
       await store.setBuild(job.id, run.revision, done)
       return done
     })

@@ -1,3 +1,4 @@
+import { rmSync } from "node:fs"
 import { adoptFolders } from "./former-name.ts"
 import { type BotPlace, personActions } from "@throne/chat-server"
 import { libraryActions } from "./library.ts"
@@ -48,7 +49,8 @@ import { Services } from "./jobs/services.ts"
 import { Pipelines } from "./jobs/pipeline.ts"
 import { JobError, JobStore } from "./jobs/store.ts"
 import { serveJobUi } from "./jobs/ui.ts"
-import { agentMachine, workParams } from "./agent-machine.ts"
+import { jobWork } from "./jobs/work.ts"
+import { agentHome, agentMachine, isAgentMachine, localWrite, workParams } from "./agent-machine.ts"
 import { AgentAsks } from "./agent-asks.ts"
 import { AskCloudDelivery, reachable } from "./ask-cloud-delivery.ts"
 import { AskDelivery } from "./ask-delivery.ts"
@@ -98,7 +100,14 @@ import { useOnePasswordCli } from "./onepassword-cli.ts"
 import { alertActions } from "./api-alerts.ts"
 import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
 import { updateHost } from "./update-host.ts"
-import { configureUpdates, throneUpdates, tickUpdates, jobsQuiet } from "./throne-updates.ts"
+import { missingSockets } from "./agent-layout.ts"
+import {
+  configureUpdates,
+  throneUpdates,
+  tickUpdates,
+  jobsQuiet,
+  maySwitch,
+} from "./throne-updates.ts"
 import { idleStates } from "@throne/protocol"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
 import { calendarActions } from "./api-calendar.ts"
@@ -182,7 +191,15 @@ import { agentInstructions, forAgent, surfaceOf } from "./own-server.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { DevServers } from "./dev-servers.ts"
 import { botPrefixes, Chat } from "./chat.ts"
-import { asWorker, fromDoor, mayChangeAccess, People, type Person, whoAsks } from "./people.ts"
+import {
+  asWorker,
+  byHand,
+  fromDoor,
+  mayChangeAccess,
+  People,
+  type Person,
+  whoAsks,
+} from "./people.ts"
 import { guarded, refusedHere, socketPath, socketsHere } from "./people-routes.ts"
 import { Projects } from "./projects.ts"
 import { Apns, apnsTransport } from "./apns.ts"
@@ -381,7 +398,17 @@ async function staticFile(pathname: string): Promise<Response> {
   return new Response("the UI is not built", { status: 404 })
 }
 
+const canWriteLocal = () =>
+  byHand() &&
+  whoAsks().owner &&
+  !gatewayContext.getStore()?.principal &&
+  !overAssistant() &&
+  !actionContext.getStore()?.assistant
+const deniedLocalWrite = () =>
+  new ActionError("Only the owner can write to a local terminal on this machine.", 403)
 const coreCall = <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+  if (agentMachine && localWrite(method, params, canWriteLocal()))
+    return Promise.reject(deniedLocalWrite())
   const hc = fleet.client()
   return hc ? hc.call<T>(method, params) : Promise.reject(new Error("herdr-core is not connected"))
 }
@@ -431,6 +458,18 @@ const runProgram = async (
 // a dev server beside it (THRONE_RUNNER=0) connects to production's. The
 // database and settings are production Effect layers; each later resource is
 // acquired into the same runtime and released in reverse order.
+// With two accounts systemd holds every port and passes it on to a socket of
+// throne's own. Without them it would be deaf, or `agents` could listen in its
+// place. A test runs this server with no systemd.
+if (agentMachine && Bun.env.NODE_ENV !== "test") {
+  const missing = missingSockets()
+  if (missing.length > 0) {
+    console.error(
+      `throne: this machine runs agents under their own account, and systemd does not hold ${missing.join(", ")}. Throne does not start without them. Start them, or install the machine anew: bun infra/install.ts --agents --release`,
+    )
+    process.exit(1)
+  }
+}
 const started = await startRuntime().catch((error: unknown) => {
   // Said plainly: it says what to do about it.
   console.error(`throne: ${error instanceof Error ? error.message : error}`)
@@ -888,7 +927,13 @@ const environmentOf = (bot: BotSpec): BotEnvironment | undefined => {
   const recipient = async () => (await botKeys.ensure(bot.name)).recipient
   if (bot.machine !== null) {
     return new BotEnvironment(
-      remotePlace(folderOf(bot), async () => (await botKeys.ensure(bot.name)).identity),
+      remotePlace(
+        folderOf(bot),
+        async () => (await botKeys.ensure(bot.name)).identity,
+        isAgentMachine(bot.machine)
+          ? join(agentHome, ".config", "fnox", `${bot.name}.txt`)
+          : undefined,
+      ),
       recipient,
     )
   }
@@ -912,10 +957,17 @@ const environmentOf = (bot: BotSpec): BotEnvironment | undefined => {
 
 const sessionMod = makeSessionMod(call)
 const bots = new Bots(store, {
+  canEnter: async (folder) =>
+    (
+      await call<{ code: number }>("machine.exec", {
+        argv: ["/bin/sh", "-c", 'cd "$1"', "check", folder],
+        timeout: 10,
+      })
+    ).code === 0,
   connected: () => fleet.client() !== undefined,
   fleet: () => fleet.snapshot(),
   made: (name) => people.worksFor("bot", name),
-  run: (params) => runProgram(params, coreCall),
+  run: (params) => runProgram(params, agentMachine ? call : coreCall),
   kill: async (terminal) => {
     await call("terminal.kill", { terminal })
     // Nobody reads a stopped bot's finished record, and they would pile up.
@@ -944,7 +996,9 @@ const bots = new Bots(store, {
     // The gateway is on this machine's loopback; a bot elsewhere does not reach it.
     return profileEnv(profile, {
       gateway:
-        bot.machine === null ? sessionGateway(gatewayUrl(), llmService.current()) : undefined,
+        bot.machine === null || isAgentMachine(bot.machine)
+          ? sessionGateway(gatewayUrl(), llmService.current())
+          : undefined,
       resolve: resolveRef,
       db: store,
     })
@@ -952,14 +1006,24 @@ const bots = new Bots(store, {
   chat: async (bot) => refreshChat(bot, (await provisionSettings()).chat, folderOf(bot)),
   gatewayServers: (bot) => startBotGateway(bot, folderOf(bot), gateway, botToolsSettings()),
   omp: async (bot) => ({
-    extension: await prepareOmpExtension(),
-    overlay: await prepareOmpBotOverlay(undefined, bot.model ?? ""),
+    ...(agentMachine
+      ? await jobWork("omp", bot.model ?? "")
+      : {
+          extension: await prepareOmpExtension(),
+          overlay: await prepareOmpBotOverlay(undefined, bot.model ?? ""),
+        }),
     note: ompBotNote,
     // Where its extension reaches this throne.
-    env: { THRONE_URL: `http://127.0.0.1:${server.port}` },
+    env: { THRONE_URL: pushBase(bot)! },
   }),
-  importClaude: (bot, configDir, session) => importClaudeSession(bot.folder, configDir, session),
-  ompSessionExists: async (path) => (await stat(path).catch(() => undefined))?.isFile() === true,
+  importClaude: (bot, configDir, session) =>
+    agentMachine
+      ? jobWork("session", bot.folder, configDir, session)
+      : importClaudeSession(bot.folder, configDir, session),
+  ompSessionExists: async (path) =>
+    agentMachine
+      ? jobWork("hasSession", path)
+      : (await stat(path).catch(() => undefined))?.isFile() === true,
   mcpNames: async (bot) => Object.keys((await readMcpFile(folderOf(bot))).mcpServers ?? {}),
   // Its chat token and throne's own address, which its channel servers push with.
   // The address is this throne's own, never one a file kept: a file outlives a move of throne's port.
@@ -1114,7 +1178,7 @@ const jobRunner = new JobRunner({
   store: jobStore,
   asJob: (job, work) => asWorker(people.whom("job", job), work),
   secrets: agentSecrets,
-  root: join(stateDir(), "jobs"),
+  root: join(agentMachine ? join(agentHome, ".throne") : stateDir(), "jobs"),
   localUrl: () => localListening.promise,
   sendToBot: async (bot, text, clientId) => {
     const admin = await chat.admin()
@@ -1200,7 +1264,7 @@ const jobClock = new JobClock(jobStore, jobRunner, console.log, Date.now, (event
 const services = new Services({
   store: jobStore,
   runner: jobRunner,
-  root: join(stateDir(), "services"),
+  root: join(agentMachine ? join(agentHome, ".throne") : stateDir(), "services"),
   held: () => runsLoops && !shuttingDown && runner.held(),
   failing: (run) => jobAlerts.ended(run),
   log: (line) => console.log(line),
@@ -1833,6 +1897,9 @@ const deps: ApiDeps = {
   provision: provisionSettings,
   projects: () => projectList.list(),
   terminals: {
+    requireWrite: (address) => {
+      if (agentMachine && !address.includes("/") && !canWriteLocal()) throw deniedLocalWrite()
+    },
     modPanes,
     // An agent's, a bot's or an assistant's word moves nobody to another.
     sign: async (text, address) => {
@@ -1988,7 +2055,11 @@ const placeOf = (address: string) => {
     ? { address: found.address, machine: machineOf(found.address) ?? null, cwd: found.cwd ?? null }
     : undefined
 }
-const actionContext = new AsyncLocalStorage<{ local: boolean; caller: string }>()
+const actionContext = new AsyncLocalStorage<{
+  local: boolean
+  caller: string
+  assistant?: boolean
+}>()
 const eventRuntime: EventRuntime = {
   db: store,
   gateway,
@@ -2668,8 +2739,10 @@ function detachViewer({ hc, channel, mic }: Viewer): void {
   if (hc && channel !== undefined) hc.close(channel)
 }
 
-const viewerOf = (url: URL): Viewer | undefined => {
+const viewerOf = (url: URL, owner: boolean): Viewer | undefined => {
   const terminal = url.searchParams.get("t")
+  if (url.searchParams.get("observe") !== "1" && localWrite("terminal.attach", { terminal }, owner))
+    return undefined
   return terminal
     ? {
         terminal,
@@ -2683,9 +2756,9 @@ const viewerOf = (url: URL): Viewer | undefined => {
 }
 
 /** The UI's sockets as throne's page inside Claude opens them (app-bridge.ts). */
-function connectApp(url: URL, email: string, peer: Peer): Connection | undefined {
+function connectApp(url: URL, email: string, peer: Peer, owner = false): Connection | undefined {
   if (url.pathname === "/ws/term") {
-    const viewer = viewerOf(url)
+    const viewer = viewerOf(url, owner)
     if (!viewer) return undefined
     void attachViewer(viewer, paced(peer))
     return {
@@ -2884,7 +2957,17 @@ function routesFor(role: Role) {
       }),
     )
   }
-  if (role === "bots") return httpHandler(routes)
+  if (role === "bots") {
+    if (agentMachine)
+      routes.push(
+        route("/api/job-sdk/*", ({ request, url }) =>
+          request.method === "POST"
+            ? jobRunner.serveSdk(request, url.pathname.slice("/api/job-sdk/".length))
+            : apiMissing(),
+        ),
+      )
+    return httpHandler(routes)
+  }
   routes.push(
     route("/hooks/mcp-events/*", ({ request, url }) => {
       const match = eventHookPath.exec(url.pathname)
@@ -2908,6 +2991,12 @@ function routesFor(role: Role) {
         new URL(request.url).searchParams.get("quiet") === "1"
       )
         return json({ quiet: await quietForUpdate() })
+      if (
+        request.method === "GET" &&
+        local &&
+        new URL(request.url).searchParams.get("switch") === "1"
+      )
+        return json({ ready: await maySwitch(quietForUpdate) })
       // A local program can be acting for a guest. On a shared machine require a
       // proved sign-in. Linked writes go through the owner's passkey in session.ts.
       const owner =
@@ -3151,7 +3240,7 @@ const managedLink = runsLoops
       connect: (url, peer, who) =>
         refusedHere(socketsHere, socketPath(url.pathname))
           ? undefined
-          : connectApp(url, who.owner ? "owner" : `person:${who.id}`, peer),
+          : connectApp(url, who.owner ? "owner" : `person:${who.id}`, peer, who.owner),
       actions: () => actions,
       acts: [{ refusal: "trust", no: "deny", holds: (ask) => shares.proposed(ask) }],
       assistant: {
@@ -3167,7 +3256,7 @@ const managedLink = runsLoops
               }
           return fromDoor(named(who), () =>
             gatewayContext.run({ ...caller, signal }, () =>
-              actionContext.run({ local, caller: "owner" }, work),
+              actionContext.run({ local, caller: "owner", assistant: true }, work),
             ),
           )
         },
@@ -3189,13 +3278,15 @@ const appViews = [
     return page.text()
   }),
 ]
-const listen = (role: Role, hostname: string, listenPort: number) =>
-  Bun.serve<Socket>({
-    hostname,
-    port: listenPort,
+const listen = (role: Role, hostname: string, listenPort: number) => {
+  // systemd holds the loopback port of each and passes it on here (agent-layout.ts).
+  const unix = agentMachine ? join(stateDir(), `${role}.sock`) : undefined
+  if (unix) rmSync(unix, { force: true })
+  const bound = Bun.serve<Socket>({
+    ...(unix ? { unix } : { hostname, port: listenPort, idleTimeout: 0 }),
     // The native transport owns idle streams and the three socket protocols.
-    idleTimeout: 0,
     async fetch(request, bunServer) {
+      if (unix) bunServer.timeout(request, 0)
       const url = new URL(request.url)
       const entry = await listenerEntry(request, url, role, {
         assetTokens,
@@ -3220,7 +3311,14 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         )
       if (events(request) || url.pathname === "/api/mic") bunServer.timeout(request, 0)
       if (role !== "bots" && url.pathname === "/ws/term") {
-        const viewer = viewerOf(url)
+        const viewer = viewerOf(
+          url,
+          role === "access"
+            ? !!entry.caller
+            : request.headers.has("origin") &&
+                !request.headers.has("authorization") &&
+                !request.headers.has("x-throne-terminal"),
+        )
         return viewer ? upgrade(viewer) : new Response("no terminal", { status: 400 })
       }
       if (role !== "bots" && url.pathname === "/ws/mods") {
@@ -3272,12 +3370,23 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
     },
   })
 
+  return unix ? { hostname, port: listenPort, stop: (force?: boolean) => bound.stop(force) } : bound
+}
 listeners = Context.get(
-  await buildLayer(runtime, httpListenersLive({ port, env: process.env, listen })),
+  await buildLayer(
+    runtime,
+    httpListenersLive({
+      port,
+      env: agentMachine
+        ? { ...process.env, THRONE_LISTEN_BOTS: process.env.THRONE_LISTEN_BOTS || "8390" }
+        : process.env,
+      listen,
+    }),
+  ),
   HttpListeners,
 )
 const server = listeners.local
-localListening.resolve(`http://127.0.0.1:${server.port}`)
+localListening.resolve(`http://127.0.0.1:${agentMachine ? listeners.bots!.port : server.port}`)
 console.log(`throne listening on http://${server.hostname}:${server.port}`)
 
 const botsServer = listeners.bots
