@@ -453,8 +453,16 @@ export default Script.make("ebb", { run: () => Effect.succeed(null) })`,
       "the second code",
     )
     const late = pairWith(relay.site, code2.replaceAll("-", ""), { name: "tablet" })
-    void late.catch(() => undefined)
-    await s.until(async () => second.said().includes("[y/N]"), "the second question")
+    let refused: unknown
+    void late.catch((error: unknown) => (refused = error))
+    await s.until(
+      async () => refused !== undefined || second.said().includes("[y/N]"),
+      "the second question",
+    )
+    assert.ok(
+      second.said().includes("[y/N]"),
+      `the second app was turned away before the shell asked: ${String(refused)}\nthe shell said:\n${second.said()}`,
+    )
     const left = await throne(s, ["throne", "leave"])
     second.type("y")
     assert.equal(await second.ended, 1)

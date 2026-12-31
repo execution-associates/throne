@@ -70,3 +70,20 @@ it.effect("where the agents are throne's own, the model that they run on is name
     s.expect(HtmlLocator.role("combobox", { name: "Default agent" })).toBeAbsent()
   }),
 )
+
+it.effect("a cloud machine's page speaks of no program that it can't run", () =>
+  Effect.gen(function* () {
+    const held = globalThis as { __throneLink?: unknown }
+    held.__throneLink = { cloud: true }
+    yield* Effect.addFinalizer(() => Effect.sync(() => void delete held.__throneLink))
+    const s = yield* HtmlScene.make(NewAgentViewPanel, { core: "cloud", machines: [] })
+    s.resolve(LoadDefaultMachine, M.ReceivedMachine({ machine: "" }))
+      .resolve(LoadNewAgentView, M.SucceededLoad({ view: "chat" }))
+      .resolve(LoadDefaultHarness, M.ReceivedHarness({ harness: "claude-sdk" }))
+      .resolve(LoadOwnModel, M.ReceivedOwnModel({ model: "model-tide" }))
+      .resolve(LoadOwnServer, M.ReceivedServer({ on: true }))
+    s.expect(
+      HtmlLocator.role("radiogroup", { name: "Whether agents get Throne's own MCP server" }),
+    ).toBeAbsent()
+  }),
+)

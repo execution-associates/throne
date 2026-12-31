@@ -96,6 +96,17 @@ test("an app let in at the shell opens the machine, and the relay reads none of 
   app.close()
 })
 
+test("a code is shown once the relay has the machine's socket, so one typed at once finds it", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const { code, ended } = machine.join()
+  const shown = await code
+  // No wait between the two: an app that had asked a moment too soon was told of no machine.
+  expect(relay.rooms().some((room) => room.startsWith("pair:"))).toBe(true)
+  await pairWith(relay.site, shown.replaceAll("-", ""))
+  await ended
+})
+
 test("what the list refuses is refused over the link and never reaches throne", async () => {
   const relay = relayFor()
   const machine = machineAt(relay)

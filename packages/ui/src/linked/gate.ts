@@ -606,7 +606,8 @@ export const nameIt = (given: string): Promise<string> =>
 
 /** What stands over the machine's page for a state of the link. */
 export const cover = (
-  state: LinkState,
+  /** Also: the site knows nobody here any more, as it says of a cloud machine. */
+  state: LinkState | { readonly at: "signed_out" },
   machine: Machine,
   app: Host,
   { opened, unlock, leave }: { opened: boolean; unlock: () => void; leave: () => void },
@@ -693,6 +694,13 @@ export const cover = (
           button("Unlock", unlock, true),
           button("Your machines", leave),
         ),
+      )
+    case "signed_out":
+      return show(
+        "page",
+        title("Signed out"),
+        words(`You are no longer signed in, so ${machine.name} is closed here.`),
+        element("div", { className: "row" }, button("Sign in", unlock, true)),
       )
     case "passkey":
       // Drawn by `tapToOpen`, which has what a press does.

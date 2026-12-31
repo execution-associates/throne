@@ -295,7 +295,7 @@ export const AgentSecretsPanel = Html.component({
       hook: "agent-secrets",
     }
     const about = !machine
-      ? "Every key your jobs and connected apps use, kept sealed. A job gets one by naming it in its settings. Wherever a value would show, in a chat, a file an agent reads or a tool's answer, it stands as ⟨secret NAME⟩: no agent here is given it. A value is never shown here, and only you change them, signed in on this page."
+      ? "Every key your jobs and connected apps use, kept sealed. A job gets one by naming it in its settings. Where a value would show in a file an agent reads or in a tool's answer, it stands as ⟨secret NAME⟩, so no agent here is given it that way. What you type into a message yourself stays as you typed it. A value is never shown here, and only you change them, signed in on this page."
       : "A command gets one with throne secret exec NAME -- command, a job or an app by naming it, an API by having it sent to its host as a header. Agents see ⟨secret NAME⟩ in place of a value unless they ask to reveal it. Values are never shown here, and change only from this machine's own throne, never through Access."
     const error = model.error !== null && ErrorLine(h, model.error)
     if (model.absent) return Panel(h, panel, Empty(h, "Not available on this throne."))

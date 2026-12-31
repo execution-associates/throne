@@ -399,6 +399,18 @@ const Cards = (
  * marked done and asks settled lately, each with the way to bring it back. j/k
  * move between cards, the digits and y/n answer the focused one.
  */
+/** A narrow page has its "+" at the top, in its app bar, and a touch screen has no keys to press. */
+const noAgents = (h: Html.H<AppMessage>) => {
+  const keys = keyLabel("git-agent")
+  return h.span.children(
+    "No agents yet. Start one with the + ",
+    h.span.class("max-md:hidden").children("below"),
+    h.span.class("hidden max-md:inline").children("above"),
+    keys !== "" && h.span.class("max-md:hidden pointer-coarse:hidden").children(`, or ${keys}`),
+    ".",
+  )
+}
+
 export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
   const world = model.world
   const blocked = waiting(world)
@@ -537,13 +549,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
         done.length + busy.length + idle.length + history.length === 0 &&
         h.p
           .class("empty max-w-prose text-14 text-muted")
-          .children(
-            !offers("POST agents")
-              ? "This machine runs no agents yet."
-              : keyLabel("git-agent") === ""
-                ? "No agents yet. Start one with the + below."
-                : `No agents yet. Start one with the + below, or ${keyLabel("git-agent")}.`,
-          ),
+          .children(!offers("POST agents") ? "This machine runs no agents yet." : noAgents(h)),
     ),
   )
 }
