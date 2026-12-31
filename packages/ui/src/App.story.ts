@@ -2114,6 +2114,7 @@ describe("the app", () => {
         s.resolve(LoadChanges, Component.noop)
       s.send(AppMessage.Resumed({ address: "t4", title: "Survey" }))
       s.resolve(LoadParked, AppMessage.LoadedParked({ parked: [] }))
+      s.resolve(LoadSeen, Component.noop)
       assert.strictEqual(follow(s), "/agent/t4")
       assert.isNull(s.model.awaiting)
       // Its page reads what it shows.

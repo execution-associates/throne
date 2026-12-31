@@ -4063,7 +4063,10 @@ export const App = Html.component({
             { ...model, awaiting: there ? null : message.address },
             `Resumed ${message.title}.`,
           ),
-        ).run(LoadParked.make())
+        )
+          .run(LoadParked.make())
+          // Its pin moved with it.
+          .run(LoadSeen.make({ marks: model.marks, pinRev: model.pinRev }))
         return there ? next.run(go(agentRoute(idOf(there)))) : next
       }
       case "ClickedNewAgent":
