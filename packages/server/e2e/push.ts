@@ -631,7 +631,7 @@ async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
     body: JSON.stringify({ pinned: true }),
   })
   assert.equal(pin.status, 200)
-  assert.ok((await s.tool<{ pins: string[] }>("list_pins")).pins.includes("chat:chan_doors"))
+  assert.ok((await s.tool<{ pins: string[] }>("list_pins", {})).pins.includes("chat:chan_doors"))
   await s.tool("set_server_settings", { settings: { THRONE_CLAUDE_CHATS: "0" } })
   assert.deepEqual(await read<unknown>(""), { chats: [] })
   assert.equal((await fetch(`${at}/chan_doors`)).status, 403)
