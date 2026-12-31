@@ -53,6 +53,8 @@ async function writeSite(folder: string, entry: string) {
  */
 function accessDoor(s: System, access: string) {
   const refused: string[] = []
+  const restored = Promise.withResolvers<void>()
+  let attempts = 0
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -63,6 +65,11 @@ function accessDoor(s: System, access: string) {
       if (!person && !pathname.startsWith("/page-files/")) {
         refused.push(pathname)
         return new Response("sign in", { status: 401 })
+      }
+      // The version check succeeds while the frame gets a gateway error instead of HTML.
+      if (pathname.startsWith("/page-files/") && pathname.endsWith("/index.html")) {
+        if (++attempts === 1) return new Response(null, { status: 503 })
+        await restored.promise
       }
       const headers = new Headers(request.headers)
       headers.delete("cookie")
@@ -75,7 +82,7 @@ function accessDoor(s: System, access: string) {
       })
     },
   })
-  return { server, refused, base: `http://127.0.0.1:${server.port}` }
+  return { server, refused, restore: restored.resolve, base: `http://127.0.0.1:${server.port}` }
 }
 
 /** Pages opened from files show whole through Cloudflare Access, and their token opens no more than them. */
@@ -109,7 +116,13 @@ export async function run(s: System, access: string, address: string) {
 
     await page.goto(`${door.base}/agent/${address}`, { waitUntil: "domcontentloaded" })
     await s.tool("open_page", { path: site, terminal: address })
+    const notice = ".pane-page:not(.hidden) .page-missing"
+    await page.waitForSelector(notice, { visible: true })
+    assert.match(await page.$eval(notice, (node) => node.textContent ?? ""), /Trying again/)
+    door.restore()
     const [at, text, origin] = await said("/index.html")
+    await page.waitForSelector(notice, { hidden: true })
+    await page.waitForSelector(".pane-page:not(.hidden) iframe.page-frame", { visible: true })
     assert.equal(text, "All loaded", door.refused.join("\n"))
     assert.equal(origin, "null")
     await s.tool("open_page", { path: join(single, "report.html"), terminal: address })
@@ -159,6 +172,7 @@ export async function run(s: System, access: string, address: string) {
     assert.equal(await status(`/api/pages/${owner}/${id}`, { method: "HEAD" }), 403)
     assert.equal(await status(`/api/fleet?/page-files/${owner}/${id}/${token}/buoy.svg`), 403)
   } finally {
+    door.restore()
     await context.close()
     await door.server.stop(true)
   }

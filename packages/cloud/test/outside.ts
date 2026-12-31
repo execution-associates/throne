@@ -1,12 +1,13 @@
 // What the cloud's agents reach outside, answered by the test itself over HTTP: a model that says what
 // a script has it say, the meter that counts it, and a few web pages.
+import type { Contained, OwnTerms } from "../src/limits.ts"
 import type { Asked, Meter, Spent } from "../src/agents/model.ts"
-import type { OwnTerms } from "../src/limits.ts"
 
 /** One answer of the model's: words, tools it uses, or how it goes wrong. */
 export type Step =
   | string
   | { readonly use: ReadonlyArray<readonly [name: string, input: object]>; readonly say?: string }
+  | { readonly truncated: true; readonly say: string }
   | { readonly status: number; readonly error?: string; readonly after?: number }
   /** Begins to answer, and no more comes until `release`. */
   | { readonly hang: string; readonly late?: true }
@@ -49,10 +50,23 @@ export const meter = {
   again: [] as string[],
   /** The limits it heard of. */
   limited: [] as Array<{ machine: string; limit: string; most: number; until: number | null }>,
+  /** What containers may (limits.ts, `OwnTerms`), and what each was used for. */
+  terms: null as OwnTerms | null,
+  contained: [] as Contained[],
+  /** Why the deployment has no room for a container, or null. */
+  room: null as string | null,
+  /** Whether that can't be asked, and how often it was. */
+  roomDown: false,
+  rooms: 0,
+  /** How long it takes to say it: what it says is from before. */
+  slow: 0,
+  /** How often it was asked for that. */
+  asks: 0,
   /** How long each browser was open, by its id: told again, it is no other. */
   browsed: new Map<string, { machine: string; ms: number }>(),
   /** What a machine's browser may, where that is not for LIMITS to say. */
   browser: null as OwnTerms | null,
+  may: null as null | ((asked: Asked) => Awaited<ReturnType<Meter["may"]>>),
   /** Why nothing more may be spent. */
   no: null as Awaited<ReturnType<Meter["may"]>>,
   down: false,
@@ -156,7 +170,14 @@ function answered(
         }
         send({
           type: "message_delta",
-          delta: { stop_reason: uses.length > 0 ? "tool_use" : "end_turn" },
+          delta: {
+            stop_reason:
+              typeof step === "object" && "truncated" in step
+                ? "max_tokens"
+                : uses.length > 0
+                  ? "tool_use"
+                  : "end_turn",
+          },
           usage: { output_tokens: 50 },
         })
         send({ type: "message_stop" })
@@ -212,12 +233,25 @@ const server = Bun.serve({
           const all = ({ tokens }: Spent) => Object.values(tokens).reduce((sum, n) => sum + n, 0)
           if (all(told) > all(meter.spent[at]!)) meter.spent[at] = told
         }
+      } else if (url.pathname.endsWith("containing")) {
+        meter.rooms++
+        if (meter.roomDown) return new Response("down", { status: 503 })
+        return Response.json(meter.room)
       } else if (url.pathname.endsWith("limited")) meter.limited.push(body as never)
-      else if (url.pathname.endsWith("browsed")) {
+      else if (url.pathname.endsWith("contained")) meter.contained.push(body as never)
+      else if (url.pathname.endsWith("containers")) {
+        const said = JSON.stringify(meter.terms)
+        meter.asks++
+        await Bun.sleep(meter.slow)
+        return new Response(said)
+      } else if (url.pathname.endsWith("browsed")) {
         const { id, ...of } = body as { id: string; machine: string; ms: number }
         meter.browsed.set(id, of)
       } else if (url.pathname.endsWith("/browser")) return Response.json(meter.browser)
-      else meter.asked.push(body as Asked)
+      else {
+        meter.asked.push(body as Asked)
+        if (meter.may) return Response.json(meter.may(body as Asked))
+      }
       return Response.json(url.pathname.endsWith("may") ? meter.no : null)
     }
     const [, host, path] = /^\/web\/([^/]+)(\/.*)$/.exec(url.pathname) ?? []

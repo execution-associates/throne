@@ -37,6 +37,8 @@ export interface AskOption {
   readonly label: string
   /** A link pressing the option opens (sms:, tel:, mailto:, https:), as it answers the ask. */
   readonly url?: string
+  /** In the cloud: pressing it lets the agent act in the person's own Chrome, where the page says so. */
+  readonly grants?: boolean
 }
 
 /** Who asked: an agent's terminal (`t7`), or an MCP caller (no address). */
@@ -55,7 +57,12 @@ export interface NewAsk {
   readonly question: string
   readonly why?: string | undefined
   readonly options?:
-    | ReadonlyArray<{ readonly id?: string; readonly label: string; readonly url?: string }>
+    | ReadonlyArray<{
+        readonly id?: string
+        readonly label: string
+        readonly url?: string
+        readonly grants?: boolean
+      }>
     | undefined
   readonly allow_other?: boolean | undefined
   readonly blocking?: boolean | undefined
@@ -728,10 +735,11 @@ export class AgentAsks {
       const asked = one.id === undefined ? "" : clean(String(one.id), 64)
       const id = asked !== "" && !taken.has(asked) ? asked : optionId(label, index, taken)
       taken.add(id)
-      if (one.url === undefined || one.url === "") return { id, label }
+      const whole = { id, label, ...(one.grants === undefined ? {} : { grants: one.grants }) }
+      if (one.url === undefined || one.url === "") return whole
       const url = askUrlOf(String(one.url))
       if (!url.ok) throw new AskError(`option ${index + 1}: ${url.reason}`)
-      return { id, label, url: url.url }
+      return { ...whole, url: url.url }
     })
     const allowOther = !alert && (input.allow_other ?? true)
     if (options.length === 0 && !allowOther && input.terminal_only !== true && !alert) {

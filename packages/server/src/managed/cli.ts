@@ -1,4 +1,4 @@
-// `throne join`, `throne leave` and `throne devices`: who may open this machine from an app, as
+// `throne join`, `enrol`, `leave` and `devices`: who may open this machine from an app, as
 // decided at this machine's own shell. The only way in there is.
 import { atOwnTerminal } from "./at-terminal.ts"
 import { answer, invite, remove } from "./guests.ts"
@@ -8,6 +8,7 @@ import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { defaultTimes, inFours, readTimes, toBase64url } from "@throne/link"
 import { openStore, stateDir } from "../store.ts"
+import { runEnrol } from "./enrol.ts"
 import {
   type Device,
   type Identity,
@@ -68,6 +69,7 @@ const answers = () => {
 }
 
 const usage = `throne join [<site>]              let a browser or the app open this machine (again for another)
+throne enrol <file>               connect the first browser at setup
 throne devices                    what may, and what is open now
 throne devices remove <id>        take one away: what it has open closes at once
 throne devices apps-only on|off   refuse browsers and assistants, or take them again
@@ -104,6 +106,7 @@ export async function runLinkCli(
     command === "people"
       ? verb !== undefined
       : (command === "join" ||
+          command === "enrol" ||
           command === "leave" ||
           verb === "remove" ||
           verb === "apps-only" ||
@@ -113,6 +116,7 @@ export async function runLinkCli(
     console.error(notTheirs)
     return 1
   }
+  if (command === "enrol") return runEnrol(file, rest)
   if (command === "join") return joinSite(file, rest)
   if (command === "leave") return leave(file)
   if (command === "people") return people(file, rest)
@@ -159,7 +163,11 @@ async function joinSite(file: IdentityFile, [given, ...more]: ReadonlyArray<stri
     if (!only && identity.passkeys)
       say(`A browser also shows its person's passkey, the one for ${identity.passkeys}.`)
     say()
-    say(warning)
+    say(
+      kept?.setUpBy === "us"
+        ? "Only let in a device you control. Anyone with access to this account on the machine can change its devices."
+        : warning,
+    )
     say()
     if ((await person.ask("Type yes to go on: ")).trim().toLowerCase() !== "yes") {
       say("Nothing was changed.")
@@ -489,6 +497,7 @@ function devices(file: IdentityFile, dir: string, rest: ReadonlyArray<string>) {
   }
   const { state, sessions } = linkNow(dir)
   say(`${kept.name} on ${kept.site}: ${state}`)
+  if (kept.setUpBy === "us") say("Throne set up this machine.")
   for (const one of kept.devices) {
     const now = sessions.filter((session) => session.device === one.id).length
     say(

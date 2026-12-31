@@ -762,12 +762,13 @@ export class Browser extends DurableObject<Env> {
     const { tab } = this
     const no = this.no(await this.at())
     if (no) return { says: no }
-    const from = this.get<number>("next") ?? 1
+    // The count is the guard's; "next" is where one that ran before kept its own.
+    const from = Math.max(await this.guard.pageNumber(), this.get<number>("next") ?? 1)
     const { at, text, next } = await this.use(tab, still, "read", tab.theirs, from)
-    if (next > from) this.put("next", next)
+    if (next > from) await this.guard.tookNumbers(next)
     const wrong = this.no(URL.parse(at))
     if (wrong) return { says: wrong }
-    const turned = wall(at, text)
+    const turned = wall(at, text, Boolean(this.env.EXTENSION))
     return { page: text, ...(turned ? { says: turned } : {}) }
   }
   go(agent: string, url: string): Promise<Answer> {

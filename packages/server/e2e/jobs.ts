@@ -216,6 +216,46 @@ export async function run(s: System) {
     )
   })
   await page.screenshot({ path: `${captures}/job-shape-mobile.png` })
+  // A waiting job names the answer it needs on its card, in Runs and on the run itself.
+  const name = "Check the weekly report before sending"
+  await s.tool("create_job", {
+    name,
+    code: `import { Effect, Schema } from "effect"
+import { Script, waitFor } from "throne"
+export default Script.make("review", {
+  run: Effect.fn(function* () {
+    yield* waitFor("approval", { schema: Schema.Boolean, timeout: "1 hour" })
+    return true
+  }),
+})`,
+  })
+  const { run: review } = await s.tool<{ run: Run }>("run_job", { job: name })
+  const reason = "Waiting for an answer on approval"
+  const link = `.run-open[href="/runs/${review.id}"]`
+  for (const [tab, selector, title] of [
+    ["scripts", `.job-card[aria-label="${name}: ${reason}"]`, ".job-card-name"],
+    ["runs", link, ".run-name"],
+  ] as const) {
+    await page.goto(`${base}/${tab}`)
+    await page.waitForFunction(
+      (row, why) => document.querySelector(row)?.textContent?.includes(why),
+      {},
+      selector,
+      reason,
+    )
+    const text = await page.$eval(`${selector} ${title}`, (el) => ({
+      name: el.textContent,
+      clipped: el.scrollWidth > el.clientWidth || el.getBoundingClientRect().right > innerWidth,
+    }))
+    assert.deepEqual(text, { name, clipped: false })
+  }
+  await page.click(link)
+  await page.waitForSelector(".run-wait")
+  assert.equal(await page.$eval(".run-wait", (el) => el.textContent), reason)
+  await page.type(".run-event textarea", "true")
+  await page.click(".run-send-event")
+  await page.waitForSelector('.run-state[data-status="succeeded"]')
+  assert.equal(await page.$(".run-wait"), null)
   // A phone's Jobs header: all six tabs across it, centred, none cut off.
   await page.goto(`${base}/jobs`)
   await page.waitForFunction(() => {

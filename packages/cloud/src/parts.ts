@@ -10,9 +10,11 @@ import type { Mask } from "../../server/src/mask.ts"
 import type { Sealer } from "../../server/src/sealer.ts"
 import { sealSecrets } from "../../server/src/secrets.ts"
 import { Agents } from "./agents/agents.ts"
+import { wayOn } from "./agents/own.ts"
 import { Heard } from "./agents/heard.ts"
 import type { AgentHost } from "./agents/host.ts"
 import { type AppsPart, cloudApps } from "./apps/apps.ts"
+import type { Own } from "./browser/own.ts"
 import type { Shell } from "./shell/shell.ts"
 import { cloudSecrets, type SecretsPart } from "./apps/secrets.ts"
 import { appTools } from "./apps/tools.ts"
@@ -20,6 +22,7 @@ import type { Telling } from "../../server/src/push/trouble.ts"
 import { Chores } from "./chores.ts"
 import { type CloudBots, cloudBots } from "./bots/bots.ts"
 import { cloudFiles } from "./files/files.ts"
+import type { FileStore } from "./files/store.ts"
 import type { Most } from "./limits.ts"
 import type { Host } from "./jobs/host.ts"
 import type { Here } from "./address.ts"
@@ -41,6 +44,8 @@ export interface PartsDeps {
   readonly shell?: Shell
   /** Whether agents have a browser. */
   readonly browser: boolean
+  /** The person's own Chrome, where the deployment has the extension for it. */
+  readonly own?: Own
   /** Every action the machine serves, which are its agents' tools. */
   readonly actions: () => ReadonlyArray<ThroneAction>
   readonly hold: (work: Promise<unknown>) => void
@@ -63,6 +68,7 @@ export interface Parts {
   readonly begin: () => Promise<void>
   /** Goes on with what was cut off, once all of the machine is there. */
   readonly goOn: () => Promise<void>
+  readonly files: FileStore
   readonly actions: ReadonlyArray<ThroneAction>
   readonly routes: ReadonlyArray<ReturnType<typeof route>>
 }
@@ -100,7 +106,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
   const tell: Telling = {
     raise: async (ask) => {
       const made = await agents.asks.asks.create(throneItself, { ...ask, alert: true })
-      if (made.created) agents.asks.filed?.(made.ask.id)
+      if (made.created) db.afterCommit(() => agents.asks.filed?.(made.ask.id))
     },
     open: (prefix) =>
       db.all<{ id: string; key: string }>(
@@ -199,6 +205,8 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     hold(notices.sweep())
     return answer
   }
+  // Keep a dismissal across wakes until an included model answers again.
+  const creditKey = "cloud-model-credit"
   const agents = await Agents.open({
     db,
     log,
@@ -208,6 +216,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     ours: [deps.site, deps.pages],
     ...(deps.shell ? { shell: deps.shell } : {}),
     browser: deps.browser,
+    ...(deps.own ? { own: deps.own } : {}),
     keepPicture: async (bytes) => {
       const path = `/files/browser/${new Date().toISOString().replaceAll(/[:.]/g, "-")}.jpg`
       await files.store.write(path, bytes)
@@ -228,6 +237,21 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
           : address === ""
             ? {}
             : { principal: `agent:${address}` }),
+      }),
+    credit: (reason) =>
+      db.tx(async () => {
+        if (reason === null) {
+          const reset = await db.run("DELETE FROM kv WHERE key=?", creditKey)
+          if (reset.changes)
+            for (const { id } of await tell.open(creditKey)) await tell.withdraw(id)
+        } else {
+          const first = await db.run(
+            "INSERT INTO kv(key,value) VALUES(?,'1') ON CONFLICT(key) DO NOTHING",
+            creditKey,
+          )
+          if (first.changes)
+            await tell.raise({ question: reason, why: wayOn, dedupe_key: creditKey })
+        }
       }),
     filed: (...ask) => hold(jobs().changing(() => notices.asked(...ask))),
     forgetPage: pages.forget,
@@ -260,6 +284,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     )
   return {
     log,
+    files: files.store,
     agents,
     bots,
     secrets,

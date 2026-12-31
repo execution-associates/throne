@@ -1959,10 +1959,11 @@ export class Store {
       const conversation = await this.conversationOf(to.id, botId)
       const cleaned = options.map((o, index) => {
         const label = oneLine(o.label)
-        if (o.url === undefined || o.url === "") return { id: o.id, label }
+        const whole = { id: o.id, label, ...(o.grants === undefined ? {} : { grants: o.grants }) }
+        if (o.url === undefined || o.url === "") return whole
         const url = askUrlOf(o.url)
         if (!url.ok) throw invalid(`Option ${index + 1}: ${url.reason}.`)
-        return { id: o.id, label, url: url.url }
+        return { ...whole, url: url.url }
       })
       const now = this.iso()
       if (req.dedupe_key !== undefined) {

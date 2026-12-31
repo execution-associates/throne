@@ -31,9 +31,9 @@ console.groupEnd = () => {}
 
 const elsewhere = "Run this job on a machine of your own for that."
 const absent: Readonly<Record<string, string>> = {
-  $: "starts no programs",
-  spawn: "starts no programs",
-  spawnSync: "starts no programs",
+  $: "starts programs by throne's Command.run alone",
+  spawn: "starts programs by throne's Command.run alone",
+  spawnSync: "starts programs by throne's Command.run alone",
   file: "has no disk to keep files on",
   write: "has no disk to keep files on",
   serve: "opens no ports",
@@ -52,7 +52,7 @@ Object.defineProperties(globalThis, {
           // What a library looks at to know where it is.
           if (typeof name === "symbol" || name === "version") return undefined
           throw new Error(
-            `a job in the cloud ${absent[name] ?? "does not run on Bun"} (Bun.${name}). ${elsewhere}`,
+            `a job in the cloud ${absent[name] ?? "does not run on Bun"} (Bun.${name}).${/Command/.test(absent[name] ?? "") ? "" : ` ${elsewhere}`}`,
           )
         },
       },

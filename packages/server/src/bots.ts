@@ -1,3 +1,4 @@
+import { isAgentMachine } from "./agent-machine.ts"
 // Bots: long-lived Claude Code (or omp) sessions throne keeps running. A bot is a row
 // (its folder, its machine, how to launch it) and, while it runs, a terminal
 // carrying its name as a label. herdr-core never reruns a program, so throne
@@ -473,6 +474,8 @@ export class Bots {
     if (harness !== "claude" && harness !== "omp") {
       throw new BotError("a harness is claude or omp", 400)
     }
+    if (input.machine && isAgentMachine(String(input.machine)))
+      throw new BotError("Choose a separate machine for a bot or leave its machine blank.", 400)
     if (harness === "omp" && input.machine) {
       // Its channel events reach it through throne's omp extension, on this machine only.
       throw new BotError("an omp bot runs on this machine only", 400)

@@ -5,6 +5,7 @@
 // It holds a program that does as it is told. One that sets out to get round it runs as the owner's
 // own user, and can write the files this guards: on a machine of one's own there is no wall
 // (docs/development.md, Who uses a machine).
+import { userInfo } from "node:os"
 import { readFileSync } from "node:fs"
 
 /** What a session of an agent or a bot carries, and what it starts inherits. */
@@ -33,12 +34,17 @@ const parents = (): ReadonlyArray<string> => {
 }
 
 export const atOwnTerminal = ({
+  account = userInfo().username,
   env = process.env,
   tty = Boolean(process.stdin.isTTY && process.stdout.isTTY),
   above = parents,
 }: {
+  account?: string
   env?: Readonly<Record<string, string | undefined>>
   tty?: boolean
   above?: () => ReadonlyArray<string>
 } = {}): boolean =>
-  tty && agentsMarks.every((mark) => !env[mark]) && !above().some((name) => agents.test(name))
+  account !== "agents" &&
+  tty &&
+  agentsMarks.every((mark) => !env[mark]) &&
+  !above().some((name) => agents.test(name))

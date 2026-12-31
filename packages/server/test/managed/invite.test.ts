@@ -191,6 +191,7 @@ test("a bot or an agent told to invite is refused: who has access changes by the
       ["people", "access", "THRONE_ACCESS_TEAM"],
       ["people", "yes", "w_1"],
       ["people", "remove", "Ann"],
+      ["enrol", "ignored"],
       ["leave"],
     ]) {
       const got = await bots(args, env)
@@ -202,6 +203,9 @@ test("a bot or an agent told to invite is refused: who has access changes by the
   // What makes a command the owner's: a terminal, no session's marks, and no agent above it.
   const own = { env: {}, tty: true, above: () => ["bash", "sshd"] }
   expect(atOwnTerminal(own)).toBe(true)
+  expect(
+    atOwnTerminal({ ...own, account: "agents", env: { USER: "throne", LOGNAME: "throne" } }),
+  ).toBe(false)
   expect(atOwnTerminal({ ...own, tty: false })).toBe(false)
   expect(atOwnTerminal({ ...own, env: { CLAUDECODE: "1" } })).toBe(false)
   expect(atOwnTerminal({ ...own, above: () => ["bash", "claude"] })).toBe(false)

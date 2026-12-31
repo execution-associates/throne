@@ -1,3 +1,4 @@
+import { agentMachine } from "./agent-machine.ts"
 // Terminals as the UI drives them: a plain terminal or a split, an agent's
 // session read as its transcript, a message typed into it, an interrupt, and
 // answers to its dialogs (a permission, a question in the person's own words,
@@ -326,7 +327,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
         const cwd = (args.cwd ?? "").trim()
         const command = (args.command ?? "").trim()
         const title = (args.title ?? "").trim()
-        let machine = args.machine ?? null
+        let machine = args.machine ?? agentMachine
         if (machine !== null && !machineName.test(machine)) throw new ActionError("no such machine")
         if (cwd !== "" && !cwd.startsWith("/"))
           throw new ActionError("the folder must be an absolute path")

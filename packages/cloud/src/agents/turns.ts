@@ -105,11 +105,8 @@ const retold = ({ type, by, message }: Told, most: number): string => {
     )
     .join("")
 }
-/**
- * An answer of the person's, by what throne put into its line: only what they chose or wrote is theirs.
- * The question, and what an option is called, are the bot's own words.
- */
-export const answered = (line: string): string => {
+/** What throne's line of an answer in a bot's chat says before its text, by name; and where that begins. */
+const factsOf = (line: string): { readonly facts: ReadonlyMap<string, string>; at: number } => {
   const mark = "[chat ask_answered"
   const facts = new Map<string, string>()
   let at = mark.length
@@ -121,6 +118,17 @@ export const answered = (line: string): string => {
       if (name === undefined) break
       if (!facts.has(name)) facts.set(name, quoted ?? bare ?? "")
     }
+  return { facts, at }
+}
+/** Which question a line of throne's says that the person answered: by its own mark, and no text in it. */
+export const answeredAsk = (line: string): string | undefined =>
+  /^\[throne inbox\] ([\w-]+) answered\b/.exec(line)?.[1] ?? factsOf(line).facts.get("ask_id")
+/**
+ * An answer of the person's, by what throne put into its line: only what they chose or wrote is theirs.
+ * The question, and what an option is called, are the bot's own words.
+ */
+export const answered = (line: string): string => {
+  const { facts, at } = factsOf(line)
   if (!facts.has("question"))
     return `answered a question of yours, with your words for it: ${JSON.stringify(fit(line, 2000))}`
   const asked = `to the question ${JSON.stringify(fit(facts.get("question")!, 500))}, in your words`
@@ -160,6 +168,8 @@ interface SessionRow {
   readonly cut_before: number
   readonly alone: number
   readonly depth: number
+  /** 1: nobody but the person has said anything since they last let it act in their own Chrome. */
+  readonly clean: number
   /** Characters a token stood for in what was last sent; 0: not known yet. */
   readonly ratio: number
   /** The first line of it that the model still reads, and what it wrote down of those before. */
@@ -205,8 +215,9 @@ export interface TurnsDeps {
   readonly tools: (address: string) => Promise<ReadonlyMap<string, AgentTool>>
   /** Whether there is a shell in the person's browser to be had. */
   readonly shell: boolean
-  /** Whether agents have a browser. */
-  readonly browser: boolean
+  /** Whether agents have a browser in the cloud, and may have the person's own. */
+  readonly browser: "cloud" | undefined
+  readonly own: boolean
   /** Whether the person wants to be asked before a tool changes or sends something. */
   readonly asksFirst: () => Promise<boolean>
   /** What the conversation is stopped at a question about, if it is. */
@@ -217,6 +228,13 @@ export interface TurnsDeps {
   readonly masks: () => Promise<ReadonlyArray<Mask>>
   /** Why nothing more can be kept now. */
   readonly full: () => string | undefined
+  /**
+   * Whether an answer of the person's, by throne's line for it, lets it act in their own Chrome
+   * (browser/own-asks.ts); `clean`: nobody else has said anything since they last let it.
+   */
+  readonly answers: (line: string, clean: boolean) => Promise<boolean>
+  /** Something was said to it: the page is told whether anybody else's words are among it. */
+  readonly heard: (session: string) => Promise<void>
   /**
    * What the bot that a conversation is of is told beside what every agent is; undefined for one that is
    * no bot's. A bot's conversation goes on for as long as the bot does: it is not stopped for having
@@ -338,7 +356,7 @@ export class Turns {
 
   async make(id: string, model: string, effort: string): Promise<void> {
     await this.deps.db.run(
-      "INSERT INTO cloud_sessions(id,model,effort,depth) VALUES(?,?,?,?)",
+      "INSERT INTO cloud_sessions(id,model,effort,depth,clean) VALUES(?,?,?,?,1)",
       id,
       model,
       effort,
@@ -349,6 +367,10 @@ export class Turns {
     return this.deps.db.get<SessionRow>("SELECT * FROM cloud_sessions WHERE id=?", id)
   }
 
+  /** The page is told whose words are in it: after each, and as it is at an address again. */
+  async told(session: string): Promise<void> {
+    if (this.deps.own) await this.deps.heard(session)
+  }
   /** Something is said to it, by who.ts's speaker: it reads it now, or at its next step. */
   async say(session: string, given: string, voice?: Voice): Promise<void> {
     const { db } = this.deps
@@ -371,6 +393,16 @@ export class Turns {
       if (lasts) await db.run("UPDATE cloud_sessions SET steps=0 WHERE id=?", session)
       const row = await this.session(session)
       if (!row || (row.alone > mostAlone && !lasts)) return row?.alone
+      // Whether it may act in the person's own Chrome on this: at their word, while nobody else has said
+      // anything since the last one that let it, or where the page told them what it opens (`lets`).
+      const lets =
+        by === "person"
+          ? (speaker().lets ?? row.clean === 1)
+          : by === "answer" && (await this.deps.answers(said, row.clean === 1))
+      // What throne says of a question by itself is nobody's word: that it was dismissed, or ran out.
+      const quiet = same || voice === "throne" || (own && said.startsWith("[throne inbox] "))
+      if (lets || (by === "other" && !quiet))
+        await db.run("UPDATE cloud_sessions SET clean=? WHERE id=?", Number(lets), session)
       // The one place an address comes from that no program wrote.
       if (by === "person") {
         this.deps.wrote(session)
@@ -378,15 +410,17 @@ export class Turns {
         await db.run("UPDATE cloud_sessions SET links=? WHERE id=?", mostLinks, session)
       }
       await db.run(
-        'INSERT INTO cloud_inputs(session,text,"by",depth) VALUES(?,?,?,?)',
+        'INSERT INTO cloud_inputs(session,text,"by",depth,lets) VALUES(?,?,?,?,?)',
         session,
         said,
         voice ?? by,
         depth,
+        Number(lets),
       )
       await db.run("UPDATE cloud_sessions SET going=1, tries=0 WHERE id=?", session)
       return undefined
     })
+    await this.told(session)
     if (alone === undefined) return this.drive(session)
     const why = `It has gone on for ${mostAlone} turns since you last said something, and was stopped. Say something to have it go on.`
     if (alone === mostAlone + 1) {
@@ -407,6 +441,19 @@ export class Turns {
         JSON.stringify(some),
         Number(typed),
       )
+  }
+  /**
+   * Whether what it is at goes on the person's own word, so that it may act in their Chrome: the last
+   * that was said let it (`say`), and nobody else has said anything since but throne, that they gave the
+   * browser back. What isn't written down so is a no.
+   */
+  async byPerson(session: string): Promise<boolean> {
+    if ((await this.session(session))?.alone !== 0) return false
+    const last = await this.deps.db.get<{ lets: number | null }>(
+      "SELECT record->>'lets' AS lets FROM cloud_lines WHERE session=? AND record->>'by' IS NOT NULL AND coalesce(record->'message'->>'content','') NOT LIKE '[throne browser]%' ORDER BY n DESC LIMIT 1",
+      session,
+    )
+    return Number(last?.lets) === 1
   }
   /**
    * Whether an address may be read without the person's yes: one that they typed always, and a link
@@ -490,8 +537,8 @@ export class Turns {
             )
           for (const one of after) await this.add(session, one)
           // What was said meanwhile was for the turn that is over.
-          for (const { text: one, by } of await this.takeInputs(session))
-            await this.add(session, { ...this.user(one), by })
+          for (const { text: one, by, lets } of await this.takeInputs(session))
+            await this.add(session, { ...this.user(one), by, lets })
           await db.run("UPDATE cloud_sessions SET going=0, tries=0 WHERE id=?", session)
         })
         return
@@ -663,7 +710,8 @@ export class Turns {
       if (live.epoch !== epoch) return
       if (calls.length > 0) await this.closeCalls(session, calls)
       const came = await this.takeInputs(session)
-      for (const { text: one, by } of came) await this.add(session, { ...this.user(one), by })
+      for (const { text: one, by, lets } of came)
+        await this.add(session, { ...this.user(one), by, lets })
       // One that lasts is as deep as what it goes on for now: the person's word begins anew.
       if (came.length > 0 && (await this.deps.about(session)) !== undefined)
         await db.run(
@@ -981,7 +1029,7 @@ export class Turns {
     session: string,
     live: Live,
     epoch: number,
-    { id, model, content, stop, usage }: Whole,
+    { id, model, content, stop, usage, shortened }: Whole,
     sent: number,
     /** Which model was asked: what it thought is for no other. */
     asked: string,
@@ -1021,7 +1069,14 @@ export class Turns {
           session,
         )
       if (stop === "max_tokens")
-        await this.add(session, note("The answer was as long as this model writes, and ends here."))
+        await this.add(
+          session,
+          note(
+            shortened
+              ? "This answer was cut short to fit your remaining model credit."
+              : "The answer was as long as this model writes, and ends here.",
+          ),
+        )
       const more = await db.get("SELECT 1 FROM cloud_inputs WHERE session=?", session)
       over = calls.length === 0 && more === undefined
       await db.run("UPDATE cloud_sessions SET tries=0, going=? WHERE id=?", Number(!over), session)
@@ -1105,7 +1160,13 @@ export class Turns {
     const events = new SseReader()
     const blocks: Block[] = []
     const json: string[] = []
-    const whole = { id: "", model: "", stop: "", usage: {} as Record<string, unknown> }
+    const whole = {
+      id: "",
+      model: "",
+      stop: "",
+      shortened: answer.headers.has("x-throne-shortened"),
+      usage: {} as Record<string, unknown>,
+    }
     let over = false
     let size = 0
     try {
@@ -1234,12 +1295,15 @@ export class Turns {
   }
   private async takeInputs(
     session: string,
-  ): Promise<Array<{ text: string; by: string; depth: number }>> {
+  ): Promise<Array<{ text: string; by: string; depth: number; lets: number }>> {
     const { db } = this.deps
-    const rows = await db.all<{ id: number; text: string; by: string; depth: number }>(
-      'SELECT id, text, "by", depth FROM cloud_inputs WHERE session=? ORDER BY id',
-      session,
-    )
+    const rows = await db.all<{
+      id: number
+      text: string
+      by: string
+      depth: number
+      lets: number
+    }>('SELECT id, text, "by", depth, lets FROM cloud_inputs WHERE session=? ORDER BY id', session)
     for (const { id } of rows) await db.run("DELETE FROM cloud_inputs WHERE id=?", id)
     return rows
   }
@@ -1308,7 +1372,13 @@ export class Turns {
     const system = [
       {
         ...text(
-          instructions(new Date(), await this.deps.asksFirst(), this.deps.shell, this.deps.browser),
+          instructions(
+            new Date(),
+            await this.deps.asksFirst(),
+            this.deps.shell,
+            this.deps.browser !== undefined,
+            this.deps.own,
+          ),
         ),
         cache_control: { type: "ephemeral" },
       },
@@ -1604,6 +1674,7 @@ const tooLongToSend =
   "This conversation is as long as its model can read. Start a new agent, and tell it what it needs from here."
 
 interface Whole {
+  readonly shortened: boolean
   readonly id: string
   readonly model: string
   readonly content: Block[]

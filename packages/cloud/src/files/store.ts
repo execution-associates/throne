@@ -38,6 +38,9 @@ export const limits = {
 /** The folder all of them are in, which is also what `~` and a relative path are from. */
 export const home = "/files"
 
+// Outside /files, so a person cannot name, move or overwrite a partial upload.
+const staging = "/keeping"
+
 export class NoRoom extends Error {}
 const failure = (code: string, path: string) =>
   Object.assign(new Error(`${code}: ${path}`), { code })
@@ -133,6 +136,25 @@ export class FileStore {
     return Math.max(this.now(), (had?.modified ?? 0) + 1)
   }
 
+  /** An empty file to fill with patch() and publish with replace(). */
+  async stage(): Promise<string> {
+    const id = crypto.randomUUID()
+    const path = `${staging}/${id}`
+    await this.db.tx(async () => {
+      await this.room(path, 0, 0, true)
+      await this.db.run(
+        "INSERT INTO cloud_files(path,id,size,modified) VALUES(?,?,0,?)",
+        path,
+        id,
+        this.now(),
+      )
+    })
+    return path
+  }
+  async discardStaged(): Promise<void> {
+    await this.remove(staging)
+  }
+
   /** Writes a file whole, in the place of one that is there unless it is to be a new one. */
   write(path: string, bytes: Uint8Array, asNew = false): Promise<void> {
     return this.db.tx(async () => {
@@ -192,6 +214,24 @@ export class FileStore {
       await this.clear(to)
       if (await this.file(to)) throw failure("EEXIST", to)
       const { changes } = await this.db.run("UPDATE cloud_files SET path=? WHERE path=?", to, from)
+      if (changes === 0) throw failure("ENOENT", from)
+    })
+  }
+  /** Gives a file the name of another, whose place it takes when there is one. */
+  replace(from: string, to: string): Promise<void> {
+    return this.db.tx(async () => {
+      await this.clear(to)
+      const had = await this.file(to)
+      if (had) {
+        await this.db.run("DELETE FROM cloud_file_parts WHERE file=?", had.id)
+        await this.db.run("DELETE FROM cloud_files WHERE path=?", to)
+      }
+      const { changes } = await this.db.run(
+        "UPDATE cloud_files SET path=?,modified=? WHERE path=?",
+        to,
+        this.stamp(had),
+        from,
+      )
       if (changes === 0) throw failure("ENOENT", from)
     })
   }

@@ -1,13 +1,14 @@
 // The machine keeps its own devices and its guests in separate files. The shell and the
 // server share one lock. A linked browser changes the roster only with the owner’s passkey.
 //
-// Agents run as the same user as throne, so an agent here can read this file and write it. Until
-// they run as another user, the link protects this machine from everybody but its own agents.
+// On a shared account, agents can also read and write this file. A separate agents account
+// leaves it in the private service home.
 import { randomBytes } from "node:crypto"
 import { dlopen, FFIType } from "bun:ffi"
 import {
   chmodSync,
   closeSync,
+  existsSync,
   fsyncSync,
   mkdirSync,
   openSync,
@@ -78,6 +79,7 @@ export interface Waiting {
 }
 export interface Identity {
   readonly version: 1
+  readonly setUpBy?: "us"
   /** The relay's site: https, or http on this machine. */
   readonly site: string
   /** What the relay knows the machine by, and the token that shows it is this one. */
@@ -334,6 +336,22 @@ export class IdentityFile {
       if (device.kind && base.appsOnly)
         throw new IdentityError("This machine takes apps only. Nothing was changed.")
       return { ...base, devices: [...base.devices.filter((one) => one.key !== device.key), device] }
+    })
+  }
+
+  /** Enrolment is for first boot only. Even leaving the site cannot revive the setup secret. */
+  canEnrol(): boolean {
+    return !this.read() && !existsSync(join(this.dir, "enrolled"))
+  }
+
+  enrol(identity: Identity, device: Device, expiresAt: number): void {
+    this.change((now) => {
+      if (now || Date.now() >= expiresAt)
+        throw new IdentityError("This machine can no longer be enrolled.")
+      // Spend the invitation under the identity lock, before publishing the device. A crash in
+      // between requires a shell join, but cannot let the same invitation work twice.
+      writeFileSync(join(this.dir, "enrolled"), "", { flag: "wx", mode: 0o600 })
+      return { ...identity, setUpBy: "us", devices: [device] }
     })
   }
 
