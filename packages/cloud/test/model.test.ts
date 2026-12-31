@@ -2,10 +2,12 @@
 // is on the bill once, with what is true of it.
 import { Database } from "bun:sqlite"
 import { afterEach, beforeEach, expect, jest, test } from "bun:test"
+import { signatureFor } from "../../server/src/llm/anthropic.ts"
 import { Ledger } from "../src/agents/ledger.ts"
 import {
   askModel,
   type Asked,
+  modelsOf,
   type ModelCall,
   type ModelEnv,
   type Spent,
@@ -23,7 +25,7 @@ const env: ModelEnv = {
   METER: { may: async () => null, spent: async (one) => void spent.push(one) },
 }
 /** A guard's books, on a database that outlives it. */
-const books = (db = new Database(":memory:")) => {
+const books = (db = new Database(":memory:"), config = env) => {
   const storage = {
     sql: {
       exec: (sql: string, ...given: never[]) => {
@@ -34,7 +36,7 @@ const books = (db = new Database(":memory:")) => {
     getAlarm: async () => null,
     setAlarm: async () => undefined,
   }
-  return { db, ledger: new Ledger(storage as never, env) }
+  return { db, ledger: new Ledger(storage as never, config) }
 }
 const call = (id: string): ModelCall => ({
   id,
@@ -371,4 +373,283 @@ test("a guard's table from before is given what it has not, and keeps its calls"
   await ledger.left("a", new Set())
   expect(spent).toMatchObject([{ tokens: seen, cut: true }])
   books(old)
+})
+
+type ChatConfig = ModelEnv & { fetch(request: Request): Promise<Response> }
+const chatConfig = (fetch: ChatConfig["fetch"]): ChatConfig => ({
+  fetch,
+  MODEL_API: "chat-completions",
+  MODEL_URL: env.MODEL_URL!,
+  MODEL_KEY: "private-test-key",
+  MODELS: JSON.stringify([
+    {
+      id: "m",
+      name: "One",
+      context: 5000,
+      max_tokens: 4096,
+      efforts: ["off", "low", "high", "max"],
+      request: { max_tokens: 9000, max_completion_tokens: 9000, model: "other" },
+      price: { input: 1, output: 1, cache_read: 0.25, cache_write: 1 },
+    },
+  ]),
+  METER: env.METER!,
+})
+const askChat = (config: ChatConfig, given: ModelCall, stop = new AbortController()) =>
+  askModel(config, given, {
+    machine: "machine",
+    ledger: books(undefined, config).ledger,
+    net: config,
+    stop,
+    over: () => {},
+    waits: { first: 100, silent: 100 },
+  })
+
+test("the chat endpoint receives only the held maximum, and its cache hits are counted once", async () => {
+  const holds: Asked[] = []
+  const sent: unknown[] = []
+  const config = chatConfig(async (request) => {
+    sent.push([
+      request.url,
+      await request.json(),
+      request.headers.get("authorization"),
+      holds.length,
+    ])
+    const delta = {
+      reasoning_content: "thought",
+      tool_calls: [{ index: 0, id: "private", function: { name: "read", arguments: "{}" } }],
+    }
+    return new Response(
+      new Blob([
+        event({
+          owned_by: "private",
+          model: "private",
+          cost: 99,
+          choices: [{ delta, finish_reason: "tool_calls" }],
+        }),
+        event({
+          choices: [],
+          usage: {
+            cost: 99,
+            owned_by: "private",
+            prompt_tokens: 120,
+            completion_tokens: 7,
+            prompt_tokens_details: { cached_tokens: 100 },
+          },
+        }),
+        "data: [DONE]\n\n",
+      ]),
+    )
+  })
+  expect(modelsOf(config).models).toEqual([
+    { id: "m", name: "One", context: 5000, efforts: ["off", "low", "high", "max"] },
+  ])
+  const response = await askChat(
+    {
+      ...config,
+      METER: {
+        ...env.METER!,
+        may: async (ask) => {
+          holds.push(ask)
+          return ask.shortened
+            ? null
+            : { left: (ask.about * 4 + 256) / 1e6, reason: "Too little left." }
+        },
+      },
+    },
+    { ...call("bound"), effort: "max", body: '{"max_tokens":999999,"messages":[]}' },
+  )
+  expect(response.headers.get("x-throne-shortened")).toBe("1")
+  const text = await response.text()
+  expect(text).not.toMatch(/private|owned_by|cost/)
+  expect(text).toContain('"stop_reason":"tool_use"')
+  expect(text).toContain('"thinking":"thought"')
+  expect(sent).toMatchObject([
+    [
+      "https://model.example.org/v1/chat/completions",
+      {
+        model: "m",
+        max_tokens: 256,
+        stream: true,
+        reasoning_effort: "max",
+        stream_options: { include_usage: true },
+      },
+      "Bearer private-test-key",
+      2,
+    ],
+  ])
+  expect(JSON.stringify(sent)).not.toContain("9000")
+  expect(spent).toMatchObject([
+    { cut: false, tokens: { input: 20, output: 7, cache_read: 100, cache_write: 0 } },
+  ])
+  expect(spent[0]!.usd).toBeCloseTo(52 / 1e6, 12)
+})
+
+test("the chat endpoint keeps its own default, takes only supported efforts and gets only its own thoughts back", async () => {
+  const seen: unknown[] = []
+  const messages: unknown[] = []
+  const config = chatConfig(async (request) => {
+    const body = (await request.json()) as Record<string, unknown>
+    messages.push(body.messages)
+    seen.push(body.reasoning_effort)
+    return Response.json(
+      { error: { message: "private" } },
+      { status: 429, headers: { "retry-after": "4" } },
+    )
+  })
+  for (const effort of ["", "off", "low", "high", "max", "minimal", "medium", "xhigh"]) {
+    const response = await askChat(config, {
+      ...call(effort || "default"),
+      effort,
+      body: JSON.stringify({
+        messages: [
+          {
+            role: "assistant",
+            content: [
+              { type: "thinking", thinking: "foreign", signature: signatureFor("old") },
+              { type: "thinking", thinking: "mine", signature: signatureFor("m") },
+              { type: "tool_use", id: "t", name: "read", input: {} },
+            ],
+          },
+        ],
+      }),
+    })
+    expect(response.status).toBe(429)
+    expect(response.headers.get("retry-after")).toBe("4")
+    expect(await response.text()).not.toContain("private")
+  }
+  expect(messages[0]).toMatchObject([{ reasoning_content: "mine" }])
+  expect(seen).toEqual([undefined, "off", "low", "high", "max", "low", "high", "max"])
+})
+
+test("stopping the chat endpoint cancels a pending read and counts the partial answer once", async () => {
+  const stop = new AbortController()
+  let cancelled = false
+  const response = await askChat(
+    chatConfig(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(into) {
+              into.enqueue(event({ choices: [{ delta: { reasoning_content: "a".repeat(40) } }] }))
+            },
+            cancel() {
+              cancelled = true
+            },
+          }),
+        ),
+    ),
+    call("stop"),
+    stop,
+  )
+  const reader = response.body!.getReader()
+  for (;;) {
+    const part = await reader.read()
+    if (part.done) throw new Error("no thinking")
+    if (new TextDecoder().decode(part.value).includes("thinking_delta")) break
+  }
+  stop.abort()
+  await reader.cancel()
+  expect(cancelled).toBe(true)
+  expect(spent).toMatchObject([{ cut: true, tokens: { output: 10 } }])
+})
+
+test("retired judges resolve once without revealing the key", () => {
+  const config = chatConfig(async () => new Response())
+  const view = modelsOf({
+    ...config,
+    DECIDES: "one,two,m,unknown",
+    MODELS: JSON.stringify([{ id: "m", aliases: ["one", "two"], context: 123 }]),
+  })
+  expect(view.decides).toEqual(["m"])
+  expect(JSON.stringify(view)).not.toContain("private")
+})
+
+test("a refusal releases its hold before the shared line retries with a fresh id", async () => {
+  const holds: Asked[] = []
+  const waits: { id: string; machine: string; foreground: boolean }[] = []
+  const pauses: number[] = []
+  let attempts = 0
+  const config: ChatConfig = {
+    ...chatConfig(async () => {
+      return ++attempts === 1
+        ? new Response("private", { status: 429, headers: { "retry-after": "7" } })
+        : Response.json({
+            choices: [{ message: { content: "ready" }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 41, completion_tokens: 2 },
+          })
+    }),
+    MODEL_QUEUE: {
+      getByName: () => ({
+        wait: async (ticket) => {
+          waits.push(ticket)
+          expect(holds).toHaveLength(waits.length - 1)
+          expect(spent).toHaveLength(waits.length - 1)
+          return true
+        },
+        busy: async (ms) => {
+          pauses.push(ms)
+        },
+        cancel: async () => {},
+      }),
+    },
+    METER: {
+      ...env.METER!,
+      may: async (one) => {
+        holds.push(one)
+        return null
+      },
+    },
+  }
+  const answer = await askChat(config, { ...call("initial"), foreground: true })
+  expect(await answer.text()).toContain("ready")
+  expect(waits[0]).toEqual({ id: "initial", machine: "machine", foreground: true })
+  expect(waits[1]!.id).not.toEqual("initial")
+  expect(holds.map((one) => one.id)).toEqual(waits.map((one) => one.id))
+  expect(pauses).toEqual([7000])
+  expect(spent.map((one) => one.tokens)).toEqual([
+    { input: 0, output: 0, cache_read: 0, cache_write: 0 },
+    { input: 41, output: 2, cache_read: 0, cache_write: 0 },
+  ])
+  expect(attempts).toBe(2)
+})
+
+test("expiry or stop while waiting costs nothing and does not send the prompt", async () => {
+  const cancelled: string[] = []
+  const holds: Asked[] = []
+  let calls = 0
+  const stop = new AbortController()
+  const config: ChatConfig = {
+    ...chatConfig(async () => {
+      calls++
+      return new Response()
+    }),
+    METER: {
+      ...env.METER!,
+      may: async (one) => {
+        holds.push(one)
+        return null
+      },
+    },
+    MODEL_QUEUE: {
+      getByName: () => ({
+        wait: async (ticket) => {
+          if (ticket.id === "expires") return false
+          queueMicrotask(() => stop.abort())
+          return new Promise<boolean>(() => {})
+        },
+        busy: async () => {},
+        cancel: async (id) => {
+          cancelled.push(id)
+        },
+      }),
+    },
+  }
+  const expired = await askChat(config, call("expires"))
+  expect(expired.status).toBe(408)
+  expect(await expired.text()).toContain("continue")
+  expect((await askChat(config, call("cancelled"), stop)).status).toBe(499)
+  expect(cancelled).toEqual(["cancelled"])
+  expect(holds).toEqual([])
+  expect(spent).toEqual([])
+  expect(calls).toBe(0)
 })

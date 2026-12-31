@@ -89,6 +89,7 @@ const programDevice = "cloud_program_device"
 const Settings = Schema.Struct({
   name: Schema.String,
   model: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  args: Schema.optionalKey(Schema.Array(Schema.String)),
   autostart: Schema.optionalKey(Schema.Boolean),
 })
 
@@ -539,7 +540,6 @@ ${memory || "(nothing yet)"}`
     profile: null,
     channel: null,
     channels: [],
-    args: [],
     ownMcpOnly: true,
     pushViaThrone: false,
   }
@@ -588,8 +588,18 @@ ${memory || "(nothing yet)"}`
           ...with_(async (args) => {
             const name = nameOf(args)
             await finishAll(name)
+            const flags = args.args as string[] | undefined
+            if (flags?.length && (flags.length !== 2 || flags[0] !== "--effort" || !flags[1]))
+              throw new ActionError("A cloud bot only takes --effort and its level.")
+            const previous = one.name === "update_bot" ? await bots().get(name) : undefined
+            const chosen =
+              args.model === undefined ? previous?.model : (args.model as string | null)
+            const { model, effort } = deps.agents().choice(chosen ?? "", flags?.[1] ?? "")
+            const keep = flags === undefined && model === (previous?.model ?? "")
             const made = await run({
               ...args,
+              model: model || null,
+              args: keep ? (previous?.args ?? []) : effort ? ["--effort", effort] : [],
               ...elsewhere,
               folder: folderOf(name),
             })

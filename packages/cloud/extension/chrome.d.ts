@@ -15,6 +15,7 @@ declare namespace chrome {
     readonly openerTabId?: number
   }
   interface Sender {
+    readonly tab?: Tab
     readonly id?: string
     readonly origin?: string
     readonly url?: string
@@ -35,7 +36,6 @@ declare namespace chrome {
     function sendMessage(what: unknown): Promise<unknown>
     const onStartup: Event<() => void>
     const onInstalled: Event<() => void>
-    const onMessage: Event<(what: unknown, from: Sender) => void>
     const onMessageExternal: Event<
       (what: unknown, from: Sender, reply: (with_: unknown) => void) => boolean | undefined
     >
@@ -43,7 +43,9 @@ declare namespace chrome {
   namespace storage {
     const local: Area
     const session: Area
-    const onChanged: Event<(changes: Record<string, { newValue?: unknown }>, area: string) => void>
+    const onChanged: Event<
+      (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, area: string) => void
+    >
   }
   namespace tabs {
     function get(id: number): Promise<Tab>
@@ -120,5 +122,35 @@ declare namespace chrome {
   namespace action {
     function setBadgeText(of: { text: string }): Promise<void>
     function setBadgeBackgroundColor(of: { color: string }): Promise<void>
+  }
+}
+declare namespace chrome {
+  interface Port {
+    readonly name: string
+    readonly sender?: Sender
+    postMessage(value: unknown): void
+    onMessage: Event<(data: { id: string; result: unknown }) => void>
+    onDisconnect: Event<() => void>
+  }
+  namespace runtime {
+    function getURL(path: string): string
+    const onConnectExternal: Event<(port: Port) => void>
+    const onMessage: Event<
+      (what: unknown, from: Sender, reply: (value: unknown) => void) => boolean | undefined | void
+    >
+  }
+  namespace sidePanel {
+    function open(opts: { windowId: number }): Promise<void>
+  }
+  namespace tabs {
+    const onActivated: Event<(tab: { tabId: number; windowId: number }) => void>
+    const onUpdated: Event<(id: number, changes: { groupId?: number }) => void>
+  }
+  namespace action {
+    function setPopup(opts: { tabId: number; popup: string }): Promise<void>
+    const onClicked: Event<(tab: Tab) => void>
+  }
+  namespace windows {
+    function update(id: number, opts: { focused: boolean }): Promise<unknown>
   }
 }

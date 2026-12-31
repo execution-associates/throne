@@ -82,15 +82,19 @@ export async function extension(
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
   const built = await Bun.build({
-    entrypoints: ["background.ts", "allow.ts", "popup.ts"].map((name) => join(from, name)),
+    entrypoints: ["background.ts", "allow.ts", "popup.ts", "panel.ts"].map((name) =>
+      join(from, name),
+    ),
     outdir: out,
     target: "browser",
     format: "esm",
     define: { PLAYED: JSON.stringify(played), NEVER: JSON.stringify(never) },
   })
   if (!built.success) throw new AggregateError(built.logs, "the extension does not build")
-  for (const name of ["allow.html", "popup.html", "look.css"])
+  for (const name of ["allow.html", "popup.html", "look.css", "panel.html", "panel.css"])
     cpSync(join(from, name), join(out, name))
+  for (const name of ["HostGrotesk.woff2", "HostGrotesk-LICENSE.txt"])
+    cpSync(join(from, "../../ui/public/fonts", name), join(out, name))
   for (const size of [16, 32, 192])
     cpSync(join(from, `../../ui/public/favicon-${size}.png`), join(out, `icon-${size}.png`))
   // What stands in a page's fields as it is first seen is the site's, unless somebody has been at it.

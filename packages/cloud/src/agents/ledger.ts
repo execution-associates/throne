@@ -2,6 +2,7 @@
 // made until the meter has said that it heard what it used, so none is ever missed, whatever is cut
 // off between. One that the meter heard, and whose answer did not come back (this went meanwhile, or
 // the answer was late), is told again by the same id: a meter counts an id once, at its largest.
+import type { DurableObjectStorage } from "@cloudflare/workers-types"
 import { inTime } from "./time.ts"
 import { type Asked, type Meter, type ModelEnv, priceOf, type Tokens, usdOf } from "./model.ts"
 

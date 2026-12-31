@@ -59,7 +59,7 @@ export const OwnChromePanel = Html.component({
         title: "Your own Chrome",
         summary: own === null ? null : short[own.stands],
         description:
-          "Agents have a browser of their own. For a site that needs your sign-in, or that turns theirs away, they can use yours: only on sites you allow, each to read or to act on, in tabs of a group named Throne that you can watch. Passwords, codes and card numbers stay yours to type.",
+          "Agents have a browser of their own. For a site that needs your sign-in, or that turns theirs away, they can use yours: only on sites you allow, each to read or to act on, in tabs of a group named Throne that you can watch. Press Throne’s toolbar button on an agent’s tab to chat beside the page. Passwords, codes and card numbers stay yours to type.",
       },
       own !== null &&
         h.p.class("text-13 text-strong").attr("role", "status").children(words[own.stands]),

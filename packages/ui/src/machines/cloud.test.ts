@@ -28,6 +28,7 @@ test("a tab left open with nobody signed in any more says so, and leads to the s
   document.dispatchEvent(new Event("visibilitychange"))
   const gate = () => document.getElementById("gate")!.textContent
   await vi.waitFor(() => expect(gate()).toContain("You are no longer signed in"))
+  expect(all.get("m1")?.reach).toMatchObject({ at: "locked", signedOut: true })
   expect(gate()).not.toContain("Your agents went on")
   const sign = [...document.querySelectorAll("button")].find(
     (one) => one.textContent === "Sign in",

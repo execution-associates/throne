@@ -302,6 +302,24 @@ export class Turns {
   /** The conversations at work now, and those that wait until one of them stops. */
   private readonly atWork = new Set<string>()
   private readonly waiting = new Set<string>()
+  // Queue notices are transient. The fleet reads them only while this particular request is pending.
+  private readonly pending = new Map<string, { id: string; revision: number; queued: boolean }>()
+  modelWaiting(id: string, queued: boolean, revision: number): void {
+    for (const call of this.pending.values()) {
+      if (call.id !== id || call.revision >= revision) continue
+      call.queued = queued
+      call.revision = revision
+      this.deps.changed()
+    }
+  }
+  modelNotice(session: string): string | undefined {
+    if (!this.pending.get(session)?.queued) return undefined
+    const waiting = "Waiting for the included model, it's busy."
+    return this.deps.accounts.hasOwnAccount
+      ? waiting
+      : `${waiting} You can connect your own account in Settings › Models.`
+  }
+
   /** Every question to a model of this machine's goes through it. */
   readonly line = new Line()
   /** And before each account of the person's own: what is busy there holds up nothing here. */
@@ -931,12 +949,25 @@ export class Turns {
         if (signal.aborted) return false
         sent = body.length
         const asked = this.ways.ask(
-          { id, agent: address, model: model.id, effort: row.effort, body },
+          {
+            id,
+            agent: address,
+            model: model.id,
+            effort: row.effort,
+            body,
+            foreground: rank === "person",
+          },
           model,
         )
         body = undefined
         try {
-          const answer = await orStopped(signal, asked)
+          if (!model.account) this.pending.set(session, { id, revision: 0, queued: false })
+          const answer = await orStopped(signal, asked).finally(() => {
+            const pending = this.pending.get(session)
+            if (pending?.id !== id) return
+            this.pending.delete(session)
+            if (pending.queued) this.deps.changed()
+          })
           place.light()
           said = await this.read(live, signal, answer)
         } catch (error) {
@@ -959,7 +990,11 @@ export class Turns {
           shorter = true
           continue
         }
-        const next = await accounts.next(row.model, plan, model, said, ++failures)
+        // The guard already waited the full queue deadline. End with its explanation.
+        const next: ModelView | undefined =
+          !model.account && said.status === 408
+            ? undefined
+            : await accounts.next(row.model, plan, model, said, ++failures)
         if (next) {
           // What stands in for it begins as if it had been asked first.
           model = next
@@ -1418,11 +1453,12 @@ export class Turns {
         else {
           const { type, message, asked } = JSON.parse(record) as {
             type: string
-            message?: { content: string | Block[] }
+            message?: { model?: string; content: string | Block[] }
             asked?: string
           }
           // What another model thought is signed for that one, and refused by this.
-          const strange = type === "assistant" && (asked ?? row.model) !== (model.wrote ?? model.id)
+          const strange =
+            type === "assistant" && (asked ?? message?.model) !== (model.wrote ?? model.id)
           if ((type === "user" || type === "assistant") && message)
             out.add(
               type,

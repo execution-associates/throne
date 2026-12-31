@@ -3,14 +3,26 @@
 // (ledger.ts), also when whoever asked stops listening. Nothing else would outlive that.
 // Which models there are, where they are and what they cost is the deployment's to say (`ModelEnv`).
 //
-// The wire is Anthropic's Messages API, streamed: what a transcript keeps and the page's live stream
-// carry are its own blocks and events, so nothing is translated.
+// The guard counts and hands on Messages events. Chat completions are translated
+// by the same wire as a person's own model.
+import { signatureFor, type Json } from "../../../server/src/llm/anthropic.ts"
+import { toChatRequest, reasoningEffort } from "../../../server/src/llm/openai.ts"
+import { eventsOf, shown, waits as chatWaits } from "./own-wire.ts"
 import type { Ledger } from "./ledger.ts"
 import { inTime, Late } from "./time.ts"
 import { SseReader } from "./sse.ts"
 
+/** One line across machines. It sees no prompt, price or answer. */
+export interface ModelQueue {
+  wait(ticket: { id: string; machine: string; foreground: boolean }): Promise<boolean>
+  cancel(id: string): Promise<void>
+  busy(afterMs: number): Promise<void>
+}
+
 export interface ModelEnv {
-  /** The provider's base address, without `/v1/messages`. None: there are no models here. */
+  readonly MODEL_QUEUE?: { getByName(name: string): ModelQueue }
+  /** Messages by default. Both formats use the base address without the /v1 path. */
+  readonly MODEL_API?: string
   readonly MODEL_URL?: string
   readonly MODEL_KEY?: string
   /** The models as JSON: a list of `ModelSpec`, the first the default. */
@@ -26,10 +38,12 @@ export interface ModelEnv {
 
 interface ModelSpec {
   readonly id: string
+  readonly name?: string
+  readonly aliases?: readonly string[]
   /** How many tokens it reads at most, and writes in one answer. */
   readonly context: number
   readonly max_tokens: number
-  /** The `output_config.effort` it takes; none: it is never sent one. */
+  /** Supported thinking levels. An empty choice leaves the model’s default alone. */
   readonly efforts?: ReadonlyArray<string>
   /** Sent with each of its requests as it is, such as how it thinks. */
   readonly request?: Readonly<Record<string, unknown>>
@@ -86,13 +100,27 @@ export interface Meter {
 }
 
 /** A model as the machine is told of it. */
-export type ModelView = Pick<ModelSpec, "id" | "context" | "efforts"> & {
+export type ModelView = Pick<ModelSpec, "id" | "context" | "efforts" | "aliases" | "name"> & {
   /** Which account of the person's own it is on (own.ts); none: it comes with Throne. */
   readonly account?: string
   /** Whose thoughts it can read: those of this name at this address alone. */
   readonly wrote?: string
 }
+/** A script may use the effort scale of another harness. Save the level this model actually takes. */
+export function effortFor(model: ModelView | undefined, effort: string): string | undefined {
+  if (!effort || model?.efforts?.includes(effort)) return effort
+  if ((effort === "off" || effort === "none") && model?.efforts)
+    return model.efforts.find((level) => level === "off" || level === "none")
+  if (model && !model.account && /^(minimal|low|medium|high|xhigh|max)$/.test(effort))
+    return reasoningEffort(
+      { thinking: { type: "adaptive" }, output_config: { effort } },
+      { id: model.id, reasoningEfforts: model.efforts },
+    )
+  return undefined
+}
+
 export interface ModelCall {
+  readonly foreground?: boolean
   readonly id: string
   readonly agent: string
   readonly model: string
@@ -104,17 +132,23 @@ export interface ModelCall {
 const specs = (env: ModelEnv): ReadonlyArray<ModelSpec> =>
   env.MODEL_URL && env.MODELS ? (JSON.parse(env.MODELS) as ModelSpec[]) : []
 
-export const modelsOf = (env: ModelEnv) => ({
-  models: specs(env).map(({ id, context, efforts }): ModelView => ({
+export function modelsOf(env: ModelEnv) {
+  const models = specs(env).map(({ id, context, efforts, aliases, name }): ModelView => ({
     id,
     context,
     ...(efforts ? { efforts } : {}),
-  })),
-  decides: (env.DECIDES ?? "")
-    .split(",")
-    .map((one) => one.trim())
-    .filter((one) => specs(env).some(({ id }) => id === one)),
-})
+    ...(aliases ? { aliases } : {}),
+    ...(name ? { name } : {}),
+  }))
+  const decides = new Set<string>()
+  for (const candidate of (env.DECIDES ?? "").split(",")) {
+    const id = candidate.trim()
+    const model =
+      models.find((one) => one.id === id) ?? models.find((one) => one.aliases?.includes(id))
+    if (model) decides.add(model.id)
+  }
+  return { models, decides: [...decides] }
+}
 
 export const usdOf = (tokens: Tokens, price: Tokens | undefined): number | null =>
   price === undefined
@@ -267,7 +301,75 @@ export interface Calling {
   readonly stop: AbortController
   /** It is over, and what it used is on the books. */
   readonly over: () => void
+  readonly waiting?: (queued: boolean) => void
+  /** A refused attempt releases its hold. The next has its own id in the ledger. */
+  readonly attempt?: (id: string) => void
   readonly waits?: typeof waits
+}
+
+async function askChat(
+  env: ModelEnv,
+  net: Calling["net"],
+  spec: ModelSpec,
+  call: ModelCall,
+  asked: Asked,
+  signal: AbortSignal,
+  wait: typeof waits,
+) {
+  const signature = signatureFor(spec.id)
+  const given = JSON.parse(call.body) as Json
+  const { messages, tools, tool_choice, parallel_tool_calls, stream_options } = toChatRequest(
+    { ...given, stream: true },
+    { id: spec.id, reasoning: true },
+    signature,
+  )
+  const effort = effortFor(spec, call.effort) || undefined
+  const body: Json = {
+    ...spec.request,
+    messages,
+    tools,
+    tool_choice,
+    parallel_tool_calls,
+    stream_options,
+    reasoning_effort: effort,
+    model: spec.id,
+    stream: true,
+    max_tokens: asked.max_tokens,
+  }
+  // A second spelling must not raise the held cap.
+  delete body.max_completion_tokens
+  const quit = new AbortController()
+  const ended = AbortSignal.any([signal, quit.signal])
+  const answer = await net.fetch(
+    new Request(`${env.MODEL_URL!.replace(/\/$/, "")}/v1/chat/completions`, {
+      method: "POST",
+      signal: ended,
+      redirect: "manual",
+      headers: {
+        "content-type": "application/json",
+        accept: "text/event-stream",
+        authorization: `Bearer ${env.MODEL_KEY ?? ""}`,
+      },
+      body: JSON.stringify(body),
+    }),
+  )
+  if (signal.aborted) {
+    void answer.body?.cancel().catch(() => undefined)
+    throw new Error("it was stopped")
+  }
+  if (!answer.ok || !answer.body) return answer
+  const events = eventsOf(
+    { api: "openai-chat", provider: "model" },
+    answer,
+    ended,
+    { ...chatWaits, ...wait },
+    { model: spec.id, signature, inputEstimate: asked.about },
+    (text) => (env.MODEL_KEY ? text.replaceAll(env.MODEL_KEY, "[key]") : text),
+  )
+  return new Response(
+    shown(events, () => quit.abort()),
+    { headers: { "content-type": "text/event-stream" } },
+  )
 }
 
 /** Asks a model, and answers its events as they come, or `{error}` with why there are none. */
@@ -276,13 +378,88 @@ export async function askModel(
   call: ModelCall,
   calling: Calling,
 ): Promise<Response> {
-  const { machine, ledger, net, stop, waits: wait = waits } = calling
   const spec = specs(env).find((one) => one.id === call.model)
-  const base = env.MODEL_URL
-  if (!spec || !base) {
+  if (!spec) {
     calling.over()
     return refusal(`there is no model ${call.model} here`, 404)
   }
+  const deadline = Date.now() + 120_000
+  const { signal } = calling.stop
+  let current = call
+  for (;;) {
+    // No hold while waiting, including after a refusal. The original id still stops every attempt.
+    if (env.MODEL_QUEUE) {
+      const granted = await waitForModel(env.MODEL_QUEUE, current, calling, deadline)
+      if (!granted || signal.aborted) {
+        calling.over()
+        return signal.aborted
+          ? refusal("it was stopped", 499)
+          : refusal(
+              "The included model is still busy. Your conversation is saved. Send another message to continue.",
+              408,
+            )
+      }
+    }
+    const result = await attempt(env, current, calling, spec)
+    if (result instanceof Response) return result
+    current = { ...call, id: crypto.randomUUID() }
+    calling.attempt?.(current.id)
+  }
+}
+
+async function waitForModel(
+  namespace: NonNullable<ModelEnv["MODEL_QUEUE"]>,
+  call: ModelCall,
+  calling: Calling,
+  deadline: number,
+) {
+  const { signal } = calling.stop
+  const remaining = deadline - Date.now()
+  if (signal.aborted || remaining <= 0) return false
+  let queue: ModelQueue | undefined
+  let shown = false
+  const timer = setTimeout(() => {
+    shown = true
+    calling.waiting?.(true)
+  }, 250)
+  try {
+    queue = namespace.getByName("included")
+    return await inTime(
+      queue.wait({ id: call.id, machine: calling.machine, foreground: call.foreground === true }),
+      remaining,
+      signal,
+    )
+  } catch {
+    // Use the original stub for ordered delivery unless the connection has already failed.
+    if (queue) {
+      const withdraw = async (line: ModelQueue) => line.cancel(call.id)
+      void withdraw(queue)
+        .catch(() => withdraw(namespace.getByName("included")))
+        .catch(() => undefined)
+    }
+    return false
+  } finally {
+    clearTimeout(timer)
+    if (shown) calling.waiting?.(false)
+  }
+}
+
+function retryDelay(header: string | null) {
+  if (!header) return 3_000
+  const delay = /^\d+(?:\.\d+)?$/.test(header)
+    ? Number(header) * 1000
+    : Date.parse(header) - Date.now()
+  return Number.isFinite(delay) ? Math.max(1_000, delay) : 3_000
+}
+
+async function attempt(
+  env: ModelEnv,
+  call: ModelCall,
+  calling: Calling,
+  spec: ModelSpec,
+): Promise<Response | "retry"> {
+  const { machine, ledger, net, stop, waits: wait = waits } = calling
+  const base = env.MODEL_URL!
   const { price } = spec
   // No text is more tokens than it has bytes, and none costs more than one written to the cache.
   const bytes = new TextEncoder().encode(call.body).byteLength
@@ -341,32 +518,40 @@ export async function askModel(
   let answer: Response
   try {
     // The guard sets the held cap last. Even a body with its own max_tokens cannot override it.
-    const body = JSON.stringify({
-      ...JSON.parse(call.body),
-      ...spec.request,
-      ...(call.effort && spec.efforts?.includes(call.effort)
-        ? { output_config: { effort: call.effort } }
-        : {}),
-      model: spec.id,
-      max_tokens: asked.max_tokens,
-      stream: true,
-    })
-    answer = await inTime(
-      net.fetch(
-        new Request(`${base.replace(/\/$/, "")}/v1/messages`, {
-          method: "POST",
-          signal: stop.signal,
-          headers: {
-            "content-type": "application/json",
-            "anthropic-version": "2023-06-01",
-            "x-api-key": env.MODEL_KEY ?? "",
-          },
-          body,
-        }),
-      ),
-      wait.first,
-      stop.signal,
-    )
+    if (env.MODEL_API === "chat-completions") {
+      answer = await inTime(
+        askChat(env, net, spec, call, asked, stop.signal, wait),
+        wait.first,
+        stop.signal,
+      )
+    } else {
+      const body = JSON.stringify({
+        ...JSON.parse(call.body),
+        ...spec.request,
+        ...(call.effort && spec.efforts?.includes(call.effort)
+          ? { output_config: { effort: call.effort } }
+          : {}),
+        model: spec.id,
+        max_tokens: asked.max_tokens,
+        stream: true,
+      })
+      answer = await inTime(
+        net.fetch(
+          new Request(`${base.replace(/\/$/, "")}/v1/messages`, {
+            method: "POST",
+            signal: stop.signal,
+            headers: {
+              "content-type": "application/json",
+              "anthropic-version": "2023-06-01",
+              "x-api-key": env.MODEL_KEY ?? "",
+            },
+            body,
+          }),
+        ),
+        wait.first,
+        stop.signal,
+      )
+    }
   } catch (error) {
     // It has it, and may have worked on it: what was sent is counted.
     const late = error instanceof Late || stop.signal.aborted
@@ -376,6 +561,24 @@ export async function askModel(
       late ? "the model did not answer in time" : "the model could not be reached",
       502,
     )
+  }
+  if (env.MODEL_QUEUE && answer.status === 429) {
+    void answer.body?.cancel().catch(() => undefined)
+    const after = retryDelay(answer.headers.get("retry-after"))
+    // Tell everybody to wait, and settle the refusal for zero before rejoining the line.
+    const pause = async () => env.MODEL_QUEUE!.getByName("included").busy(after)
+    const [paused] = await Promise.all([
+      inTime(pause(), 5000, stop.signal).then(
+        () => true,
+        () => false,
+      ),
+      ledger.spent(call.id, nothing(), false),
+    ])
+    if (paused) return "retry"
+    calling.over()
+    return stop.signal.aborted
+      ? refusal("it was stopped", 499)
+      : refusal("The included model is busy. Send another message to continue.", 408)
   }
   if (!answer.ok || !answer.body) {
     const said = (await inTime(answer.json(), 10_000).catch(() => undefined)) as
