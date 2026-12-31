@@ -120,8 +120,13 @@ test("somebody invited waits with nothing open until the owner says yes, and is 
   const ann = machine.file.read()!.people![0]!.id
   expect((await hers.request("GET", "/api/docs")).status).toBe(200)
   expect(machine.whom).toContain(`/api/docs ${ann}`)
+  const before = hers.said.length
+  hers.control({ t: "owner", action: "throne_updates", args: { action: "update" } })
+  await until(() => hers.said.length > before)
+  expect(hers.said.at(-1)!.t).toBe("owner-error")
+  expect(machine.called).toEqual([])
   hers.control({ t: "owner", action: "invite_person", args: { email: "other@example.test" } })
-  await until(() => hers.said.some((one) => one.t === "owner-error"))
+  await until(() => hers.said.filter((one) => one.t === "owner-error").length === 2)
   expect(machine.file.read()!.invitations).toBeUndefined()
   hers.control({ t: "invite" })
   await until(() => hers.said.some((one) => one.t === "invite-over" && one.why === "owner"))

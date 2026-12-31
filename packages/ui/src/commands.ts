@@ -11,6 +11,7 @@ import { readOffers } from "./machines/offers.ts"
 import { Command, Component } from "effect/ui"
 import { Fleet } from "@throne/protocol"
 import { Effect, Equal, Queue, Schema, Stream } from "effect"
+import { inCloud } from "./linked/marker.ts"
 import { inClaude } from "./embed/marker.ts"
 import { leftVoice } from "./agent/ChatVoice.ts"
 import {
@@ -844,7 +845,7 @@ export const StartAgent = Command.make(
         // Every harness takes its model and thinking effort; empty is its own default.
         ...(harness !== "claude" ? { harness } : {}),
         ...(model.trim() === "" ? {} : { model: model.trim() }),
-        ...(effort === "" ? {} : { effort }),
+        ...(effort === "" && !inCloud() ? {} : { effort }),
         ...(preset === "" ? {} : { preset }),
         ...(updateBase ? { updateBase } : {}),
         ...(planMode ? { planMode } : {}),

@@ -80,6 +80,10 @@ test("a unit stops the one it replaces before it starts, and turns it off", () =
     "[Unit]\nConflicts=lasso-tap.service\nAfter=lasso-tap.service\nDescription=x\n",
   )
   expect(unit).toMatch(/ExecStartPre=-\+.*systemctl disable lasso-tap\.service.*\nExecStart=y\n$/)
+  const server = inPlaceOfFormer("throne", "[Service]\nExecStart=y\n", "/h", "/t")
+  expect(server).toContain(
+    "exec /usr/bin/env -i PATH=/usr/sbin:/usr/bin /usr/bin/systemctl disable lasso.service",
+  )
   // Only the server sets the former binary aside.
   expect(unit).not.toContain("before-throne")
 })

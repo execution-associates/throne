@@ -96,16 +96,17 @@ export function cloudNotices(deps: NoticesDeps) {
       JSON.stringify(value),
     )
   const push = new AdminPush(deps.chat)
+  const inbox = async () =>
+    inboxItems({
+      terminals: deps.terminals(),
+      asks: [
+        ...(await deps.chat.store.listAsks(await deps.chat.adminPersonId(), "open")),
+        ...(await deps.asks().openForInbox()),
+      ],
+      bots: [],
+    })
   const gate = new PushGate({
-    inbox: async () =>
-      inboxItems({
-        terminals: deps.terminals(),
-        asks: [
-          ...(await deps.chat.store.listAsks(await deps.chat.adminPersonId(), "open")),
-          ...(await deps.asks().openForInbox()),
-        ],
-        bots: [],
-      }),
+    inbox,
     send: (kind, notice) => push.send(kind, notice),
     close: (tags) => push.close(tags),
     sent: sentTags(db),
@@ -175,6 +176,8 @@ export function cloudNotices(deps: NoticesDeps) {
   ]
   return {
     alerts,
+    push,
+    inbox,
     actions,
     routes: [
       route("/api/push/apns", () => Response.json({ error: phoneNeedsMachine }, { status: 409 })),

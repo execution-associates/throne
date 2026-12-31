@@ -3,12 +3,15 @@ import { Html } from "effect/ui/html"
 import { Machine } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import {
+  Harness as CloudHarness,
   loadAgentDefaults,
   loadHarnesses,
   loadNewAgentView,
   saveAgentDefaults,
   setNewAgentView,
 } from "../client.ts"
+import { availableDefault, effortsFor, modelName } from "../domain/effort.ts"
+import { EffortSelect } from "../ui/EffortSelect.ts"
 import { inCloud } from "../linked/marker.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow, Hint } from "../ui/FormRow.ts"
@@ -34,8 +37,14 @@ export const NewAgentViewPanelMessage = UiSchema.TaggedEnum({
   ReceivedMachine: { machine: Schema.String },
   PickedMachine: { machine: Schema.String },
   MachineFailed: { reason: Schema.String },
-  ReceivedHarness: { harness: Harness },
-  ReceivedOwnModel: { model: Schema.String },
+  ReceivedHarness: {
+    harness: Harness,
+    model: Schema.optionalKey(Schema.String),
+    effort: Schema.optionalKey(Schema.String),
+  },
+  PickedEffort: { effort: Schema.String },
+  SavedEffort: { effort: Schema.String },
+  ReceivedOwnModel: { model: Schema.String, catalog: Schema.optionalKey(CloudHarness) },
   PickedHarness: { harness: Harness },
   HarnessFailed: { reason: Schema.String },
   ReceivedServer: { on: Schema.Boolean },
@@ -83,7 +92,11 @@ export const SaveDefaultMachine = Command.make(
 
 const harnessResult = (answer: Awaited<ReturnType<typeof loadAgentDefaults>>) =>
   answer.ok
-    ? M.ReceivedHarness({ harness: answer.value.harness ?? "claude" })
+    ? M.ReceivedHarness({
+        harness: answer.value.harness ?? "claude",
+        model: answer.value.claudeModel ?? "",
+        effort: answer.value.claudeEffort ?? "",
+      })
     : M.HarnessFailed({ reason: answer.reason })
 
 export const LoadDefaultHarness = Command.make("settings/LoadDefaultHarness", {}, () =>
@@ -97,8 +110,23 @@ export const LoadOwnModel = Command.make("settings/LoadOwnModel", {}, () =>
     const own = answer.ok ? answer.value.find((one) => one.id === "claude-sdk") : undefined
     // A machine of one's own has the harness in no list of its server's.
     // By its plain name: nothing before it, which could say whose it is.
-    return M.ReceivedOwnModel({ model: own?.models[0]?.split("/").at(-1) ?? "" })
+    return M.ReceivedOwnModel({
+      model: own ? modelName(own, "") : "",
+      ...(own ? { catalog: own } : {}),
+    })
   }),
+)
+
+const SaveEffort = Command.make(
+  "settings/SaveEffort",
+  { args: { effort: Schema.String } },
+  ({ effort }) =>
+    Effect.promise(async () => {
+      const answer = await saveAgentDefaults({ claudeEffort: effort || null })
+      return answer.ok
+        ? M.SavedEffort({ effort: answer.value.claudeEffort ?? "" })
+        : M.HarnessFailed({ reason: answer.reason })
+    }),
 )
 
 // The CLI flags kept were typed for the harness before: another one would not know them.
@@ -140,6 +168,10 @@ export const NewAgentViewPanel = Html.component({
     machineError: Schema.NullOr(Schema.String),
     harness: Schema.NullOr(Harness),
     ownModel: Schema.String,
+    catalog: Schema.NullOr(CloudHarness),
+    defaultModel: Schema.String,
+    effort: Schema.String,
+    savingEffort: Schema.NullOr(Schema.String),
     savingHarness: Schema.NullOr(Harness),
     harnessError: Schema.NullOr(Schema.String),
     server: Schema.NullOr(Schema.Boolean),
@@ -159,6 +191,10 @@ export const NewAgentViewPanel = Html.component({
       machineError: null,
       harness: null,
       ownModel: "",
+      catalog: null,
+      defaultModel: "",
+      effort: "",
+      savingEffort: null,
       savingHarness: null,
       harnessError: null,
       server: null,
@@ -179,16 +215,28 @@ export const NewAgentViewPanel = Html.component({
             SaveDefaultMachine.make({ machine: machine || null }),
           ),
     MachineFailed: ($, { reason }) => $.evolve({ saving: null, machineError: reason }),
-    ReceivedHarness: ($, { harness }) =>
-      $.evolve({ harness, savingHarness: null, harnessError: null }),
-    ReceivedOwnModel: ($, { model }) => $.evolve({ ownModel: model }),
+    ReceivedHarness: ($, { harness, model, effort }) =>
+      $.evolve({
+        harness,
+        defaultModel: model ?? "",
+        effort: effort ?? "",
+        savingEffort: null,
+        savingHarness: null,
+        harnessError: null,
+      }),
+    SavedEffort: ($, { effort }) => $.evolve({ effort, savingEffort: null }),
+    PickedEffort: ($, { effort }) =>
+      $.evolve({ savingEffort: effort, harnessError: null }).run(SaveEffort.make({ effort })),
+    ReceivedOwnModel: ($, { model, catalog }) =>
+      $.evolve({ ownModel: model, catalog: catalog ?? null }),
     PickedHarness: ($, { harness }) =>
       $.model.savingHarness !== null || harness === $.model.harness
         ? $.model
         : $.evolve({ savingHarness: harness, harnessError: null }).run(
             SaveDefaultHarness.make({ harness }),
           ),
-    HarnessFailed: ($, { reason }) => $.evolve({ savingHarness: null, harnessError: reason }),
+    HarnessFailed: ($, { reason }) =>
+      $.evolve({ savingHarness: null, savingEffort: null, harnessError: reason }),
     ReceivedServer: ($, { on }) => $.evolve({ server: on, savingServer: null, serverError: null }),
     PickedServer: ($, { on }) =>
       $.model.savingServer !== null || on === $.model.server
@@ -213,7 +261,12 @@ export const NewAgentViewPanel = Html.component({
     const picked = model.saving ?? model.machine
     const selected = picked === core ? "" : picked
     const harness = model.savingHarness ?? model.harness
-    const own = harness === "claude-sdk" ? model.ownModel : ""
+    const active = model.catalog
+      ? availableDefault(model.catalog, model.defaultModel)
+      : model.defaultModel
+    const name = model.catalog ? modelName(model.catalog, active) : model.ownModel
+    const own = harness === "claude-sdk" ? name : ""
+    const levels = model.catalog ? effortsFor(model.catalog, active) : []
     const server = model.savingServer ?? model.server
     const missing = selected && !machines.some((one) => one.name === selected)
     return Setting(
@@ -261,11 +314,32 @@ export const NewAgentViewPanel = Html.component({
                     ),
                   ),
           model.harnessError !== null && ErrorLine(h, model.harnessError),
+          model.catalog &&
+            active !== model.defaultModel &&
+            Hint(
+              h,
+              `Your saved model ${model.defaultModel} is unavailable. New agents use ${name || "the first available model"}.`,
+            ),
           Hint(
             h,
             "What a new agent runs. Another one picked in the New agent form is for that launch only.",
           ),
         ),
+        own !== "" &&
+          levels.length > 0 &&
+          FormRow(
+            h,
+            { label: "Thinking effort", for: h.id("effort") },
+            EffortSelect(
+              h,
+              levels,
+              model.savingEffort ?? model.effort,
+              (effort) => M.PickedEffort({ effort }),
+              fieldClass("max-w-field"),
+            )
+              .id(h.id("effort"))
+              .disabled(model.savingEffort !== null),
+          ),
         FormRow(
           h,
           { label: "Default machine", for: h.id("machine") },

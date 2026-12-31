@@ -12,8 +12,12 @@ test("throne's own tools make, change and find a doc, and the page's address rea
   expect(names).toContain("create_doc")
   expect(names).toContain("ask_user")
   expect(names).toContain("search_log")
-  // The secrets' values are for the machine itself, never a caller from elsewhere.
-  expect(names).not.toContain("set_secret")
+  expect(names).toContain("set_secret")
+  expect(
+    (await ann.tool("update_settings", { section: "agents", change: { kind: "scratch" } })).isError,
+  ).toBe(false)
+  expect((await ann.tool("get_theme_schema")).isError).toBe(false)
+  expect((await ann.tool("notify", { message: "Ready" })).isError).toBe(false)
 
   const made = JSON.parse(
     (await ann.tool("create_doc", { title: "Reef", text: "# Reef\n\nTwo moorings." })).text,
@@ -117,6 +121,14 @@ test("a doc is edited live, by its own account alone", async () => {
 test("a deployment without a shell says so, and nobody hears of one", async () => {
   const { offers } = (await ann.ask("GET", "/api/offers")).body
   expect(offers).toContain("GET fleet")
+  expect(offers).toContain("GET throne-updates")
+  expect(offers).not.toContain("POST throne-updates")
+  expect((await ann.ask("GET", "/api/throne-updates")).body).toMatchObject({
+    mode: "cloud",
+    owner: false,
+    latest: null,
+  })
+  expect((await ann.ask("POST", "/api/throne-updates", { action: "update" })).status).toBe(404)
   expect(
     offers.filter((one: string) => /shell|^POST terminals(\/:address\/(keys|close))?$/.test(one)),
   ).toEqual([])
@@ -128,3 +140,27 @@ test("a deployment without a shell says so, and nobody hears of one", async () =
   const names = (await ann.rpc("tools/list", {})).result.tools.map((one: any) => one.name)
   expect(names).not.toContain("start_terminal")
 })
+
+test("an older site or connection keeps exactly the limited MCP tools", async () => {
+  const granted = as(ann.whose)
+  const full = (await granted.rpc("tools/list", {})).result.tools.map((one: any) => one.name)
+  const added =
+    `answer_permission answer_question answer_questions answer_bot press_dialog_key queue_message unqueue_message set_allowed_tools set_agent_effort update_settings get_settings notify decide get_theme_schema update_providers probe_provider_models refresh_provider_models set_model_available set_fallbacks set_secret remove_secret export_docs set_mcp_event_policy`.split(
+      " ",
+    )
+  for (const level of [null, "limited", "unknown"]) {
+    const client = as(ann.whose, false, level)
+    const names = (await client.rpc("tools/list", {})).result.tools.map((one: any) => one.name)
+    expect(names).toEqual(
+      full.filter(
+        (name: string) => !added.includes(name) && !/^(inbox|agent_ask_|chat_)/.test(name),
+      ),
+    )
+    expect(names).toContain("set_agent_defaults")
+    expect(names).toContain("call_gateway_tool")
+    for (const name of ["inbox_answer", "set_secret", "set_allowed_tools", "answer_permission"]) {
+      const { error, result } = await client.rpc("tools/call", { name, arguments: { ask: true } })
+      expect(error ?? result.isError).toBeTruthy()
+    }
+  }
+}, 60_000)

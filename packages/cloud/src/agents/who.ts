@@ -107,7 +107,8 @@ export function whoSaid(
     case "message":
       if (row.device_id !== null && row.device_id === page) return { voice: "person", depth: 0 }
       return note ?? { voice: "unknown", depth: 0 }
-    // Only the person can answer: anybody else is refused where they try.
+    // A connected client's answer counts as the person's own, including for Chrome.
+    // The extension still decides which sites it can use.
     case "ask_answered":
       return { voice: "answer", depth: 0 }
     case "job":

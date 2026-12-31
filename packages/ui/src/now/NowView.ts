@@ -40,6 +40,7 @@ import { SwipeAway } from "../ui/Swipe.ts"
 import { panelClass } from "../ui/Panel.ts"
 import { Kicker } from "../ui/Kicker.ts"
 import { CardStrip, waitingKey } from "./Cards.ts"
+import { ThroneUpdatesPanel } from "../settings/ThroneUpdatesPanel.ts"
 import { MeetingLine, shownMeeting } from "./Meeting.ts"
 
 /**
@@ -493,6 +494,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
       loading &&
         Skeleton(h, { label: "Loading the agents…", rows: 4, row: "card", key: "loading" }),
       count > 0 && Cards(h, model, blocked, focus),
+      !loading && offers("GET throne-updates") && ThroneUpdatesPanel(h, { props: { note: true } }),
       // What is working now, then what is done and quiet.
       busy.length > 0 &&
         ListPanel(h, {

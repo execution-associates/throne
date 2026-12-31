@@ -16,7 +16,7 @@ const until = async (check: () => boolean) => {
 }
 
 /** Machines that answer each request with its address, one session after another. */
-function machine({ answers = true, now = Date.now } = {}) {
+function machine({ answers = true, now = Date.now, removalOnly = false } = {}) {
   const asked: Control[] = []
   const sessions: Array<{ mux: Mux; cut: () => void }> = []
   const state = { answers, up: true }
@@ -42,7 +42,15 @@ function machine({ answers = true, now = Date.now } = {}) {
       },
     })
     sessions.push({ mux, cut: over })
-    mux.control({ t: "opened", session: "s", until: 0, lasts: 0, version: "1", name: "home" })
+    mux.control({
+      t: "opened",
+      session: "s",
+      until: 0,
+      lasts: 0,
+      version: "1",
+      name: "home",
+      ...(removalOnly ? { sharing: true, removalOnly } : {}),
+    })
     return { send: (bytes) => mux.receive(bytes), close: () => undefined }
   }
   const states: LinkState[] = []
@@ -63,6 +71,54 @@ test("asks, and hears the answer; what is asked before the link is up waits for 
   const answer = await link.request(post("/api/now"))
   expect(answer.headers.get("content-type")).toBe("text/plain")
   expect(await answer.text()).toBe("POST /api/now")
+})
+
+test("People stays available for removal until the last guest is gone", async () => {
+  const { link, sessions, asked } = machine({ removalOnly: true })
+  link.unlock()
+  await until(() => link.state.at === "open")
+  expect(link.people).toBe(true)
+  expect(link.sharing).toBe(false)
+  const prove = async () => ({
+    id: "key",
+    rawId: "key",
+    type: "public-key" as const,
+    response: { clientDataJSON: "", authenticatorData: "", signature: "" },
+    clientExtensionResults: {},
+  })
+  for (const action of ["invite_person", "invite_browser", "access_view"]) {
+    await expect(link.owner(action, {}, prove)).rejects.toThrow(/Open the machine/)
+  }
+  const list = link.owner("list_people", {}, prove)
+  await until(() => asked.some((message) => message.action === "list_people"))
+  const mux = sessions[0]!.mux
+  mux.control({ t: "owner-result", value: { sharing: false, people: [{ id: "guest" }] } })
+  await list
+  const removal = link.owner("remove_person", { id: "guest" }, prove)
+  await until(() => asked.some((message) => message.action === "remove_person"))
+  mux.control({ t: "owner-prove", challenge: "challenge", passkey: "key" })
+  await until(() => asked.some((message) => message.t === "owner-proof"))
+  mux.control({ t: "owner-result", value: { sharing: false, people: [] } })
+  await removal
+  expect(link.people).toBe(false)
+})
+
+test("without sharing or guests only the update request can reach the owner channel", async () => {
+  const { link, sessions, asked } = machine()
+  link.unlock()
+  await until(() => link.state.at === "open")
+  const prove = async () => {
+    throw new Error("passkey cancelled")
+  }
+  await expect(link.owner("access_view", {}, prove)).rejects.toThrow(/Open the machine/)
+  const update = link.owner("throne_updates", { action: "check" }, prove)
+  await until(() => asked.some((message) => message.t === "owner"))
+  expect(asked.filter((message) => message.t === "owner")).toEqual([
+    { t: "owner", action: "throne_updates", args: { action: "check" } },
+  ])
+  sessions[0]!.mux.control({ t: "owner-prove", challenge: "challenge", passkey: "key" })
+  await expect(update).rejects.toThrow("passkey cancelled")
+  expect(asked.some((message) => message.t === "owner-proof")).toBe(false)
 })
 
 test("a change under way when the link goes is told as lost, never asked again; a read is", async () => {

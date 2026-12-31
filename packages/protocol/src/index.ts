@@ -642,6 +642,7 @@ export type ModelSettings = typeof ModelSettings.Type
 /** One model a provider serves. Its id as the provider knows it. */
 export const ProviderModel = Schema.Struct({
   id: Schema.String,
+  name: Schema.optional(Schema.String),
   contextWindow: Schema.optional(Schema.Number),
   maxOutputTokens: Schema.optional(Schema.Number),
   /** It reasons before it answers, and wants its reasoning back between tool calls. */
@@ -759,3 +760,5 @@ export * from "./modals.ts"
  * its viewers draw: the browser rescales its pixel mouse reports to it.
  */
 export const toldCell = { width: 10, height: 20 }
+
+export * from "./throne-updates.ts"

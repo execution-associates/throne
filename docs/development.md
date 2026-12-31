@@ -50,7 +50,13 @@ granted to each caller.
     (`ui/src/domain/news.ts`), and `GET /api/offers` what it may offer (`ui/src/machines/machines.ts`,
     `offers`): no terminals here, but the tools agents need not ask about.
     The one way to an included model is `model.ts`, in the guard: the Worker's
-    `MODEL_URL`, `MODEL_KEY` and `MODELS` (`ModelSpec`, as JSON) say which there are, and `METER`, a
+    `MODELS` (`ModelSpec`, as JSON) lists the public `id`, optional display `name`, retired `aliases`,
+    `context`, `max_tokens` and supported `efforts`. `MODEL_URL` is the base URL and `MODEL_KEY`
+    the credential. `MODEL_API=chat-completions` sends streaming chat completions with a bearer token.
+    Without it the guard sends Messages with an API key. An empty effort leaves the
+    choice to the model. Stop aborts the request and cancels the stream. Generation may continue
+    upstream, so a cut answer counts what reached the guard. Cloud file and browser tools give the
+    agent a picture's path and metadata only. `METER`, a
     binding with `may` and `spent`, refuses and counts. Without `METER` none of them is asked. `may` answers in words, to
     which Throne adds that an account of the person's own goes on; or `{ closed: "…" }` where the whole
     machine may ask nothing, as when it is switched off: then nothing is added and nothing stands in.
@@ -71,15 +77,16 @@ granted to each caller.
     is told where to set one. What the deployment's own provider says of a mistake stays in the guard,
     which says it in Throne's words (`model.ts`), and so do its models' names, the ids of calls and why an
     answer stopped; what was kept before that is put right once (`agents/named.ts`).
-  - A provider's limit on requests at once is the key's, so all machines share it, and a machine knows of
-    no other. At it (429, 503, 529, or words such as "Concurrency limit reached" with any status) a call
-    is no answer and is told to `METER` as nothing used, and it is asked again (`agents/line.ts`): after
-    a pause that doubles, by chance a little longer or shorter, for ten minutes for an agent that the
-    person wrote to and thirty for all else. A machine asks six at a time, fewer while it is turned away,
-    and puts first what the person waits for, then agents that go on by themselves, then rules' questions
-    and the summing up of conversations. Between machines that order holds only by the length of the
-    pauses. A deployment needs a limit from its provider for as many as are at work at the same moment:
-    waiting keeps a machine awake, and is slow.
+  - An optional `MODEL_QUEUE` shares the pace of included models across machines. The guard asks
+    `getByName("included").wait` with a call id, machine id and whether a person is waiting for the
+    answer. Only a grant allows a hold. Stop cancels the ticket. A 429 releases the hold for zero,
+    tells the queue how long to pause and joins it again with a fresh id. After two minutes the
+    person can continue the conversation by writing again. Accounts of the person's own bypass it.
+
+    A machine also limits concurrent calls (`agents/line.ts`). It puts a person's questions first,
+    followed by background agents, then rules and summaries. Without a shared queue, busy calls
+    retry with increasing pauses for up to ten minutes for a person and thirty for background work.
+
   - `bots/bots.ts`: a bot is a lasting agent (`cloud_bots`) with throne's own records (`server/src/bots.ts`)
     and chat (`packages/chat`, its store, door and jobs). What reaches it is a row and an alarm, so an
     idle one costs nothing. It has a folder, `/files/bots/<name>`: `CLAUDE.md` is what it is told,
@@ -99,8 +106,14 @@ granted to each caller.
     Every word that becomes a line of a conversation passes there (`say`, `turns.ts`), and what only looks
     like a mark loses its bracket, in whatever letters or behind whatever kind of line end.
     `test/doors.test.ts` lists what each action does with words: a new action fails there until it is decided.
-    What answers for the person, or allows something, is offered to no assistant, agent or bot (`personal`,
-    `agents.ts`), which the same list holds.
+    A connected MCP client with full access can use everything in this Throne, secrets included.
+    The site sets `x-throne-mcp-level` on the private binding from the stored consent. A missing
+    or unknown level keeps the limited tools until the person reconnects the client. Its `/mcp` serves
+    the local tools for the features the cloud machine runs. The link browser journey compares the
+    catalogues (`cloud/test/compare-mcp.ts`). The machine's own agents and bots have their own tool
+    lists (`agents/tools.ts`) and cannot answer requests for permission. A connected client's
+    answer counts as the person's own. An option that lets the agent act in their Chrome says
+    so in its label. The extension still decides which sites the agent can use.
     It connects itself to a service without an app by throne's own tools: a push source to hear by, and a
     job's script with `fetch` and a secret to send by (`test/integration.test.ts`).
   - `box/`: a job's `Command` runs in a container of its run's own (Cloudflare Containers, scheduling
@@ -209,7 +222,7 @@ granted to each caller.
     where a part says when it is next due.
   - The site gives `Door` the address of `machineUrl` for whoever it signed in,
     with `person: true` only for a person known by their own sign-in's cookie:
-    that alone may change a secret. Of a caller it does not know it hands on
+    the HTTP API requires that for a secret change. Of a caller it does not know it hands on
     what `openUrl` answers: webhooks, connected servers' events and the files
     of a page's frame, whose addresses name the machine and carry its mark, so
     that one no machine gave out wakes none. The Worker needs `SITE`, the
@@ -230,7 +243,7 @@ granted to each caller.
     | `PAGES`                       | the origin that has pages' frames and nothing else; without it they are on the site's                                                             | `https://throne-pages.example.workers.dev`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
     | `OWN_HOSTS`                   | other hosts of whoever runs it, `*.` for all under a name; what runs here is kept off them                                                        | `*.example.com`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
     | `OWN_PUBLIC`                  | pages of those that anybody reads, each a host and a path, `*` for all under it                                                                   | `example.com/,example.com/terms`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-    | `MODEL_URL`                   | the models' provider, without `/v1/messages`; none, no agents                                                                                     | `https://api.anthropic.com`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+    | `MODEL_URL`                   | the base address without `/v1`, for either model API                                                                                              | `https://api.anthropic.com`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
     | `MODEL_KEY`                   | secret: the key for it                                                                                                                            |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
     | `MODELS`                      | the first is the default; `price` is dollars for a million tokens                                                                                 | `[{"id":"a-model","context":200000,"max_tokens":8000,"price":{"input":1,"output":5,"cache_read":0.1,"cache_write":1.25}}]`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
     | `DECIDES`                     | which of `MODELS` judge what rules ask in words, with commas between, the next where one is busy or gone; none, only one of the person's own does | `a-model,another-model`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -329,6 +342,7 @@ granted to each caller.
     The guard hands what it asks to the page of Throne in that Chrome (`/ws/own-chrome`,
     `src/browser/own.ts`), the page to the extension (`ui/src/browser/own.ts`), and neither decides
     anything. What holds is the extension's own (`rules.ts`), looked at before each step:
+    - On a tab the agent opened, the toolbar button opens Chrome’s side panel. The signed-in Throne tab connects to `extension/bridge.ts` through a private extension port. `ui/src/browser/panel.ts` uses the chat’s transcript and streaming helpers there. Only display text and choices for that tab’s agent cross the port. Switching tabs hides the conversation. Unsent text stays in the open panel’s memory for that account, agent and tab alone. A lock, sign-out or account change clears all drafts. Locking or closing Throne leaves a way back. The extension stores no conversation and takes no pictures.
     - Only tabs of the group Throne, with a frame around the page while an agent is at it. Only sites of
       the person's list, each Read only or May act. Chrome itself lets it have no other: each site is
       asked for with Chrome's own question as it comes on the list, and given back as it goes. Chrome
@@ -731,7 +745,9 @@ granted to each caller.
     under Codex's `auth.lock`. A session with no throne on its machine (Claude
     Code in the cloud) reaches the gateway as the admin through `/mcp`:
     `model_gateway` (`llm/relay.ts`) carries one request of the mod's, waited
-    for in short calls so a tunnel never cuts a slow model, and answers it whole.
+    for in short calls so a tunnel never cuts a slow model, and answers it whole. Each poll
+    may use a fresh channel. The model request ends on completion, explicit cancellation,
+    expiry or revocation of the grant.
     An Anthropic-format provider gets auto mode's server-side check as Claude
     Code sends it (`anthropic-beta`, `safeguards`) and returns
     `safeguard_results` untouched. A translated model cannot carry that
@@ -1240,7 +1256,7 @@ Throne keeps the keys agents, bots, jobs and scripts need, one kind of secret (`
 - A secret has a name (`RUNPOD_API_KEY`), an optional note, its value, and optionally `send`: one host and the header the tap sets it in (`Bearer {secret}`). The value is kept in the `secrets` table as `agent-secret:<NAME>`, sealed (`sealed:v1:…`, AES-256-GCM with the key file alerts use, `alert-secrets.key`), so a database dump holds none in the clear; the names, notes and send rules live in kv `agent_secrets`. A value from before sealing is sealed at throne's start (`reseal()`) or when next read. Network secrets from before secrets were one kind are folded in once at start (`foldNetworkSecrets`): each becomes a secret named for its host and header, sent where it was.
 - Optionally, the value can be an `op://vault/item/field` reference instead, and throne reads it from 1Password (shown as written, as `onePassword`). That read is cached for an hour and shared in flight; when it fails, the last good value is served and the failure is named in `list_secrets`. `--fresh` asks 1Password again. References to two or more fields of one item are read together, with one `op item get` of the item (`readTogether`, agent-secrets.ts), since every agent shares the account's quota; a field that read does not hold, or an item it cannot read, is read on its own with `op read`. Nothing else is a reference: `env:` and the like are kept as typed.
 - `import_secrets` (`item: op://vault/item`, optional `prefix`) adds a reference for each field of one item in one change, named for its label, by the vault's and item's ids so a rename leaves them; names throne keeps already, labels that are no variable's name, empty fields and the item's notes are skipped and listed. On titan the service keys are the item `titan/global` in vault `titan`.
-- Linked vaults (`secret-links.ts`, `secret-providers/`, Connections › Secrets): optionally, throne serves what a vault outside it holds and keeps in step with it both ways, instead of a one-time import. A provider (`SecretProvider`: list vaults and items, read an item, set or delete a field) reaches the vault; 1Password, over `op`, is the only one so far, and every call it makes bypasses titan's `op` wrapper cache (`OP_NO_CACHE=1`), since throne caches for itself. A link (`link_vault`: provider, vault, optional item, `mode`, optional `prefix`) is to a whole vault or one item. Mode `keys`: every field is a secret named for its label (an environment variable's), served as any secret is, listed with `linked`; a field whose name another field already has is listed with why it is not served, and a name throne keeps itself wins over a linked one. Mode `logins`: every Login item is a website login (`read_login`), read only when first asked for. The throne that runs the loops syncs every 5 minutes (`sync_secret_links` asks now): one `op item list` of each vault, then an `op item get` only of a keys item whose `version` changed; a login's fields are dropped when its version changes, for the next read. What was read is kept in memory and sealed in `secrets` (`linked-item:<link>:<item>`), so a restart reads nothing again; the links, item versions and field ids (never a value), and the notes and send rules given to linked secrets, are in kv `secret_links`. `set_secret` with a new value for a linked secret writes it into the vault (the item edited whole through `op item edit --template`, a 0600 file, never a command line) and reads the item back; `remove_secret` deletes the field in the vault. A new name is always kept in throne. Linking a keys item drops the references throne kept to the same fields under the same names (`adoptLinked`), so an earlier `import_secrets` becomes the link. Writes to one item are serialized in each throne, and an edit that does not land exactly one version on (someone edited the item in between) is refused by name; the vault write runs outside any database transaction, so a retried transaction never writes twice. A sync that read an item before throne's own write never puts the older version back. `unlink_vault` keeps a keys link's secrets served, as references throne keeps (`AgentSecrets.unlink`). `link_vault` and `unlink_vault` are the local listener's only.
+- Linked vaults (`secret-links.ts`, `secret-providers/`, Connections › Secrets): optionally, throne serves what a vault outside it holds and keeps in step with it both ways, instead of a one-time import. A provider (`SecretProvider`: list vaults and items, read an item, set or delete a field) reaches the vault; 1Password, over `op`, is the only one so far, and every call it makes bypasses titan's `op` wrapper cache (`OP_NO_CACHE=1`), since throne caches for itself. A link (`link_vault`: provider, vault, optional item, `mode`, optional `prefix`) is to a whole vault or one item. Mode `keys`: every field is a secret named for its label (an environment variable's), served as any secret is, listed with `linked`; a field whose name another field already has is listed with why it is not served, and a name throne keeps itself wins over a linked one. Mode `logins`: every Login item is a website login (`read_login`), read only when first asked for. The throne that runs the loops syncs every 5 minutes (`sync_secret_links` asks now): one `op item list` of each vault, then an `op item get` only of a keys item whose `version` changed; a login's fields are dropped when its version changes, for the next read. What was read is kept in memory and sealed in `secrets` (`linked-item:<link>:<item>`), so a restart reads nothing again; the links, item versions and field ids (never a value), and the notes and send rules given to linked secrets, are in kv `secret_links`. `set_secret` with a new value for a linked secret writes it into the vault (the item edited whole through `op item edit --template`, a 0600 file, never a command line) and reads the item back; `remove_secret` deletes the field in the vault. A new name is always kept in throne. Linking a keys item drops the references throne kept to the same fields under the same names (`adoptLinked`), so an earlier `import_secrets` becomes the link. Writes to one item are serialized in each throne, and an edit that does not land exactly one version on (someone edited the item in between) is refused by name; the vault write runs outside any database transaction, so a retried transaction never writes twice. A sync that read an item before throne's own write never puts the older version back. `unlink_vault` keeps a keys link's secrets served, as references throne keeps (`AgentSecrets.unlink`). `link_vault` and `unlink_vault` are available locally and to the owner’s full MCP connections.
 - `read_login` (`login`: an id or words of the title or url, `reveal`, `otp`, `terminal`) answers a linked login's username and urls; with `reveal` its password, from then on masked by the tap in every throne and after restarts (the login is kept as revealed in kv `secret_links`, never its value; `extraMasks`), the tap handed it before the answer; with `otp` its current one-time code, which throne computes from the item's `otpauth://` seed (`totp.ts`, RFC 6238), so a code costs no call. `search_secrets` lists the logins that match too (`logins`, `loginsTotal`). `throne secret otp LOGIN` and `throne secret login LOGIN [--password]` print them.
 - `search_secrets` (`query`, `limit` 20, at most 100) finds secrets whose name, note, reference or send host hold every word (case ignored, `_` and `-` as spaces), a name equal to the query first, then one starting with it, then names holding every word; Connections › Secrets has the same search above its list, which shows the first 100.
 - Who may read one: everything that reaches throne is trusted (its own agents and bots on any machine, the person's shell, claude.ai), so there is no gate by caller. `throne secret get NAME` and `throne secret exec [NAME | VAR=NAME]... -- cmd` read through `POST /api/secrets/values` on the local listener, saying who reads (`x-throne-reader`: the session's terminal, its bot, else your shell). `read_secret` is the tool any session may call, a bot's too.
@@ -1248,7 +1264,7 @@ Throne keeps the keys agents, bots, jobs and scripts need, one kind of secret (`
 - Neither sends a request while it does not know the secrets. Throne tells the tap (`tap.sock`) and `throne llm` (`llm.sock`) at each change and within 5 s of their start (`network-secrets.ts`). While throne is down, as in a deploy, they keep what they were last told, and one that starts then reads `<state>/masks.sealed`, which throne seals with the key it seals the database's secrets with. With neither, a request waits 10 s after the start and is then refused with a 503 that says to start throne, which Claude Code tries again by itself.
 - Every session that nothing masks says so in a toast on its page, once per page load, with why (`unmaskedLabel`, `throne.unmasked`): the tap was down as it started, omp on a login or provider of its own, a profile's endpoint that is not throne's, another machine, the Agent SDK, or an environment of its own that goes around the tap. Bots too. `THRONE_TAP=0` is the person's own choice and is not said. Also not masked: a value re-encoded (base64, URL encoding) or cut by line breaks.
 - Each value served is a row in `secret_reads` (name, reader, when; 90 days), so `list_secrets` and Settings say how often each was served and to whom last; the tap's own reads are not counted. `list_secrets` also names the jobs that read each.
-- `list_secrets`, `search_secrets`, `read_secret`, `unmask_secret`, `set_secret`, `remove_secret` and `import_secrets` are actions. Setting, removing and importing are the local listener's only, like the other settings that change secrets.
+- `list_secrets`, `search_secrets`, `read_secret`, `unmask_secret`, `set_secret`, `remove_secret` and `import_secrets` are actions. The local listener and an owner’s full MCP connection can set, remove and import secrets. The cloud machine can set and remove them. Import requires the vault CLI.
 - `throne secret set NAME` takes the value on stdin and refuses a terminal, so it never lands in shell history. The value can be `op://…` there too.
 
 ## Jobs
@@ -2318,6 +2334,7 @@ on` leaves only that one.
   leave` and a new `throne join`, so a site can tell that it knows the machine
   already. The number itself is not sent, and two sites cannot compare theirs.
   Nothing is let in by it.
+- **Adding a machine** (`/open/?add=1`). The browser signs in if needed, then asks for the terminal code even when a cloud machine is available. Back returns to `/machines`. After pairing, the new machine opens in front.
 - **Pairing** (`throne join <site>`, `managed/pairing.ts`) is decided at the
   machine's own shell. The code it shows is 128 bits of a hash of the machine's
   key and 32 random bytes. It is the handshake's pre-shared key
@@ -2364,25 +2381,32 @@ on` leaves only that one.
   that the tap opened, since one of the two who had it stole it. "Lock now" ends
   it too. Pairing ends with a ticket, so the tap that lets a browser in also
   opens it the first time.
-- **Assistants** (`managed/assistant.ts`) such as claude.ai or Claude Code reach
-  a machine through the site's own `/mcp`, which speaks the sealed channel for
-  them with a key of the assistant's own. A browser that is paired lets one in:
-  the machine asks for the passkey over a challenge that names the key, the
-  assistant and what it may do, `read` or `act`. It has throne's MCP tools that
-  are on a short list for that level and nothing else: no route, no stream, no
-  secret, nothing about who gets in, no setup, no update. Arguments that name
-  something are trimmed once, before anything is checked, and the tool gets those.
-  While one of its calls runs, `gatewayContext` says which assistant asked
-  (`overAssistant`): the fleet then holds agents and bots alone
-  (`fleetForCaller`, `agents-find.ts`), so a new tool that takes an agent finds no
-  shell either, and replies are those to its own messages (`callerOwner`,
-  `replies.ts`). `act` answers questions and permission requests. The site can read
-  what an assistant says and is told while it passes. `throne devices` lists
+- **Assistants** (`managed/assistant.ts`) reach a machine through the site's `/mcp`.
+  A paired browser asks the machine to admit the client's key. The passkey confirms
+  the key, name and access level. The machine advertises `fullAssistant` when it
+  supports full access. A client the owner connects has the local MCP tools,
+  including files, terminals and secrets. Only an owner can connect a client. A new key
+  can list tools for two minutes after the machine accepts the passkey. Before returning the
+  redirect, the site confirms over that key while the browser is still present. If confirmation
+  fails, the site ends the grant and removes its row. Closing the browser drops the pending key.
+  Existing `read` and `act` connections keep their limits until reconnected.
+  The machine uses the level stored with the key on each call. The site can read
+  requests and replies as they pass through and neither stores nor logs them.
+  An assistant request or reply can carry up to 4 MiB of JSON, including encoded images.
+  A machine runs up to 16 calls and can receive or queue up to 16 more. It shares a 24 MiB
+  buffer budget across connections. It charges three times each request fragment for joining
+  and decoding, and twice the encoded reply size until acknowledgement or disconnect. A
+  waiting call with a small request leaves room for other tools. Before dispatch, a busy
+  machine waits briefly and then returns 429 with a one-second retry delay. Once the tool
+  has run, its reply can wait up to 15 seconds for room. If that fails, check the result
+  before repeating the call. Disconnecting stops pending calls. Work already started, such as
+  an agent launch, can still take effect.
+  `throne devices` lists
   assistants beside the browsers and removes them, and `throne devices apps-only
   on` keeps them out. One that was disconnected at the site leaves the list by
   itself: the machine asks the site, as it connects and every ten minutes, which are
   gone (`GET /api/link/machine/gone`), a word that can take only assistants away.
-- **What crosses** (`managed/routes.ts`) is a list: each action of throne's is
+- **Browser routes** (`managed/routes.ts`) have a list. Each action of throne's is
   `open` or refused with a reason, an action in no list is refused, and the
   journey fails on it. Secrets' values, who reaches throne, new machines and
   apps, and updates are refused whoever asks, and so is a yes to an ask of throne's own
@@ -2451,9 +2475,10 @@ on` leaves only that one.
     `throne-site` with why (`locked`, `signed_out`, `another_machine`, `not_found`, `away`, `slow_down`, `too_much_open`,
     `too_large`), and nothing else may have it.
 
-  - `/api/assistant/ask` says `cloud: true` of an assistant that asks for the cloud machine, and
-    `/api/assistant/allow-cloud` lets it in, by the site's word alone: 403 or 423 when the passkey is
-    wanted first.
+  - `/api/assistant/ask` returns `cloud: true` for the cloud machine. For a machine of the person's
+    own it returns the IDs they own in `machines`. The page offers only paired machines in that list.
+    `/api/assistant/allow-cloud` records full access when the consent page sends `level: "full"`.
+    Without that field the connection stays limited. A 403 or 423 asks for the passkey first.
 
   A page that an agent made there is framed only from the address its machine gives in `throne-page-frame`, and only when that
   is another origin than the site's (`documentApart`, `agent/page-bridge.ts`); the site names that origin in the `frame-src` of
@@ -2892,6 +2917,77 @@ Under it, edits made to bots' jobs here are absent, jobs made here do not fire,
 and a one-off that fired here in the last hour may fire again. Deploying this
 release again moves each mirrored job back from its `chat_jobs` row, at the
 next time that row holds; check the log for `was not moved` and the Inbox.
+
+## Updating Throne
+
+Settings › Server › Throne updates and `throne update --check` ask for the newest stable
+server release. `throne update` installs it through the running server. The daily check
+uses the public GitHub releases list with a fixed user agent. GitHub's Latest label is for
+the desktop apps. A failed check leaves the previous notes in Settings. Dismissal applies
+to one version. There is no Inbox or push notification.
+Turning off Check for new versions stops automatic updates and all update requests to
+GitHub, including manual checks. Opening Settings or Now reads only local state.
+
+The runner checks the schedule every minute. `kv.throne_release_updates` keeps the
+chosen weekdays (Sunday is zero), local clock, IANA zone, release information and pending
+attempt across restarts. Automatic updates start off. The default time is 04:00 in the
+machine's zone. `dueDay` in `claude-updates.ts` gives the three-hour window and the day
+it belongs to, even past midnight. Throne waits for herdr-core to report a quiet fleet.
+It also waits for queued and running jobs. Service jobs run continuously and are
+supervised, and parked workflows have no active step. Both may stay up. Throne
+checks again just before the switch. Network and deploy lock failures can be retried.
+A release that fails its health check waits for a manual retry. The owner alone can
+install or change the schedule. Linked browsers prove each change with a fresh passkey. On a shared machine
+use the paired browser, since guests' programs can reach the local HTTP listener too.
+The HTTP endpoint exposes status to readers. MCP and the assistant have no update action.
+
+A service installation uses `infra/src/update-unit.ts`. The sudoers grant allows one
+exact start command. Systemd runs the root-owned script as the service account with
+`NoNewPrivileges`. All downloads, extraction, version checks, file changes and signals
+use that account. The worker takes the same nonblocking file lock as a deploy. It
+exchanges the whole install directory with a staged sibling in one filesystem operation.
+The command links still point into that directory. Throne restarts under systemd.
+A rollback first commits the failed version and the processes it must stop together.
+A replacement worker can resume on either side of the directory exchange.
+The gateway restarts only when its bundle digest changes. It allows up to 30 seconds
+for replies already streaming to finish. The worker checks each unit’s PID and process
+start time before force-stopping a hung process. The tap and herdr-core continue.
+A local model request waits up to 45 seconds through a restart. The mod can retry
+a refused connection. After a reset it repeats only a token count, since generation
+may already have reached the model.
+A program-only installation takes effect on the next start and has no health check or automatic rollback. Source deployments
+only report updates. The host updates cloud machines.
+
+The release workflow checks out the full history. `scripts/compile-server.ts` records
+the last change to host deployment inputs and the last change affecting migrations.
+A release asset named `throne-host-<commit>` lets the scheduler choose the newest
+compatible release of the same major version. The worker checks the downloaded
+program's own version and history before switching. A changed host setup requires the
+installer. It refreshes the source checkout, then Alchemy reconciles the actual files.
+`infra/host.ts` asks the installed binary for its version before allowing a deploy.
+The checkout and Alchemy state record the last full deploy. They are never edited by
+the updater. Add new host inputs to `hostInputs` alongside their deploy rules.
+
+Every download must match `checksums.txt`. The separate signing job uses `id-token: write` and
+`attestations: write` to sign that manifest with GitHub Actions OIDC. The built-in
+`sigstore` verifier checks the GitHub issuer, exact repository, workflow and tag,
+GitHub-hosted runner, transparency log and signed SLSA subject digest. It starts
+with the library’s bundled TUF root and authenticates fresh metadata and the
+`trusted_root.json` target from `tuf-repo-cdn.sigstore.dev`. Settings checks this
+before enabling automatic updates. Neither a CLI nor a login is needed. If signing
+fails and no proof exists, the owner may confirm a second time or use
+`throne update --unverified`. An invalid proof always stops installation.
+Automatic installation always requires verification.
+
+The previous bundle stays beside the installation. A boot during a switch uses the
+saved worker and pending attempt. The worker waits for Postgres and systemd restarts
+it on failure. It then waits up to 90 seconds for the expected
+version, `/healthz` and the model gateway. Chat and Throne apply numbered SQL steps in separate transactions
+(`packages/chat/server/src/pg.ts`). A failed start may already have committed some of
+them. There are no down migrations, and DBOS also manages its own schema. Automatic
+rollback therefore requires matching migration history. If that history changed,
+inspect `journalctl -u throne -u throne-update` and run the installer with a corrected
+release. Restore the database from a matching backup before attempting a downgrade.
 
 ## Connections
 

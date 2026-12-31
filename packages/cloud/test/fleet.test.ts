@@ -1,6 +1,7 @@
 // The fleet's live stream as an open page reads it, and that a page which is only open keeps no
 // machine awake.
 import { expect, test } from "bun:test"
+import { FleetWatch } from "../src/agents/pages.ts"
 import { as, base, useMachines } from "./running.ts"
 import { script, vars } from "./outside.ts"
 
@@ -96,4 +97,19 @@ test("a stream that never has news asks nothing of the machine", async () => {
     headers: { "x-test-account": "account-nobody-1", "x-test-person": "1" },
   } as never)
   await until(() => live.readyState === WebSocket.CLOSED)
+})
+
+test("a page joins before the guard's count of the previous fleet comes back", async () => {
+  const watch = new FleetWatch()
+  const count = Promise.withResolvers<number>()
+  const previous = watch.tell(() => count.promise)
+  watch.opened()
+  count.resolve(0)
+  await previous
+  let heard = 0
+  await watch.tell(async () => ++heard)
+  expect(heard).toBe(1)
+  await watch.tell(async () => 0)
+  await watch.tell(async () => ++heard)
+  expect(heard).toBe(1)
 })

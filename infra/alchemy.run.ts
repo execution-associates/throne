@@ -52,8 +52,9 @@ import { DockerDatabase } from "./src/DockerDatabase.ts"
 import { installHerdrCore } from "./src/herdr-core.ts"
 import { IsbDatabase } from "./src/IsbDatabase.ts"
 import * as Throne from "./src/providers.ts"
+import { updateFiles } from "./src/update-unit.ts"
 import { account, envLines, host, installDir, optional, required } from "./src/settings.ts"
-import { unit } from "./src/units.ts"
+import { installKind, unit } from "./src/units.ts"
 import { programs, type Target } from "./src/targets.ts"
 import { formerLinks } from "./src/former-name.ts"
 
@@ -165,6 +166,25 @@ const machine = (runtime?: {
 }) =>
   Effect.gen(function* () {
     const user = { root: false, owner: account.user, group: account.user } as const
+    const kind = installKind(optional("THRONE_PUBLISHED_INSTALL") === "1", account, installDir)
+    if (kind === "service") {
+      const triggers = []
+      for (const { id, ...props } of updateFiles(account.user, account.home)) {
+        const file = yield* Host.File(`Update${id}`, {
+          host,
+          ...props,
+          root: true,
+          owner: "root",
+          group: "root",
+        }).pipe(adopt(true))
+        triggers.push(file.sha256)
+      }
+      yield* Host.Command("LoadUpdateUnit", {
+        host,
+        run: "sudo -n /usr/sbin/visudo -cf /etc/sudoers.d/throne-update && sudo -n /usr/bin/systemctl daemon-reload && sudo -n /usr/bin/systemctl enable throne-update.service",
+        triggers,
+      })
+    }
     // What a deploy installs is a deploy's to replace: these take over what is
     // there (infra/host.ts refuses to put an older throne over a newer one).
     const bin = (name: string, from: string) =>
@@ -261,7 +281,7 @@ const machine = (runtime?: {
       Host.SystemdUnit(`Unit-${name}`, {
         host,
         name: `${name}.service`,
-        content: unit(required("THRONE_UNITS"), name),
+        content: unit(required("THRONE_UNITS"), name, account, installDir, kind),
         restartOn: restartOn as Array<string>,
       }).pipe(adopt(true))
     yield* service("throne", [throne.sha256, mod.tree, envFile.sha256])

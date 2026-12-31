@@ -469,7 +469,7 @@ test("get_replies and reply_message are the reply inbox's", async () => {
 
 // ---- an assistant over the link ---------------------------------------------------------------
 
-test("to an assistant there are agents and bots alone: no shell by any name, nor one an agent left", () => {
+test("to a Read or Act assistant there are agents and bots alone: no shell by any name, nor one an agent left", () => {
   const terminals = [
     terminal("t1", { title: "Fix the login page" }),
     terminal("t2", { title: "a bot", labels: { "throne.kind": "bot", "throne.bot": "jess" } }),
@@ -487,6 +487,12 @@ test("to an assistant there are agents and bots alone: no shell by any name, nor
   expect(seen.terminals.map((one) => one.address)).toEqual(["t1", "t2", "t7", "t8"])
   for (const name of ["t3", " t3 ", "prod shell", "the prod shell", "t4", "t5", "t6"])
     expect(() => findAgent(seen.terminals, name), name).toThrow("no agent matches")
+  // Full has all terminals, including a shell an agent left behind.
+  expect(
+    gatewayContext.run({ ...linkCaller, assistant: "d_2", fullAssistant: true }, () =>
+      fleetForCaller(fleet),
+    ),
+  ).toBe(fleet)
   // The person themself, here or over the link, has them all.
   expect(fleetForCaller(fleet)).toBe(fleet)
   expect(gatewayContext.run(linkCaller, () => fleetForCaller(fleet))).toBe(fleet)

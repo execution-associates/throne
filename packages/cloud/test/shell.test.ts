@@ -36,6 +36,8 @@ const signedIn = (request: Request) => ({
 })
 /** How long a page's shell takes to be let in. */
 let late = 0
+/** A reload can drop the page before it answers, with or without the guard hearing of the close. */
+let probing: { phone: string; pause: (peer: WebSocket) => void } | undefined
 /** Whether the site has the machine locked: it lets nobody in, and says why. */
 let locked = false
 /** What a page at /open asked without a name for the machine. */
@@ -136,7 +138,18 @@ const site = Bun.serve<Peer>({
         }
         for (const one of socket.data.early.splice(0)) peer.send(one as string)
       })
-      peer.addEventListener("message", ({ data }) => void socket.send(data as string))
+      peer.addEventListener("message", ({ data }) => {
+        if (
+          probing &&
+          socket.data.to.endsWith(`/ws/shell?${probing.phone}`) &&
+          JSON.parse(String(data)).method === "shell.ready"
+        ) {
+          const { pause } = probing
+          probing = undefined
+          return pause(peer)
+        }
+        socket.send(data as string)
+      })
       peer.addEventListener("close", ({ code }) => socket.close(code >= 4000 ? code : 1000))
       socket.data.peer = peer
     },
@@ -145,7 +158,10 @@ const site = Bun.serve<Peer>({
       if (data.peer?.readyState === WebSocket.OPEN) data.peer.send(message as string)
       else data.early.push(message)
     },
-    close: (socket) => socket.data.peer?.close(),
+    close: (socket) => {
+      const peer = socket.data.peer
+      if (peer && !others.includes(peer)) peer.close()
+    },
   },
 })
 /** Stands for npm's registry: Chrome is told that it is here. */
@@ -386,6 +402,75 @@ test("with no page open the tools say where the shell is", async () => {
   )
 })
 
+const withoutShell = async (old: Page) => {
+  // What unkernel's Linux needs, and an older browser hasn't.
+  await old.evaluateOnNewDocument(() => {
+    delete (WebAssembly as { Suspending?: unknown }).Suspending
+    delete (WebAssembly as { promising?: unknown }).promising
+    const script = (text: string) =>
+      URL.createObjectURL(new Blob([text], { type: "text/javascript" }))
+    const Real = Worker
+    globalThis.Worker = class extends Real {
+      constructor(at: string | URL, options?: WorkerOptions) {
+        const without = script("delete WebAssembly.Suspending; delete WebAssembly.promising")
+        const url = new URL(at, location.href).href
+        super(script(`import ${JSON.stringify(without)}; import ${JSON.stringify(url)}`), options)
+      }
+    }
+  })
+}
+
+for (const closed of [true, false])
+  test(`a phone reloaded during the shell probe shows the terminal its agent opens, old socket ${closed ? "closed" : "silent"}`, async () => {
+    const context = await browser.createBrowserContext()
+    const page = await context.newPage()
+    const fallback = await browser.createBrowserContext()
+    const account = closed ? "account-probe-1" : "account-probe-2"
+    const who = as(account, true)
+    const url = `http://127.0.0.1:${site.port}/open/`
+    try {
+      const cookie = { name: "as", value: account, url, path: "/" }
+      if (!closed) {
+        // The other browser answers, but it cannot run the shell. The replacement can.
+        const old = await fallback.newPage()
+        await withoutShell(old)
+        await old.setCookie(cookie)
+        const before = joined
+        await old.goto(url)
+        await until(async () => joined > before)
+      }
+      await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+      await page.setCookie(cookie)
+      const before = joined
+      await page.goto(url)
+      await until(async () => joined > before)
+      const probe = Promise.withResolvers<WebSocket>()
+      const phone = lastPage()
+      probing = { phone, pause: probe.resolve }
+      does("Count buoys", [
+        uses("start_terminal", {}),
+        (at) => uses("send_terminal", { address: at, text: "echo $((40+2)) buoys" }),
+        "It is done.",
+      ])
+      const agent = await start(who, "Count buoys")
+      const old = await probe.promise
+      if (!closed) {
+        // Keep the upstream half of the socket open as the phone leaves.
+        others.push(old)
+      }
+      await page.reload()
+      await stands(who, agent, "done", startMs)
+      await page.evaluate((agent) => (location.hash = `/agent/${agent}`), agent)
+      expect(await said(who, agent)).toContain("42 buoys")
+      await press(page, "sh")
+      await shows(page, /^42 buoys$/m)
+    } finally {
+      probing = undefined
+      await fallback.close()
+      await context.close()
+    }
+  }, 120_000)
+
 let address = ""
 /** The agent that it was opened by, and the tab of the browser that has the shell. */
 let parent = ""
@@ -425,8 +510,9 @@ beforeEach(async () => {
 }, 120_000)
 test("Run that in a shell so I can see it: a terminal opens beside the agent, and it types there", async () => {
   script("Which machine", ["uname -a would say."])
+  const before = joined
   const page = await opened()
-  await until(async () => joined > 0)
+  await until(async () => joined > before)
   const agent = await start(ann, "Which machine is this?")
   await stands(ann, agent, "done")
   await page.goto(`http://127.0.0.1:${site.port}/agent/${agent}`)
@@ -1380,21 +1466,7 @@ test("a browser that can't run it says so in one sentence, and the agent does no
   await desk.close()
   await until(async () => (await terminals()).length === 0)
   const old = await browser.newPage()
-  // What unkernel's Linux needs, and an older browser hasn't.
-  await old.evaluateOnNewDocument(() => {
-    delete (WebAssembly as { Suspending?: unknown }).Suspending
-    delete (WebAssembly as { promising?: unknown }).promising
-    const script = (text: string) =>
-      URL.createObjectURL(new Blob([text], { type: "text/javascript" }))
-    const Real = Worker
-    globalThis.Worker = class extends Real {
-      constructor(at: string | URL, options?: WorkerOptions) {
-        const without = script("delete WebAssembly.Suspending; delete WebAssembly.promising")
-        const url = new URL(at, location.href).href
-        super(script(`import ${JSON.stringify(without)}; import ${JSON.stringify(url)}`), options)
-      }
-    }
-  })
+  await withoutShell(old)
   const before = joined
   await old.goto(`http://127.0.0.1:${site.port}/agents`)
   await until(async () => joined > before)

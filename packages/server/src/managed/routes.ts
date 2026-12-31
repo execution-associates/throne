@@ -3,8 +3,8 @@
 // Each action of throne's is `open` or refused with a reason, and so is each route that is no
 // action. One that is in neither list is refused, and a test fails on it, so a new one is never
 // reachable from another machine by accident. The reasons are for the reader: no secret's value,
-// nothing about who reaches throne, no new machine or device, and nothing about updates crosses
-// the link, whoever asks.
+// nothing about who reaches throne, no new machine or device, and no software changes through an HTTP
+// request. A browser proves an update separately with the owner's passkey (session.ts).
 import { apiSegments, matchAction, type Method, type ThroneAction } from "../actions.ts"
 
 /**
@@ -370,6 +370,7 @@ const on = (path: string, ...methods: Special["method"][]): ReadonlyArray<Specia
 export const linkRoutes: ReadonlyArray<Special> = [
   ...on("files/opened", "GET"),
   ...on("themes/stream", "GET"),
+  ...on("throne-updates", "GET"),
   ...on("file/raw", "GET"),
   ...on("jobs/:name/ui", "GET"),
   ...on("page-pictures/*", "GET"),
@@ -486,6 +487,7 @@ export const decide = (
   // Throne's own routes come before its actions in one place: an agent's own queue.
   const why = refusedRoutes[segments.join("/")] ?? refusedRoutes[segments[0]!]
   if (why) return refused(why)
+  if (method === "POST" && segments[0] === "throne-updates") return refused("updates")
   if (special(method, segments)) return { ok: true, url }
   const found = matchAction(actions, method, segments)
   if (!found) return refused("unknown")

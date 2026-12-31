@@ -55,6 +55,7 @@ main(async () => {
     loadDeployEnv()
     deployLock()
     await fetchPublished(root)
+    process.env.THRONE_PUBLISHED_INSTALL = "1"
     process.env.THRONE_DEPLOY_YES = "1"
     return host("deploy")
   }

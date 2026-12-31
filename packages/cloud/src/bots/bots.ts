@@ -35,7 +35,7 @@ import {
   voices,
   whoSaid,
 } from "../agents/who.ts"
-import { askingAgent } from "../apps/secrets.ts"
+import { askingAgent, isClient } from "../apps/secrets.ts"
 import { type FileStore, home } from "../files/store.ts"
 import type { Sealer } from "../../../server/src/sealer.ts"
 import type { Refusal } from "../limits.ts"
@@ -89,6 +89,7 @@ const programDevice = "cloud_program_device"
 const Settings = Schema.Struct({
   name: Schema.String,
   model: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  args: Schema.optionalKey(Schema.Array(Schema.String)),
   autostart: Schema.optionalKey(Schema.Boolean),
 })
 
@@ -271,9 +272,14 @@ export function cloudBots(deps: BotsDeps) {
       await deps.agents().answering(request, new URL(request.url))
       return chat.serveAdmin(request, rest)
     }
-    if (request.method !== "GET" && path[0] === "asks")
+    if (request.method !== "GET" && path[0] === "asks" && !isClient())
       return Response.json(
-        { error: { code: "forbidden", message: "Only the person answers, on throne's own page." } },
+        {
+          error: {
+            code: "forbidden",
+            message: "Answer on Throne’s page or through a connected MCP client.",
+          },
+        },
         { status: 403 },
       )
     if (!says) return chat.app.person(request, await programs(), path)
@@ -539,7 +545,6 @@ ${memory || "(nothing yet)"}`
     profile: null,
     channel: null,
     channels: [],
-    args: [],
     ownMcpOnly: true,
     pushViaThrone: false,
   }
@@ -588,8 +593,33 @@ ${memory || "(nothing yet)"}`
           ...with_(async (args) => {
             const name = nameOf(args)
             await finishAll(name)
+            const flags = args.args as string[] | undefined
+            if (flags?.length && (flags.length !== 2 || flags[0] !== "--effort" || !flags[1]))
+              throw new ActionError("A cloud bot only takes --effort and its level.")
+            const patch = one.name === "update_bot"
+            const previous = patch
+              ? await bots().get(name)
+              : (await bots().list()).find((bot) => bot.name === name)
+            const chosen =
+              patch && args.model === undefined
+                ? previous?.model
+                : (args.model as string | null | undefined)
+            // Setup submits the whole form, even when only autostart changed.
+            const changed =
+              !previous ||
+              (chosen ?? "") !== (previous.model ?? "") ||
+              ((!patch || flags !== undefined) && (flags?.[1] ?? "") !== (previous.args[1] ?? ""))
+            const choice = changed
+              ? deps.agents().choice(chosen ?? "", flags?.[1] ?? "")
+              : undefined
             const made = await run({
               ...args,
+              ...(choice
+                ? {
+                    model: choice.model || null,
+                    args: choice.effort ? ["--effort", choice.effort] : [],
+                  }
+                : {}),
               ...elsewhere,
               folder: folderOf(name),
             })

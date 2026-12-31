@@ -121,7 +121,7 @@ export const maskValues = (value: unknown): unknown => {
   )
 }
 
-const maskFor = (action: string | undefined, value: unknown): unknown => {
+export const maskFor = (action: string | undefined, value: unknown): unknown => {
   const plain = withoutLaunchFlags(value)
   if (action === undefined) return plain
   if (maskedActions.has(action)) return maskValues(plain)

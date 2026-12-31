@@ -4,9 +4,11 @@
 // key, and nothing of any other machine.
 import { DurableObject } from "cloudflare:workers"
 import type { Db } from "@throne/chat-server/pg"
+import { cloudUpdates } from "@throne/protocol"
 import type { ThroneAction } from "../../server/src/actions.ts"
-import { actionTools } from "../../server/src/actions.ts"
-import { agentAskTools, serveAgentAsks } from "../../server/src/agent-asks-http.ts"
+import { actionTools, chatTools } from "../../server/src/actions.ts"
+import { inboxTools } from "../../server/src/inbox-tools.ts"
+import { agentAskTools, inboxAskTools, serveAgentAsks } from "../../server/src/agent-asks-http.ts"
 import { calendarActions } from "../../server/src/api-calendar.ts"
 import { docActions } from "../../server/src/api-docs.ts"
 import { refusedOffLocal, toolsFor } from "../../server/src/api-server-settings.ts"
@@ -114,17 +116,36 @@ export class Machine extends DurableObject<Env> {
       agents.moved()
     }
     const jobs = this.jobs!
-    const tools = secrets.hidden([
-      ...toolsFor("access", actionTools(agents.offered(actions))),
-      ...agentAskTools(asks, () => ({ address: "", title: "claude.ai" })).map((tool) =>
-        /^(get|list)_/.test(tool.name)
-          ? tool
-          : {
-              ...tool,
-              run: (args: Record<string, unknown>) => this.parts.answering(() => tool.run(args)),
-            },
-      ),
-    ])
+    const chat = this.parts.bots.serve
+    const clients = (full: boolean) =>
+      secrets.hidden([
+        ...(full
+          ? actionTools(agents.able(actions))
+          : toolsFor("access", actionTools(agents.offered(actions)))),
+        ...[
+          ...agentAskTools(asks, () => ({
+            address: "",
+            title: full ? "An MCP client" : "claude.ai",
+          })),
+          ...(full
+            ? [
+                ...inboxTools({ items: this.parts.inbox, asks: asks.asks, chat }),
+                ...inboxAskTools(asks),
+                ...chatTools(chat),
+              ]
+            : []),
+        ].map((tool) =>
+          /^(get|list)_|^inbox$|_(list|get)$/.test(tool.name)
+            ? tool
+            : {
+                ...tool,
+                run: (args: Record<string, unknown>) => this.parts.answering(() => tool.run(args)),
+              },
+        ),
+      ])
+    const tools = clients(true)
+    // A site that has no record of full consent keeps the tools it offered at connection time.
+    const limited = clients(false)
     const { routes } = actionRoutes("access", actions, (_entry, run) => run())
     // What there is here, by the action's method and path: the page offers no more than that.
     const offers = agents
@@ -134,12 +155,14 @@ export class Machine extends DurableObject<Env> {
         (one) => !refusedOffLocal("access", one.name, true) && !one.path.startsWith("log/settings"),
       )
       .map((one) => `${one.method} ${one.path}`)
+      .concat("GET throne-updates")
       .concat(this.parts.bots.offers)
       .concat(this.env.SHELL ? ["GET shell"] : [], this.env.SHELL_NET ? ["GET shell/net"] : [])
       .concat(this.env.BROWSER ? ["GET browser"] : [])
       .concat(this.env.EXTENSION ? ["GET own-chrome"] : [])
     const app = httpHandler([
       route("/api/offers", () => Response.json({ offers })),
+      route("/api/throne-updates", () => Response.json(cloudUpdates()), "GET"),
       // Where its files are, and whose it is: the page has a disk for each machine, and ends its Linux
       // when this is another one than it was.
       ...(this.env.SHELL
@@ -163,11 +186,15 @@ export class Machine extends DurableObject<Env> {
             ),
           ]
         : []),
-      route("/mcp", ({ request }) =>
-        asClient(() =>
-          serveMcp(request, tools, () => gatewayInstructions(this.parts.apps.gateway)),
-        ),
-      ),
+      route("/mcp", ({ request }) => {
+        // The site strips the incoming header and sets this on its private machine binding only.
+        const full = request.headers.get("x-throne-mcp-level") === "full"
+        return asClient(full, () =>
+          serveMcp(request, full ? tools : limited, () =>
+            gatewayInstructions(this.parts.apps.gateway),
+          ),
+        )
+      }),
       ...routes,
       ...this.parts.routes,
       route("/api/jobs/:name/ui", ({ request }, { name }) =>
@@ -269,6 +296,10 @@ export class Machine extends DurableObject<Env> {
   /** What it was asked is not answered any more. */
   async ownLeft(page: string): Promise<void> {
     this.own?.left(page)
+  }
+  /** A notice only concerns a call of this running machine. */
+  async modelWaiting(id: string, queued: boolean, revision: number): Promise<void> {
+    if (this.throne) (await this.throne).agents.modelWaiting(id, queued, revision)
   }
   /** The person gave the browser back (browser/browser.ts). */
   async browserBack(agent: string): Promise<void> {

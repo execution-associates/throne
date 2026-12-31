@@ -4,11 +4,12 @@
 import assert from "node:assert/strict"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
-import type { Terminal } from "@throne/protocol"
+import { mcpHeaders, modernParams, type Terminal } from "@throne/protocol"
 import puppeteer, { type Browser, type CDPSession, type Page } from "puppeteer-core"
-import { fromBase64url, publicKeyOf } from "@throne/link"
+import { fromBase64url, publicKeyOf, newKeyPair, toBase64url } from "@throne/link"
 import pkg from "../../../package.json"
-import { TestApp } from "../test/managed/app.ts"
+import { TestPasskey } from "../test/managed/passkey.ts"
+import { pairWith, TestApp } from "../test/managed/app.ts"
 import { TestRelay } from "../test/managed/relay.ts"
 import { shell } from "./link.ts"
 import { installCli, installThrone, type System, throne } from "./system.ts"
@@ -62,9 +63,25 @@ function siteFor(
       return Response.json({ user: { id: "u1", email: "ada@example.test" } })
     // An assistant such as claude.ai, as far as the site knows it.
     if (url.pathname === "/api/assistant/ask")
-      return Response.json({ name: "Claude", host: "claude.example" })
+      return Response.json({
+        name: "Claude",
+        host: "claude.example",
+        machines: request.headers.get("cookie")?.includes("guest=yes") ? [] : relay.rooms(),
+      })
     if (url.pathname === "/api/assistant/allow") {
-      allowed.push((await request.json()) as Allowed)
+      const proposal = (await request.json()) as Allowed & { request: string }
+      const probe = await connectAssistant(`http://localhost:${relay.server.port}`, proposal)
+      const listed = await probe.request("GET", "/tools")
+      const denied = await probe.request("POST", "/call", { name: "list_agents" })
+      if (listed.json<{ level: string }>().level !== "full" || denied.status !== 403)
+        return new Response("bad grant", { status: 400 })
+      allowed.push(proposal)
+      if (proposal.request === "refused") {
+        probe.close()
+        return new Response("refused", { status: 403 })
+      }
+      assert.equal((await probe.request("POST", "/confirm")).status, 200)
+      probe.close()
       return Response.json({ url: "/blank?code=1" })
     }
     if (url.pathname === "/api/feedback" && request.method === "POST") {
@@ -193,6 +210,7 @@ export async function openInBrowser(
   more: (request: Request, url: URL) => Promise<Response | undefined> = async () => undefined,
   /** The one other origin that the site lets its page frame. */
   frames: () => string = () => "'none'",
+  adding = false,
 ) {
   const { relay, known, allowed, closed, out, feedback, site } = siteFor(more, frames)
   const mistakes: string[] = []
@@ -211,9 +229,20 @@ export async function openInBrowser(
   known.push(await register(page, "ada"))
 
   // In the browser: this one may use the relay, and a machine is connected with its code.
-  await page.goto(`${site}/open/`)
-  await shows(page, "Signed in as ada@example.test")
-  await press(page, "Use throne in this browser")
+  if (adding) {
+    await page.goto(`${site}/open/?add=1`)
+    await page.waitForSelector("#code")
+    await page.type("#code", "wrong")
+    await press(page, "Connect")
+    await shows(page, "No machine is waiting with that code")
+    await press(page, "Back to Machines")
+    await page.waitForFunction(() => location.pathname === "/machines")
+    await page.goto(`${site}/open/?add=1`)
+  } else {
+    await page.goto(`${site}/open/`)
+    await shows(page, "Signed in as ada@example.test")
+    await press(page, "Use throne in this browser")
+  }
   await shows(page, `throne join ${site}`)
   const joining = shell(s, "join", site)
   joining.type("yes")
@@ -229,12 +258,24 @@ export async function openInBrowser(
   assert.match(joining.said(), /A browser that calls itself "Chrome on Linux"/)
   assert.ok(joining.said().includes(six.join("  ")), "both screens show the same six words")
   await press(page, "They match")
+  if (adding) {
+    await shows(page, "Now confirm in the terminal")
+    await shows(page, "Type y and press Enter")
+    assert.deepEqual(await words(page), six)
+  }
   joining.type("y")
   await press(page, "Show your passkey")
   assert.equal(await joining.ended, 0, joining.said())
 
   // And opened, by the same tap.
   await isOpen(page)
+  if (adding) {
+    assert.equal(new URL(page.url()).search, "")
+    assert.match(
+      await page.evaluate(() => sessionStorage.getItem("throne-open-machine") ?? ""),
+      /^m_/,
+    )
+  }
   assert.equal(own.taps(), 1, "one tap lets a new browser in and opens it")
   /** One of throne's own pages, by the address it has there. */
   const go = (hash: string) => page.evaluate((to) => void (location.hash = to), hash)
@@ -293,6 +334,57 @@ export async function sayToSite(
   assert.equal(await typed(), "", "what was sent is not there again")
   await page.click(".feedback .sheet-foot button")
   await shut()
+}
+
+/** The browser protocol of a client that connected with Read. */
+async function connectReader(s: System, site: string) {
+  const joining = shell(s, "join")
+  joining.type("yes")
+  const code = await s.until(
+    async () => /^ {4}((?:[0-9A-Z]{4}-){6}[0-9A-Z]{2})$/m.exec(joining.said())?.[1],
+    "the older browser's pairing code",
+  )
+  const passkey = new TestPasskey()
+  const sign = (challenge: string) => passkey.prove({ challenge, origin: site })
+  const browser = await pairWith(site, code.replaceAll("-", ""), {
+    browser: (challenge) => ({ passkey: passkey.passkey, proof: sign(challenge) }),
+    compare: async () => {
+      await s.until(async () => joining.said().includes("[y/N]"), "the pairing question")
+      joining.type("y")
+      return true
+    },
+  })
+  assert.equal(await joining.ended, 0, joining.said())
+  const app = newKeyPair()
+  let asked = false
+  let added = false
+  await assert.rejects(
+    TestApp.open(site, browser, {
+      prove: ({ challenge }) => {
+        if (asked) return { t: "proof", proof: sign(challenge) }
+        asked = true
+        return { t: "assistant", key: toBase64url(app.public), name: "Reader", level: "read" }
+      },
+      told: (message, channel) => {
+        if (message.t === "assistant-in") {
+          added = true
+          channel.close()
+        }
+      },
+    }),
+    /refused/,
+  )
+  assert.ok(added)
+  return TestApp.open(site, { ...browser, app })
+}
+
+function connectAssistant(site: string, { key, machine, machineKey }: Allowed) {
+  const secret = fromBase64url(key)
+  return TestApp.open(site, {
+    id: machine,
+    key: fromBase64url(machineKey),
+    app: { secret, public: publicKeyOf(secret) },
+  })
 }
 
 export async function run(s: System) {
@@ -432,28 +524,35 @@ export async function run(s: System) {
       version: pkg.version,
     })
 
+    const reader = await connectReader(s, site)
     // An assistant is let in from here with one tap, and works on the machine by its own key.
     await page.goto(`${site}/open/connect?request=r1`)
     await shows(page, "Let Claude into your machine?")
     await shows(page, "You go back to claude.example")
-    await page.click('input[name="level"][value="act"]')
+    assert.equal(await page.$('input[name="level"]'), null)
     await press(page, "Allow with your passkey")
     await page.waitForFunction(() => location.pathname === "/blank")
     assert.equal(own.taps(), 3)
-    const { level, machine, machineKey, key } = allowed[0]!
-    assert.equal(level, "act")
-    const secret = fromBase64url(key)
-    const assistant = await TestApp.open(site, {
-      id: machine,
-      key: fromBase64url(machineKey),
-      app: { secret, public: publicKeyOf(secret) },
-    } as never)
-    const { tools } = (await assistant.request("GET", "/tools")).json<{
-      tools: Array<{ name: string }>
+    assert.equal(allowed[0]!.level, "full")
+    const assistant = await connectAssistant(site, allowed[0]!)
+    const catalog = (await assistant.request("GET", "/tools")).json<{
+      level: string
+      tools: unknown[]
     }>()
-    const names = tools.map((one) => one.name)
-    for (const name of ["list_agents", "create_agent", "send_agent", "get_replies", "read_doc"])
-      assert.ok(names.includes(name), name)
+    assert.equal(catalog.level, "full")
+    const params = modernParams({}, { name: "throne-e2e", version: "1" })
+    const local = await fetch(`${s.base}/mcp`, {
+      method: "POST",
+      headers: mcpHeaders("tools/list", params),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params }),
+    })
+    const { result } = (await local.json()) as { result: { tools: unknown[] } }
+    assert.deepEqual(
+      catalog.tools,
+      result.tools,
+      "the same tools, descriptions and schemas as local MCP",
+    )
+    await Bun.$`bun ${join(import.meta.dir, "../../cloud/test/compare-mcp.ts")} ${s.base}`
     const call = async (name: string, args: Record<string, unknown>) =>
       (await assistant.request("POST", "/call", { name, arguments: args })).json<{
         content: Array<{ text: string }>
@@ -467,7 +566,7 @@ export async function run(s: System) {
         (await call("read_agent", { agent: address })).content[0]!.text.includes("Count the gulls"),
       "the assistant reads its agent",
     )
-    // A message, and its answer: this assistant's to read, and no other message's.
+    // Full can collect by message id, including a message sent through the local listener.
     const sent = await call("send_agent", { agent: address, message: "And the terns?" })
     assert.ok(!sent.isError, sent.content[0]!.text)
     const mine = JSON.parse(sent.content[0]!.text) as { message_id: string }
@@ -476,7 +575,7 @@ export async function run(s: System) {
       agent: address,
       message: "Mine",
     })
-    assert.equal((await call("get_replies", { message_id: persons.message_id })).isError, true)
+    assert.ok(!(await call("get_replies", { message_id: persons.message_id })).isError)
     // A permission that its agent waits for is this one's to give.
     await call("send_agent", {
       agent: address,
@@ -501,27 +600,79 @@ export async function run(s: System) {
         ),
       "the agent went on",
     )
-    // A shell is nothing to it, by address or by name.
-    const shellAt = await s.tool<{ address: string }>("start_terminal", {})
-    for (const [name, more] of [
-      ["get_agent", {}],
-      ["read_agent", {}],
-      ["wait_agent", {}],
-      ["send_agent", { message: "touch /tmp/no" }],
-      ["archive_agent", {}],
-      ["resume_agent", {}],
-    ] as const)
-      for (const agent of [shellAt.address, ` ${shellAt.address} `])
-        assert.equal((await call(name, { agent, ...more })).isError, true, `${name} ${agent}`)
-    assert.equal((await call("interrupt_terminal", { address: shellAt.address })).isError, true)
-    assert.ok(!(await call("list_agents", {})).content[0]!.text.includes(`"${shellAt.address}"`))
-    for (const name of ["read_secret", "update_access", "send_terminal", "write_file"])
-      assert.equal((await call(name, {})).isError, true, name)
+    // Long waits leave room for the next question on the same grant.
+    await call("send_agent", { agent: address, message: "PONDER: 4", expect_reply: false })
+    await s.until(
+      async () =>
+        (await s.api<{ terminals: Terminal[] }>("fleet")).terminals.some(
+          (one) => one.address === address && one.status?.state === "working",
+        ),
+      "the agent to be at work",
+    )
+    const waits = Array.from({ length: 6 }, () =>
+      call("wait_agent", { agent: address, seconds: 15 }),
+    )
+    const first = await Promise.race([
+      call("list_agents", {}),
+      ...waits.map(async (wait) => {
+        await wait
+        return null
+      }),
+    ])
+    assert.ok(
+      first?.content[0]?.text.includes(address),
+      "list_agents must answer while all six waits are open",
+    )
+    for (const result of await Promise.all(waits))
+      assert.ok(!result.isError && result.content[0]?.text.includes(address))
+    const started = await call("start_terminal", {})
+    assert.ok(!started.isError, started.content[0]!.text)
+    const shellAt = JSON.parse(started.content[0]!.text) as { address: string }
+    await s.until(
+      async () =>
+        (await call("list_terminals", {})).content[0]!.text.includes(`"${shellAt.address}"`),
+      "the assistant sees the shell",
+    )
+    assert.ok(!(await call("read_terminal", { address: shellAt.address })).isError)
+    const name = "RELAY_TEST"
+    await s.tool("set_secret", { name, value: "gulls" })
+    const readOnly = (await reader.request("GET", "/tools")).json<{
+      level: string
+      tools: Array<{ name: string }>
+    }>()
+    assert.equal(readOnly.level, "read")
+    assert.ok(readOnly.tools.some((tool) => tool.name === "list_agents"))
+    assert.ok(!readOnly.tools.some((tool) => tool.name === "read_secret"))
+    const denied = await reader.request("POST", "/call", {
+      name: "read_secret",
+      arguments: { name, reveal: true },
+      level: "full",
+    })
+    assert.equal(denied.json<{ isError: boolean }>().isError, true)
+    reader.close()
+    const revealed = await call("read_secret", { name, reveal: true })
+    assert.equal(JSON.parse(revealed.content[0]!.text).value, "gulls")
+    const path = join(s.home, "harbor.txt")
+    const text = "low tide\n".repeat(70_000)
+    const written = await call("write_file", { path, text, base: "" })
+    assert.ok(!written.isError, written.content[0]!.text)
+    const file = await call("read_file", { path })
+    assert.equal(JSON.parse(file.content[0]!.text).text, text)
     const shown = await throne(s, ["throne", "devices"])
-    const [, id] = /^(\S+) {2}Claude {2}assistant \(act\)/m.exec(shown.out) ?? []
+    const [, id] = /^(\S+) {2}Claude {2}assistant \(full\)/m.exec(shown.out) ?? []
     assert.ok(id, shown.out)
     assert.equal((await throne(s, ["throne", "devices", "remove", id])).code, 0)
     await assistant.closed
+    await page.goto(`${site}/open/connect?request=refused`)
+    await press(page, "Allow with your passkey")
+    await shows(page, "The site could not connect this assistant. Try connecting again.")
+    assert.equal(allowed.length, 2)
+    await s.until(async () => {
+      const probe = await connectAssistant(site, allowed[1]!).catch(() => undefined)
+      probe?.close()
+      return !probe
+    }, "site refusal discards the pending key")
+    assert.doesNotMatch((await throne(s, ["throne", "devices"])).out, /Claude {2}assistant/)
 
     // Back where it was, without a tap; and so when loaded anew.
     await page.goto(`${site}/open/#/settings/server`)
@@ -530,7 +681,7 @@ export async function run(s: System) {
     await page.reload()
     await isOpen(page)
     assert.equal(await page.evaluate(() => location.hash), "#/settings/server")
-    assert.equal(own.taps(), 3)
+    assert.equal(own.taps(), 4)
 
     // Longer times take a tap, and the machine keeps them.
     await page.select('select[aria-label="Lock when untouched for"]', String(24 * 60 * 60_000))
@@ -538,7 +689,7 @@ export async function run(s: System) {
       async () => /locks after 1 day untouched/.test((await throne(s, ["throne", "devices"])).out),
       "the machine's own times",
     )
-    assert.equal(own.taps(), 4)
+    assert.equal(own.taps(), 5)
 
     // Locked: whoever has the browser, and not the passkey, opens nothing.
     await press(page, "Lock now")
@@ -551,7 +702,7 @@ export async function run(s: System) {
 
     // At the shell: which are browsers, and apps only.
     const listed = await throne(s, ["throne", "devices"])
-    assert.equal(listed.out.match(/ {2}browser {2}since/g)?.length, 2, listed.out)
+    assert.equal(listed.out.match(/ {2}browser {2}since/g)?.length, 3, listed.out)
     assert.equal((await throne(s, ["throne", "devices", "apps-only", "on"])).code, 0)
     await shows(phone, "takes the throne app only")
     await phone.reload()
@@ -611,7 +762,7 @@ export async function sharedMachine(s: System) {
   let guestBrowser: Browser | undefined
   let guestKey: Awaited<ReturnType<typeof register>> | undefined
   const snapshots: Array<{ guests: Array<{ email: string; until: number | null }> }> = []
-  const { relay, page, site, own, go } = await openInBrowser(s, async (request, url) => {
+  const { relay, page, site, own, go, allowed } = await openInBrowser(s, async (request, url) => {
     if (url.pathname === "/api/link/machine/guests") {
       snapshots.push((await request.json()) as (typeof snapshots)[number])
       return Response.json({ ok: true })
@@ -682,6 +833,22 @@ export async function sharedMachine(s: System) {
     })
     await shows(guest, "This browser")
     assert.equal(await guest.$(button("People")), null)
+    await guest.goto(`${site}/open/connect?request=guest`)
+    await shows(guest, "Only the owner can connect an assistant to this machine.")
+    assert.equal(allowed.length, 0)
+    await guest.goto(`${site}/open/#/settings/server`)
+    await isOpen(guest)
+    // A shell on a shared machine could be anybody's, including a guest's.
+    assert.equal((await s.api<{ owner: boolean }>("throne-updates")).owner, false)
+    const denied = await fetch(`${s.base}/api/throne-updates`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "save", enabled: true }),
+    })
+    assert.equal(denied.status, 403)
+    const check = await throne(s, ["throne", "update", "--check"])
+    assert.equal(check.code, 1)
+    assert.match(check.err, /machine's owner/)
     // Writes travel over each browser's own channel. Each reads what the other wrote.
     for (const [writer, reader, title] of [
       [guest, page, "Guest notes"],
@@ -712,6 +879,19 @@ export async function sharedMachine(s: System) {
           (await fetch("/api/server-settings/access", { method: "PUT", body: "{}" })).status,
       ),
       403,
+    )
+    assert.deepEqual(
+      await guest.evaluate(async () => {
+        const path = "/api/throne-updates"
+        const { owner } = await (await fetch(path)).json()
+        const response = await fetch(path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "save", enabled: true, owner: true }),
+        })
+        return { owner, status: response.status }
+      }),
+      { owner: false, status: 403 },
     )
     await press(page, "Done")
     await page.click('[data-setting="server/admins"] .setting-head')

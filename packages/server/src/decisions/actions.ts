@@ -21,7 +21,7 @@ const QuestionInput = S.Union([
   }),
   S.Struct({ type: S.Literal("score"), instructions: S.String, criteria: S.Array(S.String) }),
 ])
-const QuestionsInput = S.Record(S.String, QuestionInput).annotate({
+export const QuestionsInput = S.Record(S.String, QuestionInput).annotate({
   description:
     'By id. noul: yes or no, answered with how likely yes is, 0 to 1. choice: one of criteria\'s options, {"billing": "About money"}. score: criteria\'s levels, lowest first, counted from 0.',
 })

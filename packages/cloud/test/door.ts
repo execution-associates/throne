@@ -1,10 +1,10 @@
 // The site's part of a request, for a test: it says whose it is, which the site does after a sign-in.
-import { WorkerEntrypoint } from "cloudflare:workers"
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers"
 import { connect } from "cloudflare:sockets"
 import { accountOf, machineUrl, openUrl } from "../src/address.ts"
 import { times } from "../src/browser/browser.ts"
 import { outside } from "../src/shell/relay.ts"
-import type { Asked, Spent } from "../src/agents/model.ts"
+import type { Asked, ModelQueue, Spent } from "../src/agents/model.ts"
 import type { OwnTerms } from "../src/limits.ts"
 import { Net as Real } from "../src/jobs/host.ts"
 import { reached } from "./reached.ts"
@@ -61,6 +61,7 @@ interface Env {
     network(account: string, on: boolean): Promise<void>
   }
   readonly GUARDS: DurableObjectNamespace<Guard>
+  readonly MODEL_QUEUE?: DurableObjectNamespace<TestQueue>
   readonly BOXES: DurableObjectNamespace<{ fall(): Promise<void> }>
   readonly HOSTS: string
   readonly SITE: string
@@ -73,6 +74,40 @@ interface Env {
   readonly CHROME?: string
   readonly TIMES?: string
 }
+/** An external queue the test releases one call at a time. */
+export class TestQueue extends DurableObject<Env> implements ModelQueue {
+  private readonly pending = new Map<
+    string,
+    { foreground: boolean; grant: (yes: boolean) => void }
+  >()
+  private readonly cancelled: string[] = []
+  private readonly pauses: number[] = []
+
+  wait({ id, foreground }: Parameters<ModelQueue["wait"]>[0]): Promise<boolean> {
+    return new Promise((grant) => {
+      this.pending.set(id, { foreground, grant })
+    })
+  }
+  async cancel(id: string): Promise<void> {
+    this.cancelled.push(id)
+    this.answer(id, false)
+  }
+  async busy(afterMs: number): Promise<void> {
+    this.pauses.push(afterMs)
+  }
+  answer(id: string, granted: boolean): void {
+    this.pending.get(id)?.grant(granted)
+    this.pending.delete(id)
+  }
+  state() {
+    return {
+      pending: [...this.pending].map(([id, { foreground }]) => ({ id, foreground })),
+      cancelled: this.cancelled,
+      pauses: this.pauses,
+    }
+  }
+}
+
 /** One whose machine falls over as it stands, as where it is moved or has no memory left. */
 export class Guard extends RealGuard {
   async crash(): Promise<void> {
@@ -102,6 +137,12 @@ const does: Record<string, (door: Env["DOOR"], whose: string) => Promise<Respons
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     behind = Number(env.TCP)
+    if (env.MODEL_QUEUE && request.headers.has("x-test-queue")) {
+      const queue = env.MODEL_QUEUE.getByName("included")
+      const id = request.headers.get("x-test-queue")
+      if (id) await queue.answer(id, request.headers.has("x-test-grant"))
+      return Response.json(await queue.state())
+    }
     if (env.TIMES) Object.assign(times, JSON.parse(env.TIMES))
     // A browser says it by the cookie of its sign-in, as the site's own does.
     const cookie = /(?:^|; )account=([^;]+)/.exec(request.headers.get("cookie") ?? "")?.[1]

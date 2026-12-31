@@ -72,9 +72,15 @@ export const keepFormerInstall = (dir: string, stage: string): void => {
  */
 export const inPlaceOfFormer = (name: string, content: string, home: string, throne: string) => {
   const was = `${name.replace("throne", "lasso")}.service`
+  // The updater can restart throne. Keep its privileged command independent
+  // of the service user's PATH, without changing the two proxies' units.
+  const systemctl =
+    name === "throne"
+      ? "exec /usr/bin/env -i PATH=/usr/sbin:/usr/bin /usr/bin/systemctl"
+      : "systemctl"
   // `-`: nothing here keeps throne from starting. `+`: as root.
   const before = [
-    `ExecStartPre=-+/bin/sh -c 'if [ -e /etc/systemd/system/${was} ]; then systemctl disable ${was}; fi'`,
+    `ExecStartPre=-+/bin/sh -c 'if [ -e /etc/systemd/system/${was} ]; then ${systemctl} disable ${was}; fi'`,
     ...(name === "throne" ? [`ExecStartPre=-/bin/sh -c '${setFormerAside(home, throne)}'`] : []),
   ]
   return content

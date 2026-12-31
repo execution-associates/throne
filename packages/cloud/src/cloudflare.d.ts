@@ -31,6 +31,7 @@ declare global {
         shellLeft(page: string): Promise<void>
         limited(reached: string): Promise<void>
         returned(): Promise<void>
+        modelWaiting(id: string, queued: boolean, revision: number): Promise<void>
         browserBack(agent: string): Promise<void>
         ownSaid(page: string, said: string): Promise<void>
         ownLeft(page: string): Promise<void>

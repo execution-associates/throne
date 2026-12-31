@@ -22,6 +22,8 @@ export interface System {
   restart(mode?: "crash"): Promise<void>
   /** SIGKILL, with nothing started again: `restart` does that. */
   kill(): Promise<void>
+  /** Gracefully release the runner lease before a journey starts its own supervisor. */
+  stop(): Promise<void>
   api<T>(path: string, body?: unknown, method?: string): Promise<T>
   tool<T>(name: string, args: Record<string, unknown>, headers?: Record<string, string>): Promise<T>
   until: typeof until
@@ -380,6 +382,7 @@ const live = (motion: boolean, microphone: boolean) =>
           await start()
         },
         kill,
+        stop,
         async tool<T>(
           name: string,
           args: Record<string, unknown>,

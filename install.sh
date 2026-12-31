@@ -67,6 +67,7 @@ program() {
   src="$tmp/throne-${version}-${platform}"
   install -m 755 "$src/throne" "$dir/throne.new" && mv "$dir/throne.new" "$dir/throne"
   rm -f "$dir/throne-chat-relay"
+  touch "$dir/.throne-program"
   rm -rf "$dir/mod" && cp -R "$src/mod" "$dir/mod"
   for f in throne throne-ask throne-ask-wait; do
     [ "$f" = throne ] || ln -sf throne "$dir/$f"

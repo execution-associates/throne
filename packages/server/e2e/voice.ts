@@ -87,7 +87,22 @@ const shown = (p: Page, text: string) =>
     text,
   )
 
+/** Chrome's stand-in for a microphone skips some of its sound when the machine is out of CPU. */
+class Skipped extends Error {}
+
+/** A recording with a gap is made once more, on a page loaded anew: a fault of ours has it again. */
 export async function voice(s: System, address: string) {
+  try {
+    await speaks(s, address, "")
+  } catch (error) {
+    if (!(error instanceof Skipped)) throw error
+    console.warn(`voice: ${error.message}; once more`)
+    await s.page.reload()
+    await speaks(s, address, " AGAIN")
+  }
+}
+
+async function speaks(s: System, address: string, again: string) {
   const { page } = s
   const other = await s.browser.newPage()
   const active = await monitor(page)
@@ -124,18 +139,16 @@ export async function voice(s: System, address: string) {
       const pcm = await Bun.file(`${s.home}/${command}.pcm`).arrayBuffer()
       const samples = new Int16Array(pcm.slice(0, pcm.byteLength & ~1))
       const found = heard(samples)
-      assert.ok(found.length >= 4 && found[0]!.ms < 200, `${command} ${JSON.stringify(found)}`)
-      const first = tones.indexOf(found[0]!.hz)
-      assert.deepEqual(
-        found.slice(0, 4).map((t) => t.hz),
-        [...tones, ...tones].slice(first, first + 4),
-      )
+      const first = tones.indexOf(found[0]?.hz ?? 0)
+      const whole = [...tones, ...tones].slice(first, first + 4)
+      if (found.length < 4 || found[0]!.ms >= 200 || whole.some((hz, i) => found[i]!.hz !== hz))
+        throw new Skipped(`${command} ${JSON.stringify(found)}`)
       return { first, pressed, transition: found[1]!.ms }
     }
-    const cold = await record("RECORD COLD")
-    assert.equal(cold.first, 0)
+    const cold = await record(`RECORD COLD${again}`)
+    if (cold.first !== 0) throw new Skipped(`the start of RECORD COLD, by ${cold.first} tones`)
     const stopped = active.frames.length
-    const warm = await record("RECORD WARM")
+    const warm = await record(`RECORD WARM${again}`)
     const end = active.frames.length
     // Chrome loops the same WAV continuously while warm. The first tone
     // change places the start on its timeline even for a partial first tone.
@@ -156,8 +169,8 @@ export async function voice(s: System, address: string) {
       async () => performance.now() - warm.pressed > 3100,
       "the three-second gesture window to expire",
     )
-    await Bun.$`hc send ${address} ${"RECORD STALE"}`.env(s.env).quiet()
-    await shown(page, "RECORD STALE heard 0 bytes (22)")
+    await Bun.$`hc send ${address} ${`RECORD STALE${again}`}`.env(s.env).quiet()
+    await shown(page, `RECORD STALE${again} heard 0 bytes (22)`)
     assert.equal(active.frames.length, end)
     assert.deepEqual(active.stray, [])
     assert.deepEqual(idle.requests, [])

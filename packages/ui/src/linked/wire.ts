@@ -69,6 +69,7 @@ export class Link {
   private working = false
   /** How long the machine stays open, as it said last. It is the one that counts them. */
   times: Times = defaultTimes
+  people = false
   sharing = false
   private ownerReply: ((answer: Control) => void) | undefined
   private requesting = false
@@ -78,7 +79,13 @@ export class Link {
     prove: (asked: SessionProve) => Promise<PasskeyProof>,
   ): Promise<unknown> {
     const mux = this.mux
-    if (!mux || this.requesting || !this.sharing) throw new Error("Open the machine and try again.")
+    const managingGuests = this.people && (action === "list_people" || action === "remove_person")
+    if (
+      !mux ||
+      this.requesting ||
+      (!this.sharing && !managingGuests && action !== "throne_updates")
+    )
+      throw new Error("Open the machine and try again.")
     this.requesting = true
     const ask = (message: Control) =>
       new Promise<Control>((resolve, reject) => {
@@ -100,8 +107,14 @@ export class Link {
         })
         answer = await ask({ t: "owner-proof", proof })
       }
+      if (answer.t === "owner-error" && !this.mux) throw new Lost()
       if (answer.t !== "owner-result")
         throw new Error(String(answer.error ?? "Check the machine and try again."))
+      if (managingGuests && this.mux === mux) {
+        const roster = answer.value as { sharing: boolean; people: unknown[] }
+        this.sharing = roster.sharing
+        this.people = roster.sharing || roster.people.length > 0
+      }
       return answer.value
     } finally {
       this.ownerReply = undefined
@@ -257,7 +270,8 @@ export class Link {
     mux = new Mux((plain) => session.send(plain), {
       control: (message) => {
         if (message.t === "opened") {
-          this.sharing = message.sharing === true
+          this.people = message.sharing === true
+          this.sharing = this.people && message.removalOnly !== true
           this.opened = this.now()
           return opened.resolve(message as unknown as SessionOpened)
         }
@@ -319,8 +333,8 @@ export class Link {
   /** Everything on the session is over; what is asked from now on waits for the next. */
   private fell() {
     const { mux, session } = this
-    this.ownerReply?.({ t: "owner-error" })
     this.mux = this.session = undefined
+    this.ownerReply?.({ t: "owner-error" })
     if (!mux) return
     this.ready = Promise.withResolvers()
     const all = [...this.live.values()]

@@ -96,6 +96,9 @@ import { fileSealer } from "./sealer-file.ts"
 import { useOnePasswordCli } from "./onepassword-cli.ts"
 import { alertActions } from "./api-alerts.ts"
 import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
+import { updateHost } from "./update-host.ts"
+import { configureUpdates, throneUpdates, tickUpdates, jobsQuiet } from "./throne-updates.ts"
+import { idleStates } from "@throne/protocol"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
 import { calendarActions } from "./api-calendar.ts"
 import { agentSecretActions } from "./api-agent-secrets.ts"
@@ -126,6 +129,7 @@ import {
   shutdownLive,
   startRuntime,
 } from "./runtime.ts"
+import { owner as localOwner } from "./gateway/registry.ts"
 import { fleetForCaller } from "./agents-find.ts"
 import {
   gatewayCaller,
@@ -177,7 +181,7 @@ import { agentInstructions, forAgent, surfaceOf } from "./own-server.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { DevServers } from "./dev-servers.ts"
 import { botPrefixes, Chat } from "./chat.ts"
-import { asWorker, fromDoor, People, type Person, whoAsks } from "./people.ts"
+import { asWorker, fromDoor, mayChangeAccess, People, type Person, whoAsks } from "./people.ts"
 import { guarded, refusedHere, socketPath, socketsHere } from "./people-routes.ts"
 import { Projects } from "./projects.ts"
 import { Apns, apnsTransport } from "./apns.ts"
@@ -432,6 +436,7 @@ const started = await startRuntime().catch((error: unknown) => {
   process.exit(1)
 })
 const { runtime, store, settingsStart, runsLoops, runner } = started
+configureUpdates(store)
 // What agents' chats hold while they work (chat-queue.ts): on the fleet, so the UI shows it.
 const chatQueue = new ChatQueue(store, () => fleet.refresh())
 const people = await People.open(store)
@@ -1037,6 +1042,12 @@ const claudeUpdates = new ClaudeUpdates({
 // An agent step starts its agent through create_agent, found once the
 // actions are made below.
 // A signed webhook's secret is sealed with the key alerts seal their channels' secrets with.
+async function quietForUpdate() {
+  if (!runsLoops || shuttingDown || !runner.held() || !jobsQuiet(await jobStore.live()))
+    return false
+  const { connected, terminals } = fleet.snapshot()
+  return connected && terminals.every((t) => !t.status || idleStates.has(t.status.state))
+}
 const jobStore = new JobStore(store, Date.now, fileSealer(join(stateDir(), "alert-secrets.key")), {
   made: (id) => people.worksFor("job", id),
 })
@@ -1310,6 +1321,13 @@ await buildLayer(
     ])
   }),
 )
+setInterval(() => {
+  if (!runner.held()) return
+  if (runsLoops && !shuttingDown)
+    void tickUpdates(quietForUpdate).catch(() =>
+      console.warn("Could not check for Throne updates."),
+    )
+}, updateHost.tickMs)
 setInterval(() => {
   if (!runner.held()) return
   const work = durableService.current()
@@ -2879,6 +2897,36 @@ function routesFor(role: Role) {
     route("/api", fallback),
     ...endpoints,
     route("/api/shares", ({ request }) => shareRoute(request, shares, local)),
+    route("/api/throne-updates", async ({ request, link, bridge, proved, who }) => {
+      if (
+        local &&
+        !link &&
+        !bridge &&
+        request.method === "GET" &&
+        new URL(request.url).searchParams.get("quiet") === "1"
+      )
+        return json({ quiet: await quietForUpdate() })
+      // A local program can be acting for a guest. On a shared machine require a
+      // proved sign-in. Linked writes go through the owner's passkey in session.ts.
+      const owner =
+        who?.owner === true &&
+        !bridge &&
+        !request.headers.has("authorization") &&
+        !request.headers.has("x-throne-terminal") &&
+        (link || (mayChangeAccess() && (local || proved === true)))
+      if (request.method === "GET") return json(await throneUpdates(owner))
+      if (request.method !== "POST") return apiMissing()
+      if (!owner || link)
+        return json({ error: "Sign in as the machine's owner to manage updates." }, 403)
+      const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()
+      if (type !== "application/json") return json({ error: "Send an update action as JSON." }, 415)
+      try {
+        return json(await throneUpdates(true, await request.json()))
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Invalid update action."
+        return json({ error: message }, 400)
+      }
+    }),
     route("/api/cloudflare", ({ request }) => new CfAccounts(store).route(request, local)),
     route("/api/paste-file", ({ request, url }) => servePasteFile(request, url, { call })),
     route("/api/paste-file/*", ({ request, url }) => pasteUploads.serve(request, url)),
@@ -3053,7 +3101,7 @@ const pagePictures = new PagePictures({
 })
 const appBridge = new AppBridge({
   tickets: new AppTickets(store),
-  serve: (entry) => Promise.resolve(handlers.access(entry)),
+  serve: (entry) => Promise.resolve(handlers.access({ ...entry, bridge: true })),
   connect: connectApp,
   origin: () => {
     const name = publicHostname(process.env)
@@ -3088,16 +3136,26 @@ const managedLink = runsLoops
       actions: () => actions,
       acts: [{ refusal: "trust", no: "deny", holds: (ask) => shares.proposed(ask) }],
       assistant: {
-        tools: mcpTools("access"),
-        run: (assistant, work, who) =>
-          fromDoor(named(who), () =>
-            gatewayContext.run({ ...linkCaller, assistant }, () =>
-              actionContext.run({ local: false, caller: "owner" }, work),
+        tools: (local) => mcpTools(local ? "local" : "access")(),
+        run: (assistant, work, who, full, signal) => {
+          const local = full && who.owner
+          const caller = local
+            ? localOwner
+            : {
+                ...linkCaller,
+                assistant,
+                ...(full ? { fullAssistant: true as const } : {}),
+              }
+          return fromDoor(named(who), () =>
+            gatewayContext.run({ ...caller, signal }, () =>
+              actionContext.run({ local, caller: "owner" }, work),
             ),
-          ),
+          )
+        },
       },
       registered: () => [...handlers.access.registered, ...chatRoutes(personActions)],
       version: throneVersion,
+      update: (body) => throneUpdates(true, body),
     })
   : undefined
 if (managedLink)

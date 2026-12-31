@@ -30,7 +30,7 @@ async function hear(input: string) {
   const probe = Bun.spawn([...args, "/dev/null"])
   // Model the hold before Claude starts listening. The warm recording must
   // include sound from this interval, even before the recorder exists.
-  await Bun.sleep(input === "RECORD WARM" ? 550 : 150)
+  await Bun.sleep(input.startsWith("RECORD WARM") ? 550 : 150)
   if (probe.exitCode !== null) return "Recorder probe failed"
   probe.kill("SIGTERM")
   await probe.exited
@@ -41,7 +41,8 @@ async function hear(input: string) {
   for await (const bytes of recorder.stdout) {
     chunks.push(bytes)
     heard += bytes.length
-    if (heard >= 32_000) {
+    // Two seconds: the first may be silence, while the page is still opening its microphone.
+    if (heard >= 64_000) {
       recorder.kill("SIGTERM")
       break
     }
@@ -104,7 +105,7 @@ async function listen() {
 // `throne ask` (THRONE ASK:). The answer comes back over the PTY.
 async function respond(input: string) {
   status("working")
-  if (/^RECORD (COLD|WARM|STALE)$/.test(input)) {
+  if (/^RECORD (COLD|WARM|STALE)( AGAIN)?$/.test(input)) {
     turn(input, await hear(input))
   } else if (input.endsWith("VOICE ON")) {
     voice.on = true

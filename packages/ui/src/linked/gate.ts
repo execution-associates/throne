@@ -2,7 +2,7 @@
 // what stands over a machine's page while it cannot be reached. Plain elements: they are there
 // before the UI is, and when nothing of the machine's can be asked for. They wear throne's default
 // look, as the site's own pages do, so that nothing changes on the way from there into throne.
-import type { AssistantLevel, InviteTold, PasskeyProof, SessionProve } from "@throne/link/talk"
+import type { InviteTold, PasskeyProof, SessionProve } from "@throne/link/talk"
 import { inFours } from "@throne/link"
 import {
   type Asking,
@@ -138,14 +138,15 @@ const problem = () => element("p", { className: "bad", role: "alert" })
 
 const reasons: Record<string, string> = {
   "wrong-code":
-    "No machine is waiting with that code. Check it against the machine's terminal. A code works once, for 10 minutes: throne join gives a new one.",
+    "No machine is waiting with that code. Check the code and make sure the machine is online. If the code expired or was used, run throne join again.",
   unreachable: "The site can't be reached. Check this computer's connection and try again.",
   "no-window":
     "Your browser held back the window that asks for your passkey. Allow it, and try again.",
   bad: "Those times can't be used here.",
   "browsers-only": "Longer times are set at the machine: throne devices times.",
   owner: "How long this machine stays open is its owner's to choose.",
-  offline: "That machine is offline. Start it, and try again.",
+  offline:
+    "That machine is offline. Start Throne on it, check its internet connection and try again.",
   revoked: "That machine no longer lets this browser in. Run throne join there first.",
   "no-passkey":
     "That passkey isn't one of your account's. Try again with the one you sign in with.",
@@ -159,7 +160,7 @@ const reasons: Record<string, string> = {
   "cloud-off": "Your cloud machine is switched off, or this request has expired.",
   "other-account": "That machine is in somebody else's account at the site.",
   differ:
-    "The words differ, so nothing was connected. Run throne join again. If they differ again, stop and try from another network.",
+    "The words don’t match. Nothing was connected. Run throne join again. If the words still differ, stop and check that you’re on the right site.",
 }
 const said = (error: unknown) => {
   if (error instanceof DOMException && error.name === "NotAllowedError")
@@ -195,7 +196,12 @@ let drawn: Node | undefined
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-const askPasskey = (name: string, wait: HTMLElement, go: () => Promise<void>) => {
+const askPasskey = (
+  name: string,
+  wait: HTMLElement,
+  go: () => Promise<void>,
+  back: HTMLElement[] = [],
+) => {
   const wrong = problem()
   const press = button(
     "Show your passkey",
@@ -218,9 +224,13 @@ const askPasskey = (name: string, wait: HTMLElement, go: () => Promise<void>) =>
     words(
       "It keeps the passkey's public half, and asks for it each time this browser opens it. So nobody opens your machine with a copy of this browser.",
     ),
-    wrong,
-    element("div", { className: "row" }, press),
-    wait,
+    element(
+      "section",
+      { data: { panel: "" } },
+      wrong,
+      element("div", { className: "row" }, press, ...back),
+      wait,
+    ),
   )
 }
 
@@ -262,7 +272,7 @@ export const choose = (
   /** The one this tab had open, which is opened again. */
   again: string | null = null,
   /** A way out, on a page that has something of its own to go back to: then none is chosen. */
-  out?: { readonly words: string; readonly press: () => void },
+  out?: { readonly words: string; readonly press: () => void; readonly adding?: boolean },
 ): Promise<Chosen> =>
   new Promise((open, none) => {
     const wayBack = () =>
@@ -438,14 +448,18 @@ export const choose = (
       show(
         "page",
         title("Connect a machine"),
-        words("On the machine, where throne is installed, run this in a terminal:"),
+        words(
+          "Enter the code from your terminal within 10 minutes. If you need a new code, run this command on the machine and leave the terminal open.",
+        ),
         element("code", { textContent: `throne join ${told.site}` }),
         form,
         wrong,
         element(
           "div",
           { className: "row" },
-          ...(told.machines.length === 0 && out ? wayBack() : [button("Back", () => void home())]),
+          ...(out && (out.adding || told.machines.length === 0)
+            ? wayBack()
+            : [button("Back", () => void home())]),
         ),
       )
     }
@@ -453,6 +467,11 @@ export const choose = (
     const compare = (met: { name: string; words: ReadonlyArray<string> }) => {
       const at = ++screen
       const wait = element("p", { role: "status" })
+      const list = element(
+        "ol",
+        { className: "words", data: { testid: "words" } },
+        ...met.words.map((word) => element("li", { textContent: word })),
+      )
       const row = element(
         "div",
         { className: "row" },
@@ -460,21 +479,31 @@ export const choose = (
           "They match",
           () => {
             void app.answer(true)
+            if (out?.adding) {
+              const instruction = title("Now confirm in the terminal")
+              instruction.tabIndex = -1
+              show(
+                "page",
+                instruction,
+                words("Type y and press Enter. Then come back here for your passkey."),
+                list,
+                element("div", { className: "row" }, ...wayBack()),
+              )
+              instruction.focus({ preventScroll: true })
+              return
+            }
             row.replaceChildren()
-            wait.textContent = "Now answer in the machine's terminal…"
+            wait.textContent = "Confirm the words on the other screen. Then return here."
           },
           true,
         ),
         button("They don't match", () => void app.answer(false)),
+        ...(out?.adding ? wayBack() : []),
       )
       show(
         "page",
         title(`Does ${met.name} show the same six words?`),
-        element(
-          "ol",
-          { className: "words", data: { testid: "words" } },
-          ...met.words.map((word) => element("li", { textContent: word })),
-        ),
+        list,
         words(
           `If they match, only this ${app.name} and that machine can read what passes between them. Stay on this page until it is done: on a phone, going to another app ends it.`,
         ),
@@ -482,7 +511,8 @@ export const choose = (
         wait,
       )
       const tap = (go: () => Promise<void>) => {
-        if (screen === at) askPasskey(met.name, wait, go)
+        wait.textContent = ""
+        if (screen === at) askPasskey(met.name, wait, go, out?.adding ? wayBack() : [])
       }
       void app.paired(tap).then(
         (machine) => screen === at && open(machine),
@@ -497,6 +527,7 @@ export const choose = (
               "div",
               { className: "row" },
               button("Start over", () => void home(), true),
+              ...(out?.adding ? wayBack() : []),
             ),
           )
         },
@@ -515,6 +546,27 @@ export const choose = (
       const at = ++screen
       const told = await app.state()
       if (screen !== at) return
+      if (out?.adding && app.signIn.at === "here") {
+        try {
+          // The site may have signed out while the browser still knows the relay.
+          if (!(await app.signIn.who()) || !told.signed_in) await app.signIn.start()
+          if (screen === at) connect(told)
+        } catch (error) {
+          if (screen === at)
+            show(
+              "page",
+              title("Connect a machine"),
+              element("p", { className: "bad", role: "alert", textContent: said(error) }),
+              element(
+                "div",
+                { className: "row" },
+                button("Try again", () => void home(), true),
+                ...wayBack(),
+              ),
+            )
+        }
+        return
+      }
       if (!told.signed_in) return signIn(told)
       const last = told.machines.find((one) => one.id === again)
       again = null
@@ -712,7 +764,10 @@ export const cover = (
               ours()
             }
             const words_ = offline(one, machine.name)
-            why.textContent = words_
+            why.textContent =
+              one && !one.online
+                ? `${words_} Start Throne on the machine and check its internet connection.`
+                : words_
             text.textContent = `${words_} Trying again…`
           },
           () => undefined,
@@ -887,20 +942,6 @@ export const letAnotherIn = (link: Link, prove: (asked: SessionProve) => Promise
   link.invite(heard)
 }
 
-/** What an assistant may do, in the person's words. The machine holds it to that. */
-const levels = [
-  {
-    level: "read",
-    title: "Read",
-    text: "See your agents and what is on their screens, and your asks and docs. Answer nothing.",
-  },
-  {
-    level: "act",
-    title: "Act",
-    text: "Start and message agents, and answer their questions and permission requests. That means running code on this machine. Change docs too, and see all that Read does.",
-  },
-] as const
-
 /** A host, "this computer", or the scheme of a link that an app of the person's opens. */
 export const goesTo = (host: string) =>
   /^[a-z][a-z0-9+.-]*:$/i.test(host) ? `the app here that opens ${host} links` : host
@@ -948,9 +989,7 @@ export const letAssistantIn = async (host: Host, request: string) => {
       "page",
       title(`Let ${asking.name} into your cloud machine?`),
       words(back),
-      words(
-        "It can use what is there: your docs, files, agents, jobs, connected apps and secrets. It can't answer what waits for you, or allow what an agent asks you for. You may be asked for your passkey first.",
-      ),
+      words("It can use everything in this Throne, your secrets included."),
       wrong,
       // Whoever went to the passkey is back at the very same page, or gave it up there: which of the
       // two it can't tell.
@@ -970,28 +1009,18 @@ export const letAssistantIn = async (host: Host, request: string) => {
   if (!told.signed_in || told.machines.length === 0) {
     await choose(host)
     told = await host.state()
+    try {
+      asking = await assistants!.ask(request)
+    } catch {
+      return stop("This request has expired. Start connecting again from the assistant.")
+    }
   }
-  let level: AssistantLevel = "read"
-  const choices = levels.map((one) => {
-    const box = element("input", {
-      type: "radio",
-      name: "level",
-      value: one.level,
-      checked: one.level === level,
-    })
-    box.addEventListener("change", () => (level = one.level))
-    return element(
-      "label",
-      { className: "choice" },
-      box,
-      element(
-        "span",
-        {},
-        element("strong", { textContent: one.title }),
-        element("span", { textContent: one.text }),
-      ),
-    )
-  })
+  if (asking.machines) {
+    const owned = new Set(asking.machines)
+    told = { ...told, machines: told.machines.filter((one) => owned.has(one.id)) }
+    if (!told.machines.length)
+      return stop("Only the owner can connect an assistant to this machine.")
+  }
   const which = element("select", { id: "machine", className: fieldClass() })
   which.append(
     ...told.machines.map((one) => element("option", { value: one.id, textContent: one.name })),
@@ -1002,7 +1031,7 @@ export const letAssistantIn = async (host: Host, request: string) => {
       const machine = told.machines.find((one) => one.id === which.value)!
       allow.disabled = refuse.disabled = true
       wrong.textContent = ""
-      void assistants!.allow(request, machine, asking.name, level).then(go, (error: unknown) => {
+      void assistants!.allow(request, machine, asking.name, "full").then(go, (error: unknown) => {
         allow.disabled = refuse.disabled = false
         wrong.textContent = said(error)
       })
@@ -1013,12 +1042,12 @@ export const letAssistantIn = async (host: Host, request: string) => {
     "page",
     title(`Let ${asking.name} into your machine?`),
     words(back),
-    element("fieldset", {}, element("legend", { textContent: "What it may do" }), ...choices),
+    words("It can use everything in this Throne, your secrets included."),
     ...(told.machines.length > 1
       ? [element("div", {}, element("label", { htmlFor: "machine", textContent: "On" }), which)]
       : [words(`On ${told.machines[0]?.name ?? ""}.`)]),
     words(
-      "What it asks and what it is told pass through this site, which can read them on the way and keeps none of it. Your secrets, who gets in and updates are out of its reach.",
+      "Our server can read what it asks and what your machine answers as they pass through, and neither keeps nor logs them.",
     ),
     wrong,
     element("div", { className: "row" }, allow, refuse),
@@ -1237,7 +1266,9 @@ export function managePeople(
               ),
             ]
           : []),
-        button("Refresh", () => run("list_people")),
+        ...(list.sharing || list.people.length
+          ? [button("Refresh", () => run("list_people"))]
+          : []),
         done,
       ),
       wrong,

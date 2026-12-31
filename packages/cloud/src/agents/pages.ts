@@ -22,6 +22,25 @@ const sockets: Readonly<Record<string, Live>> = {
   "/ws/chat": "chat",
 }
 
+/** The machine wakes without knowing whether a page is open, so it tells once and hears. */
+export class FleetWatch {
+  private watched = true
+  private generation = 0
+
+  opened(): void {
+    this.generation++
+    this.watched = true
+  }
+
+  async tell(send: () => Promise<number>): Promise<void> {
+    if (!this.watched) return
+    const sent = ++this.generation
+    const count = await send()
+    // A page may have joined or another fleet gone out while the count was on its way back.
+    if (sent === this.generation) this.watched = count > 0
+  }
+}
+
 interface Sockets {
   acceptWebSocket(socket: WebSocket, tags: string[]): void
   getWebSockets(tag: string): WebSocket[]

@@ -21,6 +21,7 @@ import { NotificationsSection } from "./NotificationsSection.ts"
 import { hasRow, sectionLabel, type SettingsRow, settingsRowOf } from "./rows.ts"
 import { LinkPanel } from "./LinkPanel.ts"
 import { linked } from "../linked/marker.ts"
+import { ThroneUpdatesPanel } from "./ThroneUpdatesPanel.ts"
 import { ServerPanel } from "./ServerPanel.ts"
 import { SettingList } from "./Setting.ts"
 import { SettingsFind } from "./SettingsFind.ts"
@@ -99,6 +100,7 @@ const Section = (
       return SettingList(
         h,
         linked() && LinkPanel(h, { props: {} }),
+        ThroneUpdatesPanel(h, { props: { open } }),
         MachinesPanel(h, model, open),
         MachinesSection(h, {
           props: { open, core: world.core, runs: runsByMachine(model) },

@@ -54,6 +54,8 @@ export type SignIn =
 
 /** Who asks to be let in: what the sign-in says of it. */
 export interface Asking {
+  /** The machines this account owns, when the site lists them. */
+  readonly machines?: ReadonlyArray<string>
   /** What it calls itself. */
   readonly name: string
   /** Where the browser goes back to: a host, "this computer", or a scheme such as "cursor:". */

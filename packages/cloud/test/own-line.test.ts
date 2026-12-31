@@ -135,16 +135,18 @@ test("an answer lets it act there only by an option that doesn't decline, with t
     await stands(ann, agent, "done")
     expect(await others(agent)).toBe(by === "client")
     const before = asked.length
-    // Nobody but the person answers it, so a client can't let it either.
+    // A generic API token cannot imitate the page. An MCP answer carries the same choice as a press.
     const path = `/api/agent-asks/${id}/answer`
     expect((await as(whose).ask("POST", path + lets, { choice: "yes" })).status).toBe(403)
-    expect((await ann.ask("POST", path + mark, answer)).status).toBe(200)
+    if (mark === "mcp") await tool(as(whose), "inbox_answer", { ask_id: id, ...answer })
+    else expect((await ann.ask("POST", path + mark, answer)).status).toBe(200)
     await until(async () => asked.length > before)
     await stands(ann, agent, "done")
     return asked.at(-1)!.alone
   }
   // In the person's own turn a yes is one, and what turns it down is none, whatever goes with it.
   expect(await alone("person", { choice: "yes" })).toBe(false)
+  expect(await alone("person", { choice: "yes" }, "mcp")).toBe(false)
   // Where the page says that it doesn't, that holds, in their own turn too.
   expect(await alone("person", { choice: "yes" }, refuses)).toBe(true)
   for (const answer of [{ choice: "b" }, { choice: "c" }, { choice: "d" }, { other: "Yes" }])
@@ -268,6 +270,15 @@ test("each option of a question says whether it lets the agent act there", async
     ["other", false],
     ["no", false],
   ])
+  for (const name of ["inbox", "agent_ask_list"]) {
+    const result = await tool(as(whose), name, {})
+    const listed = (result.items ?? result.asks).find((one: any) => one.question === "Which may?")
+    expect(listed.options.map((one: any) => one.label)).toEqual([
+      "Evet (also lets the agent act in your Chrome on sites you allowed)",
+      "Hayır",
+      "No",
+    ])
+  }
   await ann.ask("POST", `/api/agent-asks/${found.id}/drop`)
 }, 60_000)
 

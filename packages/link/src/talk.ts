@@ -56,7 +56,9 @@ export type PairingTold =
 
 /** A session: the first thing the machine says on it. */
 export interface SessionOpened {
+  /** The owner can open People, even when only removing existing guests. */
   readonly sharing?: boolean
+  readonly removalOnly?: boolean
   readonly t: "opened"
   readonly session: string
   /** Epoch ms, by the machine's clock, and how long that is from now. */
@@ -95,14 +97,14 @@ export interface SessionProve {
   readonly t: "prove"
   readonly challenge: string
   readonly passkey: string
+  /** This machine accepts a grant for all of the person's MCP tools. */
+  readonly fullAssistant?: boolean
+  readonly guest?: boolean
 }
-/**
- * What an assistant may do on a machine: see how things stand, or start and message agents too,
- * which is to run code there. The machine holds it to that (server/src/managed/assistant.ts).
- */
-export type AssistantLevel = "read" | "act"
+/** Read and Act remain valid for connections made by earlier clients. */
+export type AssistantLevel = "read" | "act" | "full"
 
-/** Once the passkey signed for exactly that one. The machine then ends the channel. */
+/** For Full, only tool discovery is available until the site confirms consent. */
 export interface AssistantIn {
   readonly t: "assistant-in"
   readonly id: string

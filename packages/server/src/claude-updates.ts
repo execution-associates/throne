@@ -36,7 +36,7 @@ const latestTtlMs = 60 * 60 * 1000
 export const latestUrl =
   "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/latest"
 
-const timeRule = /^([01][0-9]|2[0-3]):[0-5][0-9]$/
+export const timeRule = /^([01][0-9]|2[0-3]):[0-5][0-9]$/
 const versionRule = /(\d+)\.(\d+)\.(\d+)/
 
 export interface UpdateSettings {

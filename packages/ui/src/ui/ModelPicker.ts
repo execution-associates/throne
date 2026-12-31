@@ -1,3 +1,4 @@
+import { modelName as ownModelName } from "../domain/effort.ts"
 // One searchable dialog for agent models and profile slots. Only omp reads a
 // machine-specific catalog. Claude Code uses the same pool as Settings › Models.
 import { Command, Component, UiSchema } from "effect/ui"
@@ -41,7 +42,7 @@ const ClaudeSource = Schema.Struct({
   description: Schema.String,
   empty: Schema.String,
   /** The models there are, and no others, where throne names them itself. */
-  models: Schema.optionalKey(Schema.Array(Schema.String)),
+  own: Schema.optionalKey(client.Harness),
 })
 /** What runs a session, each with the models it offers. A value names both: `runnerValue`. */
 const AnySource = Schema.Struct({
@@ -79,7 +80,7 @@ const catalogOf = (source: Source): string | null =>
 /** What an agent of throne's own is called, where nothing else runs. */
 export const ownName = "Throne"
 const nameIn = (source: Source, harness: Harness): string =>
-  source.kind === "any" && source.sdk?.models ? ownName : harnessName[harness]
+  source.kind === "any" && source.sdk?.own ? ownName : harnessName[harness]
 
 export const ModelPickerMessage = UiSchema.TaggedEnum({
   Opened: {},
@@ -170,10 +171,16 @@ const ompRows = (
 const claudeRows = (source: Extract<Source, { kind: "claude" }>): Row[] => {
   const { scope, providers, empty } = source
   const rows: Row[] = [{ value: "", label: empty, detail: "", group: "" }]
-  if (source.models)
+  const own = source.own
+  if (own)
     return [
       ...rows,
-      ...source.models.map((one) => ({ value: one, label: one, detail: "", group: "" })),
+      ...own.models.map((one) => ({
+        value: one,
+        label: ownModelName(own, one),
+        detail: "",
+        group: "",
+      })),
     ]
   if (scope !== "gateway") {
     const subscription = providers.find((one) => one.api === "subscription")
@@ -245,7 +252,7 @@ export const modelRows = (
     return words.every((word) => hay.includes(word))
   })
   if (source.kind === "claude") {
-    if (source.models || /\s/.test(typed)) return hits
+    if (source.own || /\s/.test(typed)) return hits
     // A disabled model must not reappear as a custom choice.
     if (
       source.providers.some((provider) =>
@@ -382,9 +389,10 @@ export const ModelPicker = Html.component({
   view: (h, model) => {
     const { id, label, value, source } = h.props
     const runner = source.kind === "any" ? readRunner(value) : null
+    const own = source.kind === "any" ? source.sdk?.own : undefined
     const current =
       runner !== null
-        ? `${nameIn(source, runner.harness)} · ${runner.model || "default"}`
+        ? `${nameIn(source, runner.harness)} · ${own ? ownModelName(own, runner.model) : runner.model || "default"}`
         : value || (source.kind === "claude" ? source.empty : "default")
     const rows = model.open
       ? modelRows(source, model.catalog, model.query, h.props.allowDefault)

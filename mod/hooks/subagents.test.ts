@@ -351,3 +351,94 @@ test("a handoff after a continued conversation takes it whole, and a conversatio
     },
   ])
 })
+
+function outage() {
+  const stop = new AbortController()
+  let ms = 0
+  return {
+    stop,
+    wait: {
+      signal: stop.signal,
+      now: async () => ms,
+      pause: async (n: number) => {
+        ms += n
+      },
+      reachable: async () => true,
+    },
+  }
+}
+
+test("a refused connection can retry a generation, a reset can retry only counts", async () => {
+  for (const [path, code, expected] of [
+    ["/v1/messages", "ECONNREFUSED", 2],
+    ["/v1/messages", "ECONNRESET", 1],
+    ["/v1/messages/count_tokens", "ECONNRESET", 2],
+  ] as const) {
+    const { wait } = outage()
+    let calls = 0
+    const result = await routeModel(
+      local,
+      models,
+      { ...request, url: "https://api.anthropic.com" + path },
+      async (e) => {
+        expect(e.init.headers).toEqual({
+          "content-type": "application/json",
+          "x-throne-can-hand-off": "1",
+        })
+        if (++calls === 1) throw Object.assign(new Error("fetch failed"), { cause: { code } })
+        return { value: { status: 200 } }
+      },
+      undefined,
+      wait,
+    )
+    expect(calls).toBe(expected)
+    expect(result.value.status).toBe(expected === 2 ? 200 : 503)
+  }
+})
+
+test("neither an HTTP error nor a denied request is replayed", async () => {
+  for (const response of [{ value: { status: 503 } }, { deny: "policy" }]) {
+    const { wait } = outage()
+    let calls = 0
+    await routeModel(
+      local,
+      models,
+      request,
+      async () => {
+        calls++
+        return response
+      },
+      undefined,
+      wait,
+    )
+    expect(calls).toBe(1)
+  }
+})
+
+test("the wait ends after 45 seconds, or at once when the turn stops", async () => {
+  for (const cancel of [false, true]) {
+    const { stop, wait } = outage()
+    let calls = 0
+    const result = await routeModel(
+      local,
+      models,
+      request,
+      async () => {
+        calls++
+        return { value: { status: 200 } }
+      },
+      undefined,
+      {
+        ...wait,
+        reachable: async () => false,
+        pause: async (ms) => {
+          await wait.pause(ms)
+          if (cancel) stop.abort()
+        },
+      },
+    )
+    expect(result.value.status).toBe(503)
+    expect(calls).toBe(0)
+    expect(await wait.now()).toBe(cancel ? 500 : 45000)
+  }
+})

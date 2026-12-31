@@ -14,6 +14,7 @@ import {
   type InviteTold,
   type KeyPair,
   type Message,
+  assistantMessageLimit,
   Mux,
   newChallenge,
   type PasskeyProof,
@@ -61,6 +62,8 @@ const asksToJoin = (message: Uint8Array) => {
 }
 
 export interface ManagedDeps {
+  /** Only after a fresh passkey assertion for this exact update request. */
+  readonly update: (body: unknown) => Promise<unknown>
   /**
    * Says who is let in beside the owner, as the machine's file has it now. It holds as this is called:
    * what one of them asks may be served in the same turn.
@@ -105,9 +108,10 @@ interface Inviting {
 }
 
 interface Live {
+  acceptPart?: (bytes: number) => boolean
   message(message: Message): void
   /** The page let it go. */
-  stop(): void
+  stop(cancel?: boolean): void
 }
 
 /** What this machine decided, as it is now: it may have changed since a channel began. */
@@ -129,13 +133,19 @@ export interface Trust {
   /** Takes the ticket a browser was given as it was let in: once, and soon after. */
   readonly first: (device: Device, ticket: string) => Span | undefined
   /** Lets an assistant in, which the person's passkey has just signed for. */
-  readonly assistant: (one: {
-    key: string
-    name: string
-    level: AssistantLevel
-    /** Whose it is: of whoever let it in. */
-    person?: string | undefined
-  }) => Device
+  readonly assistant: (device: Device) => void
+  readonly grantSignal: (key: string) => AbortSignal
+  readonly pending: (key: string) => Device | undefined
+  readonly confirm: (device: Device) => boolean
+  /** Shared by every assistant channel on this machine, from request through reply. */
+  readonly reserveAssistant: () =>
+    | {
+        acceptPart(bytes: number): boolean
+        start(): boolean
+        answer(bytes: number, signal: AbortSignal): Promise<boolean>
+        release(): void
+      }
+    | undefined
   /** Lets one more in, as `throne join` does, from here; undefined while another is being let in. */
   readonly invite: (screen: PairingScreen, signal: AbortSignal) => Promise<Paired> | undefined
   /** Whether an invitation could be opened now, and whose this proof of one is. */
@@ -172,6 +182,8 @@ export class ManagedSession {
         readonly assistant?: { key: string; name: string; level: AssistantLevel }
       }
     | undefined
+  /** Owned by the consent channel. Never written to disk before the site confirms. */
+  pendingAssistant: Device | undefined
   private span: Span | undefined
   private inviting: Inviting | undefined
   private lengthening: { readonly challenge: string; readonly times: Times } | undefined
@@ -291,15 +303,34 @@ export class ManagedSession {
 
   private admit(last: Uint8Array) {
     const { secure, message } = this.handshake!.finish(last)
-    const device = this.trust.devices().find((one) => same(fromBase64url(one.key), secure.remote))
+    const device =
+      this.trust.devices().find((one) => same(fromBase64url(one.key), secure.remote)) ??
+      this.trust.pending(toBase64url(secure.remote))
     // The key is real and nobody here let it in. It is told so where only its holder can read.
     this.secure = secure
-    this.mux = new Mux((plain) => this.wire.send(secure.seal(plain)), {
-      control: (message) => this.control(message),
-      message: (stream, message) => this.live.get(stream)?.message(message),
-      over: () => undefined,
-      broken: () => this.close(closed.refused),
-    })
+    this.mux = new Mux(
+      (plain) => this.wire.send(secure.seal(plain)),
+      {
+        control: (message) => this.control(message),
+        message: (stream, message) => this.live.get(stream)?.message(message),
+        over: () => undefined,
+        broken: () => this.close(closed.refused),
+        ...(device?.kind === "assistant"
+          ? {
+              acceptPart: (id: number, bytes: number) =>
+                this.live.get(id)?.acceptPart?.(bytes) ?? false,
+              busy: (id: number) => this.busy(id),
+              oversized: (id: number) =>
+                this.rejectAssistant(
+                  id,
+                  413,
+                  "The request exceeds the 4 MiB limit. Send less at once.",
+                ),
+            }
+          : {}),
+      },
+      device?.kind === "assistant" ? assistantMessageLimit : undefined,
+    )
     const who = device && this.trust.whose(device)
     if (!device && asksToJoin(message) && this.trust.invited() && !this.trust.appsOnly()) {
       this.joining = { until: this.now() + challengeMs }
@@ -321,6 +352,8 @@ export class ManagedSession {
       t: "prove",
       challenge,
       passkey: device.passkey.id,
+      fullAssistant: true,
+      ...(!who.owner ? { guest: true } : {}),
     } satisfies SessionProve)
   }
 
@@ -331,7 +364,8 @@ export class ManagedSession {
   }
 
   private let(device: Device, span: Span) {
-    if (!this.stands(device)) return this.end("revoked")
+    if (!this.stands(device) && this.trust.pending(device.key) !== device)
+      return this.end("revoked")
     this.proving = undefined
     this.device = device
     this.span = span
@@ -342,7 +376,7 @@ export class ManagedSession {
       ...(this.who?.owner &&
       device.kind === "browser" &&
       (current?.sharing || current?.people?.length)
-        ? { sharing: true }
+        ? { sharing: true, removalOnly: !current.sharing }
         : {}),
       session: this.id,
       until: span.started + this.trust.times().longest,
@@ -356,6 +390,25 @@ export class ManagedSession {
         : {}),
     } satisfies SessionOpened)
     this.opened(this)
+  }
+
+  /** The site returns over the key signed for here. The browser must still be present. */
+  confirmAssistant(device: Device): boolean {
+    const asked = this.proving
+    if (
+      device !== this.pendingAssistant ||
+      !asked ||
+      this.now() >= asked.until ||
+      !this.stands(asked.device) ||
+      this.over
+    )
+      return false
+    this.trust.assistant(device)
+    this.pendingAssistant = undefined
+    // Keep the consent channel alive until the browser receives the redirect, even
+    // if the initial handshake was minutes ago. Its challenge is already spent.
+    this.proving = { ...asked, until: this.now() + 20_000 }
+    return true
   }
 
   /** What a browser shows before anything of this machine is its to ask for: one answer. */
@@ -403,12 +456,18 @@ export class ManagedSession {
       if (!this.stands(asked.device)) return this.end("revoked")
       // The browser wanted no more than this: nothing of the machine is opened to it.
       try {
-        const { id } = this.trust.assistant({ ...asked.assistant, person: asked.device.person })
+        const id = `d_${toBase64url(randomBytes(6))}`
+        const device: Device = { ...asked.assistant, id, addedAt: this.now(), kind: "assistant" }
+        if (device.level === "full") {
+          this.pendingAssistant = device
+          // Time spent choosing the passkey does not count against the site's confirmation.
+          this.proving = { ...asked, until: device.addedAt + challengeMs }
+        } else this.trust.assistant(device)
         this.mux!.control({ t: "assistant-in", id } satisfies AssistantIn)
       } catch {
         return this.end("unproved")
       }
-      this.proving = undefined
+      if (!this.pendingAssistant) this.proving = undefined
       return
     }
     const now = this.now()
@@ -420,12 +479,14 @@ export class ManagedSession {
     { device, until }: { readonly device: Device; readonly until: number },
     message: Control,
   ) {
+    if (!this.who?.owner || device.person !== undefined) return this.end("revoked")
     const { key, level } = message
     const name = plainName(message.name)
     if (
       typeof key !== "string" ||
       !/^[\w-]{43}$/.test(key) ||
-      (level !== "read" && level !== "act") ||
+      (level !== "read" && level !== "act" && level !== "full") ||
+      this.trust.pending(key) ||
       this.trust.devices().some((one) => one.key === key)
     )
       return this.close(closed.refused)
@@ -472,6 +533,7 @@ export class ManagedSession {
   close(code: number) {
     if (this.over) return
     this.over = true
+    this.pendingAssistant = undefined
     this.stopAll()
     this.mux?.end()
     this.wire.close(code)
@@ -532,8 +594,7 @@ export class ManagedSession {
       device.kind !== "browser" ||
       !device.passkey ||
       !this.stands(device) ||
-      !isSame(current, this.identity) ||
-      (!current.sharing && !current.people?.length)
+      !isSame(current, this.identity)
     )
       return refuse()
     const stateOf = (identity: Identity) =>
@@ -547,6 +608,11 @@ export class ManagedSession {
     const state = stateOf(current)
     const pending = this.pendingOwner
     this.pendingOwner = undefined
+    // A proof answers the stored request. Turning sharing off leaves existing guests in place.
+    const requested = message.t === "owner" ? message.action : pending?.action
+    const managingGuests =
+      current.people?.length && (requested === "list_people" || requested === "remove_person")
+    if (!current.sharing && !managingGuests && requested !== "throne_updates") return refuse()
     if (message.t === "owner") {
       const action = String(message.action)
       if (action === "list_people")
@@ -587,6 +653,11 @@ export class ManagedSession {
       return refuse()
     const { action, args } = pending
     try {
+      if (action === "throne_updates") {
+        const result = await fromProof(this.who, () => this.deps.update(args))
+        if (!this.over) reply(result)
+        return
+      }
       if (action === "set_access_settings" || action === "connect_access") {
         const one = this.deps.actions().find((one) => one.name === action)
         if (!one) return refuse()
@@ -654,7 +725,7 @@ export class ManagedSession {
         const one = this.live.get(id)
         this.live.delete(id)
         this.mux!.drop(id)
-        return one?.stop()
+        return one?.stop(true)
       }
     }
   }
@@ -786,33 +857,130 @@ export class ManagedSession {
     asked.answer(yes && !this.over)
   }
 
+  private busy(id: number) {
+    this.rejectAssistant(id, 429, "This machine is busy. Try again in a second.")
+  }
+
+  private rejectAssistant(id: number, status: number, error: string) {
+    this.live.get(id)?.stop()
+    this.live.delete(id)
+    this.mux!.control({
+      t: "answer",
+      id,
+      status,
+      headers: [
+        ["content-type", "application/json"],
+        ...(status === 429 ? [["retry-after", "1"]] : []),
+      ],
+    })
+    this.mux!.send(id, JSON.stringify({ error }))
+    this.mux!.finish(id)
+  }
+
   /** An assistant asks for its tools and calls them. No route of throne's is within its reach. */
   private assist(id: number, path: string, asked: Control) {
     const mux = this.mux!
+    const device = this.device!
     const stop = new AbortController()
-    const serve = async (body: Message | undefined) =>
-      serveAssistant(
-        this.device!.level ?? "read",
-        `${String(asked.method).toUpperCase()} ${path}`,
-        body?.bytes,
-        { ...this.deps, device: this.device!.id, who: this.who! },
+    const method = `${String(asked.method).toUpperCase()} ${path}`
+    const cancel = new AbortController()
+    const slot = this.trust.reserveAssistant()
+    if (!slot) return this.busy(id)
+    let working = false
+    const done = () => {
+      this.live.delete(id)
+      slot.release()
+    }
+    const serve = async (body: Message | undefined) => {
+      if (method === "POST /confirm") {
+        return this.trust.confirm(device)
+          ? { status: 200, answer: { confirmed: true } }
+          : { status: 403, answer: { error: "This grant expired." } }
+      }
+      if (
+        !this.stands(device) &&
+        !(method === "GET /tools" && this.trust.pending(device.key) === device)
       )
+        return { status: 403, answer: { error: "This assistant is not connected." } }
+      return serveAssistant(device.level ?? "read", method, body?.bytes, {
+        ...this.deps,
+        device: device.id,
+        who: this.who!,
+        signal: stop.signal,
+        admitted: () => this.stands(device),
+        flightSignal: () => AbortSignal.any([this.trust.grantSignal(device.key), cancel.signal]),
+      })
+    }
     const run = async (body: Message | undefined) => {
+      working = true
+      if (!slot.start()) {
+        // Let a running request finish before returning a retryable error.
+        await Bun.sleep(150)
+        if (stop.signal.aborted) return done()
+        if (!slot.start()) {
+          working = false
+          return this.busy(id)
+        }
+      }
       const { status, answer } = await serve(body).catch(() => ({
         status: 500,
         answer: { error: "it failed" },
       }))
-      this.live.delete(id)
+      working = false
+      if (stop.signal.aborted) return done()
+      let json = JSON.stringify(answer)
+      if (Buffer.byteLength(json) > assistantMessageLimit)
+        json = JSON.stringify({
+          isError: true,
+          content: [
+            { type: "text", text: "The answer exceeds the 4 MiB limit. Ask for a smaller result." },
+          ],
+        })
+      const room = await slot.answer(Buffer.byteLength(json), stop.signal)
       if (stop.signal.aborted) return
-      mux.control({ t: "answer", id, status, headers: [["content-type", "application/json"]] })
-      mux.send(id, JSON.stringify(answer))
-      mux.finish(id)
+      if (!room) {
+        // Never invite a retry of a tool that may already have acted.
+        if (method === "GET /tools") return this.busy(id)
+        json = JSON.stringify({
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "The tool ran, but the machine is busy sending large answers. Check the result before repeating it.",
+            },
+          ],
+        })
+      }
+      mux.control({
+        t: "answer",
+        id,
+        status,
+        bytes: Buffer.byteLength(json),
+        headers: [["content-type", "application/json"]],
+      })
+      // Hold the slot while the receiver drains its window. Without this, a slow
+      // receiver can leave any number of large answers queued on the machine.
+      mux.send(id, json, () =>
+        queueMicrotask(() => {
+          if (stop.signal.aborted) return
+          done()
+          mux.finish(id)
+        }),
+      )
     }
     this.live.set(id, {
+      acceptPart: slot.acceptPart,
       message: (message) => {
-        if (asked.body === true) this.follow(run(message))
+        // A request has exactly one body. Ignore additional messages while its tool runs.
+        mux.drop(id)
+        this.follow(run(message))
       },
-      stop: () => stop.abort(),
+      stop: (explicit) => {
+        if (explicit) cancel.abort()
+        stop.abort()
+        // Non-cancellable work still counts until it actually returns.
+        if (!working) done()
+      },
     })
     if (asked.body === true) mux.hear(id)
     else this.follow(run(undefined))

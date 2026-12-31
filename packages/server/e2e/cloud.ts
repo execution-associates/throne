@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { as, base, begin, over } from "../../cloud/test/running.ts"
 import { isOpen, openInBrowser, press, sayToSite, shows } from "./link-browser.ts"
-import { installCli, installThrone, type System } from "./system.ts"
+import { chooseMenu, installCli, installThrone, type System } from "./system.ts"
 
 const whose = "account-ada-1"
 const times = { idle: 12 * 3_600_000, longest: 30 * 86_400_000 }
@@ -56,10 +56,13 @@ export async function run(s: System) {
         "x-test-person": "1",
         "sec-fetch-site": "same-origin",
       })
+      const accept = request.headers.get("accept")
+      if (accept) headers.set("accept", accept)
       const type = request.headers.get("content-type")
       if (type) headers.set("content-type", type)
       const got = await fetch(to, {
         method: request.method,
+        signal: request.signal,
         headers,
         ...(["GET", "HEAD"].includes(request.method) ? {} : { body: await request.arrayBuffer() }),
       })
@@ -103,8 +106,49 @@ export async function run(s: System) {
     }
     return undefined
   }
-  const { relay, page, site, mistakes, go, feedback } = await openInBrowser(s, more, () => frames)
-  await begin({ SITE: site, PAGES: "apart" })
+  // A new browser can add its own machine even with a cloud machine already on the account.
+  cloud.on = true
+  cloud.open = false
+  const { relay, page, site, mistakes, go, feedback } = await openInBrowser(
+    s,
+    more,
+    () => frames,
+    true,
+  )
+  cloud.open = true
+  const { vars, pages } = await import("../../cloud/test/outside.ts")
+  const { ownAccount } = await import("../../cloud/test/agent.ts")
+  const efforts = new Map<string, string | undefined>()
+  pages.set("ours.example.org/v1/chat/completions", async (request) => {
+    const body = (await request.json()) as {
+      model: string
+      reasoning_effort?: string
+      stream: boolean
+      messages: { role: string; content: string }[]
+    }
+    if (
+      !body.stream ||
+      body.model !== "model-large" ||
+      request.headers.get("authorization") !== `Bearer ${vars.MODEL_KEY}`
+    )
+      return new Response(null, { status: 400 })
+    const prompt = body.messages.findLast((message) => message.role === "user")?.content ?? ""
+    efforts.set(prompt, body.reasoning_effort)
+    const content =
+      prompt === "Check the tide"
+        ? "The tide is in."
+        : prompt === "Check again"
+          ? "The tide is out."
+          : "Hello."
+    const data = (chunk: object) => `data: ${JSON.stringify(chunk)}\n\n`
+    return new Response(
+      data({ choices: [{ delta: { content }, finish_reason: "stop" }] }) +
+        data({ choices: [], usage: { prompt_tokens: 60, completion_tokens: 5 } }) +
+        "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } },
+    )
+  })
+  await begin({ ...vars, MODEL_API: "chat-completions", SITE: site, PAGES: "apart" })
   frames = base.replace("127.0.0.1", "localhost")
   const ada = as(whose)
   const text = () => page.evaluate(() => document.body.innerText)
@@ -120,7 +164,6 @@ export async function run(s: System) {
     ) as { ask_id: string }
 
     // Somebody who has one begins with it, and their own machine is beside it, with no tap.
-    cloud.on = true
     await page.evaluate(() => sessionStorage.clear())
     await page.goto(`${site}/open/`)
     await isOpen(page)
@@ -186,6 +229,88 @@ export async function run(s: System) {
     forged = undefined
     await page.reload()
     await isOpen(page)
+
+    // The included models need no setup. A default, a launch override and a change for the
+    // next turn are distinct choices. Check the calls that reach the model as well as the page.
+    const person = as(whose, true)
+    await go("#/settings/models/providers")
+    await shows(page, "Comes with Throne")
+    await shows(page, "Thinking effort · No thinking · Low · High · Max")
+    assert.ok((await text()).includes("Large"))
+    assert.equal(await page.$(".providers .providers-table"), null)
+    // A saved model outlives the account. Settings, the creator and the job starter use the first available one.
+    assert.equal((await ownAccount(person, "sk-example-key-for-this-test")).status, 200)
+    assert.equal(
+      (await person.ask("POST", "/api/agents/defaults", { claudeModel: "mine/big" })).status,
+      200,
+    )
+    assert.equal((await ownAccount(person)).status, 200)
+    await go("#/settings/agents/new")
+    await shows(page, "Your saved model mine/big is unavailable. New agents use Large.")
+    const effort = 'select[aria-label="Thinking effort"]'
+    const defaults = `.new-agent-view ${effort}`
+    await page.waitForSelector(defaults, { visible: true })
+    assert.deepEqual(
+      await page.$$eval(`${defaults} option`, (all) => all.map((one) => one.textContent)),
+      ["Model default", "No thinking", "Low", "High", "Max"],
+    )
+    await page.select(defaults, "low")
+    await s.until(
+      async () => (await person.ask("GET", "/api/agents/defaults")).body.claudeEffort === "low",
+      "the new agent default to be saved",
+    )
+    await chooseMenu(page, ".rail .new-menu", "New agent on Cloud")
+    await (await page.waitForSelector(".creator-disclosure", { visible: true }))!.click()
+    await page.waitForFunction(
+      (selector) => document.querySelector<HTMLSelectElement>(selector)?.value === "low",
+      {},
+      `.creator ${effort}`,
+    )
+    await page.select(`.creator ${effort}`, "max")
+    await page.type(".creator .creator-prompt", "Check the tide")
+    await page.click('form[aria-label="New agent"] button[type=submit]:not([disabled])')
+    await shows(page, "The tide is in.", 30_000)
+    assert.equal(efforts.get("Check the tide"), "max")
+    await page.waitForSelector("select.chat-effort", { visible: true })
+    await page.select("select.chat-effort", "off")
+    const saved = async (value: string) => {
+      const { body } = await person.ask("GET", "/api/fleet")
+      return body.terminals.some(
+        (one: { labels: Record<string, string> }) =>
+          one.labels["throne.kind"] === "agent" && (one.labels["throne.effort"] ?? "") === value,
+      )
+    }
+    await s.until(() => saved("off"), "the agent to turn thinking off")
+    await page.type(".chat-compose textarea.compose-field", "Check again")
+    await page.keyboard.press("Enter")
+    await shows(page, "The tide is out.", 30_000)
+    assert.equal(efforts.get("Check again"), "off")
+    await page.select("select.chat-effort", "")
+    await s.until(() => saved(""), "the agent to use the model default")
+
+    assert.equal((await ada.tool("create_bot", { name: "lookout" })).isError, false)
+    await go("#/bot/lookout/setup")
+    const bot = `.bot-settings ${effort}`
+    await page.waitForSelector(bot, { visible: true })
+    await page.select(bot, "high")
+    await press(page, "Save")
+    await s.until(async () => {
+      const { body } = await person.ask("GET", "/api/bots")
+      return body.bots
+        .find((one: { name: string }) => one.name === "lookout")
+        ?.args.includes("high")
+    }, "the bot to keep its effort")
+    await go("#/jobs/new/agent")
+    const job = `.job-new ${effort}`
+    await page.waitForSelector(job, { visible: true })
+    await page.select(job, "off")
+    await shows(page, 'effort: "off"')
+    await press(page, "Make the job")
+    await s.until(async () => {
+      const { body } = await person.ask("GET", "/api/jobs/start-an-agent")
+      return body.job?.spec.code.includes('effort: "off"')
+    }, "the job to keep its agent's effort")
+    await page.waitForFunction(() => location.hash.includes("/jobs/start-an-agent/code"))
 
     // A page made there runs where nothing of the site is, keeps what it saves, and is heard.
     const html = `<!doctype html><button>Set sail</button><p></p><script>

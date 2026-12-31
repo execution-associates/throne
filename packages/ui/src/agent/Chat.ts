@@ -54,6 +54,7 @@ import {
 import { loadHarnesses, loadOmpModels } from "../client.ts"
 import { AgentCard, AskCard } from "../now/Cards.ts"
 import { OwnChromeChatLine } from "../now/OwnChromeLine.ts"
+import { CloudEffort } from "./CloudEffort.ts"
 import { PromptSlots } from "./ModPanes.ts"
 import { ModelPicker } from "../ui/ModelPicker.ts"
 import {
@@ -2392,7 +2393,16 @@ export const ChatView = (
             ),
           (terminal.program === "claude" && !terminal.labels["throne.sdk"]) || isOmpAgent(terminal)
             ? SessionBar(h, model, terminal, id)
-            : false,
+            : inCloud(model) && terminal.labels["throne.sdk"] && !terminal.labels["throne.bot"]
+              ? CloudEffort(h, {
+                  key: `effort:${terminal.address}:${terminal.labels["throne.model"]}`,
+                  props: {
+                    agent: terminal.address,
+                    model: terminal.labels["throne.model"] ?? "",
+                    effort: terminal.labels["throne.effort"] ?? "",
+                  },
+                })
+              : false,
         ),
     )
 }

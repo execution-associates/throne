@@ -8,6 +8,7 @@ Throne's agents can open, read and use web pages in the person's own Chrome, on 
 
 ## Why it asks for each permission
 
+- **sidePanel** shows the chat for the agent using this tab. Chrome adds no installation warning for this permission. Existing users keep their site choices.
 - **scripting**: reads the page in a tab of the group Throne, presses and types there, and draws the frame that says who is at it.
 - **tabGroups**: puts the tabs of agents into a group named Throne, and tells which tabs are in it. No other tab is used.
 - **activeTab**: when the person presses "Give this tab" in the extension's window, it can name the site of the tab in front.
@@ -22,6 +23,8 @@ It runs no code that isn't in the package.
 > **What the extension handles.** When you ask an agent of Throne's to use a site that you allowed, the extension reads the text of the page, and the names and contents of its fields and buttons, as you see them when you are signed in. What stands in fields for passwords, codes and card numbers is left out, as far as they can be told from others.
 >
 > **Where it goes.** What was read goes to Throne, to the account that you connected, and becomes part of that agent's conversation. **To answer you, Throne sends that conversation to an AI model, which may be run by another company.** The conversation is kept in your account until you delete it.
+>
+> **Chat beside a page.** The side panel shows the active tab’s agent and sends your messages and answers through your signed-in Throne tab. The extension saves no conversation or sign-in credentials.
 >
 > **What stays in your browser.** The list of your sites and the list of what agents did there are kept in this browser alone. "Disconnect this account" deletes both.
 >

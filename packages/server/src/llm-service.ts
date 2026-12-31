@@ -73,6 +73,19 @@ export const untilTables = async (ready: () => Promise<boolean>, everyMs = 250):
   while (!(await ready())) await Bun.sleep(everyMs)
 }
 
+/** Keep the mask socket and database available to requests already streaming. */
+export function drainLlmOnTerm(server: Bun.Server<undefined>, timeoutMs = 30_000) {
+  let draining = false
+  process.on("SIGTERM", () => {
+    if (draining) return
+    draining = true
+    setTimeout(() => process.exit(0), timeoutMs)
+    // Idle keep-alive sockets have no reply to finish.
+    server.closeIdleConnections()
+    void server.stop(false).then(() => process.exit(0))
+  })
+}
+
 export async function runLlm(): Promise<void> {
   // A reader beside the throne that owns the database, as a dev server is.
   const store = await openStore({ owner: false }).catch((error: unknown) => {
@@ -99,7 +112,7 @@ export async function runLlm(): Promise<void> {
   serveMasks(llmSocket(), book)
   const health = llmHealth()
   const port = Number(process.env.THRONE_LLM_PORT ?? defaultLlmPort)
-  Bun.serve({
+  const server = Bun.serve({
     hostname: "127.0.0.1",
     port,
     // A reply may stream for as long as a model takes; the gateway pings it.
@@ -115,6 +128,7 @@ export async function runLlm(): Promise<void> {
       return new Response("not found", { status: 404 })
     },
   })
+  drainLlmOnTerm(server)
   console.log(`throne llm: the model gateway on ${llmServiceUrl()}/llm`)
   // The listener keeps the process alive; main.ts goes no further.
   await new Promise(() => {})
