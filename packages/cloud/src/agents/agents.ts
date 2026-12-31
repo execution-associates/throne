@@ -23,6 +23,7 @@ import {
 } from "../../../server/src/decisions/model.ts"
 import { asksModel, type Decision, NotNow } from "../../../server/src/decisions/rules.ts"
 import { judge } from "./decisions.ts"
+import { FleetWatch } from "./pages.ts"
 import { isBusy } from "./line.ts"
 import { Accounts, wayOn } from "./own.ts"
 import { inOurWords } from "./named.ts"
@@ -1089,12 +1090,14 @@ export class Agents {
   }
 
   private news = Date.now()
-  /** Whether any page is open: not known as the machine wakes, so it tells once and hears. */
-  private watched = true
+  private readonly watch = new FleetWatch()
   private telling: ReturnType<typeof setTimeout> | undefined
   /** The fleet as the page's stream has it. Whoever asks is a page that opened, and hears what follows. */
   fleet(): string {
-    this.watched = true
+    this.watch.opened()
+    return this.frame()
+  }
+  private frame(): string {
     return `data: ${JSON.stringify({ ...this.core.fleet(), news: this.news })}\n\n`
   }
   /** Something a page may show has changed. */
@@ -1106,7 +1109,7 @@ export class Agents {
       this.deps.hold(
         (async () => {
           await this.prompt()
-          if (this.watched) this.watched = (await this.deps.net.tell("fleet", this.fleet())) > 0
+          await this.watch.tell(() => this.deps.net.tell("fleet", this.frame()))
         })().catch((error: unknown) => console.error("the pages were not told:", String(error))),
       )
     }, 50)
