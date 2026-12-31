@@ -79,7 +79,13 @@ const PageFrame = Mount.makeStream(
         node.append(...(linked() ? [missing] : [frame, missing]))
         let url = "",
           activeSecret = ""
-        let attach: (secret: string) => void
+        let attach: (secret: string, ready: () => void) => void
+        missing.setAttribute("role", "status")
+        const retrying = () => {
+          frame.hidden = true
+          missing.hidden = false
+          missing.textContent = "The page didn’t load. Trying again…"
+        }
         let still: HTMLElement | undefined
         const documentAt = async (src: string) => {
           const answer = await fetch(src)
@@ -117,8 +123,11 @@ const PageFrame = Mount.makeStream(
           still = picture
           node.append(picture)
         }
-        // The version on show; null until the frame has loaded once.
+        // Browsers fire load even for an error document. Only the injected bridge can
+        // confirm that the file arrived. Reuse the version poll to retry with backoff.
         let shown: string | null = null
+        let retryAt = Infinity
+        let delay = 5000
         const check = () => {
           if (!url || missing.closest(".pane-page.hidden")) return
           const mount = attach
@@ -144,10 +153,6 @@ const PageFrame = Mount.makeStream(
                 return
               }
               if (cloud && !frame.isConnected) node.prepend(frame)
-              if (!still) {
-                frame.hidden = false
-                missing.hidden = true
-              }
               const src = pageSrc(apart ?? pageDocument(url, answer.headers), version)
               const secret = answer.headers.get("throne-page-bridge")
               if (!secret) {
@@ -155,21 +160,47 @@ const PageFrame = Mount.makeStream(
                 missing.hidden = false
                 missing.textContent =
                   "The Page bridge is unavailable. Reload throne after the server updates."
+                shown = null
                 return
               }
-              if (src === shown && activeSecret === secret) return
+              if (src === shown && activeSecret === secret) {
+                if (Date.now() < retryAt) return
+                retrying()
+                delay = Math.min(delay * 2, 30000)
+              } else {
+                delay = 5000
+                if (!still) {
+                  frame.hidden = false
+                  missing.hidden = true
+                }
+              }
               activeSecret = secret
               shown = src
+              retryAt = Infinity
+              const connect = () => {
+                retryAt = Date.now() + delay
+                mount(secret, () => {
+                  if (shown !== src || activeSecret !== secret) return
+                  retryAt = Infinity
+                  frame.hidden = false
+                  missing.hidden = true
+                })
+              }
               if (carried() && !cloud)
-                void place(src, url, () => mount(secret)).catch(() => {
-                  if (shown === src) shown = null
+                void place(src, url, connect).catch(() => {
+                  if (shown !== src || !missing.isConnected) return
+                  retrying()
+                  retryAt = Date.now() + delay
                 })
               else {
-                mount(secret)
+                connect()
                 frame.src = src
               }
             })
-            .catch(() => undefined)
+            .catch(() => {
+              if (mount === attach && missing.isConnected && (!shown || Date.now() >= retryAt))
+                retrying()
+            })
         }
         yield* Effect.acquireRelease(
           Effect.sync(() => setInterval(check, carried() ? CLAUDE_POLL_MS : POLL_MS)),
@@ -179,7 +210,7 @@ const PageFrame = Mount.makeStream(
         yield* Effect.addFinalizer(() => Effect.sync(() => stop?.()))
         yield* Stream.runForEach(changes, (args) =>
           Effect.sync(() => {
-            attach = (secret: string) => {
+            attach = (secret, ready) => {
               stop?.()
               stop = listenToPage(
                 frame,
@@ -196,6 +227,7 @@ const PageFrame = Mount.makeStream(
                   ),
                 (input) => Queue.offerUnsafe(queue, AppMessage.RequestedPageState(input)),
                 ownerViewer(),
+                ready,
               )
             }
             if (url !== args.url) shown = null

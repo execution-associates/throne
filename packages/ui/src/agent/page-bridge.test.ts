@@ -18,12 +18,14 @@ it("only the mounted frame can announce readiness and emit small JSON events", (
   const source = { postMessage: post } as unknown as Window
   Object.defineProperty(frame, "contentWindow", { value: source })
   const emit = vi.fn()
+  const ready = vi.fn()
   const stop = listenToPage(
     frame,
     { page: "agent", id: "abc", title: "Report", secret: "good", url: "/api/pages/agent/abc" },
     emit,
     undefined,
     { role: "owner", name: "person@example.org" },
+    ready,
   )
   const send = (data: unknown, from: Window = source) =>
     window.dispatchEvent(new MessageEvent("message", { source: from, data }))
@@ -35,7 +37,10 @@ it("only the mounted frame can announce readiness and emit small JSON events", (
     send({ throne: 1, type: "ready", port })
     send({ throne: 1, type: "ready", secret: "bad", port })
     expect(post).not.toHaveBeenCalled()
+    send({ throne: 1, type: "ready", secret: "good" })
+    expect(ready).not.toHaveBeenCalled()
     send({ throne: 1, type: "ready", secret: "good", port })
+    expect(ready).toHaveBeenCalledTimes(1)
     expect(post).toHaveBeenCalledWith({
       secret: "good",
       throne: 1,
