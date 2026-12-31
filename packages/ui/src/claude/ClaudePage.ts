@@ -4,7 +4,7 @@ import { Effect, Schema, Stream } from "effect"
 import { sends } from "../domain/sendKey.ts"
 import { pageClass, Problem } from "../jobs/parts.ts"
 import { claudeRoute, href } from "../routes.ts"
-import { Bar } from "../ui.ts"
+import { HeaderBar } from "../ui/HeaderBar.ts"
 import { Button } from "../ui/Button.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Prose } from "../ui/Prose.ts"
@@ -593,8 +593,18 @@ export const ClaudePage = Html.component({
     const beside = open?.kind === "duet" ? "Tasks" : "Threads"
     const waiting = (model.items ?? []).filter((one) => one.state === "waiting").length
     return h.div.class(pageClass, "claude-page h-full").children(
-      Bar(h, {
-        title: chat === "" ? "Claude" : (open?.name ?? "Claude"),
+      HeaderBar(h, {
+        // The chat's own mark before its name.
+        title:
+          open === undefined
+            ? "Claude"
+            : h.span
+                .class("claude-title flex min-w-0 items-center gap-2")
+                .children(
+                  chatMark(h, open),
+                  h.span.class("truncate-1 min-w-0").children(open.name),
+                ),
+        titleText: open?.name ?? "Claude",
         back:
           narrow && thread !== ""
             ? { href: href(claudeRoute(chat)), label: open?.name ?? "the chat" }

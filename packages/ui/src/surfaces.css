@@ -468,3 +468,9 @@
   color: color-mix(in oklab, oklch(0.55 0.15 150) 45%, var(--text));
   font-weight: 600;
 }
+/* In a chat's header its mark is the size of the title. */
+.claude-title .claude-mark svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.7;
+}
