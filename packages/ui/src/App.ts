@@ -382,6 +382,7 @@ import { ConnectionsView } from "./connections/Connections.ts"
 import { watchApps } from "./connections/watch.ts"
 import {
   chatPin,
+  groupPin,
   libraryPinRoute,
   pinnedRows,
   UnpinLibrary,
@@ -1179,6 +1180,11 @@ const menuItemsOf = (
     return {
       label: id,
       items: [
+        model.claudeGroups.some(
+          (group) => group.name === id && model.pins.includes(groupPin(group.id)),
+        )
+          ? { id: "unpin", label: "Unpin", danger: false }
+          : { id: "pin", label: "Pin", danger: false },
         { id: "rename", label: "Rename…", danger: false },
         { id: "dissolve", label: "Ungroup its channels", danger: false },
       ],
@@ -3084,6 +3090,12 @@ export const App = Html.component({
           return groupChats({ ...model, menu: null }, [id], "")
         if (kind === "chat" && message.id === "newgroup")
           return $.set({ ...model, menu: null, renaming: { id: `chatgroup-new:${id}`, draft: "" } })
+        if (kind === "chatgroup" && (message.id === "pin" || message.id === "unpin")) {
+          const group = model.claudeGroups.find((one) => one.name === id)
+          return group === undefined
+            ? $.set({ ...model, menu: null })
+            : pin(groupPin(group.id), message.id === "pin")
+        }
         if (kind === "chatgroup")
           return message.id === "rename"
             ? $.set({ ...model, menu: null, renaming: { id: `chatgroup:${id}`, draft: id } })
@@ -5510,7 +5522,7 @@ export const App = Html.component({
                     height: rect.value.height,
                   })
                 : Component.noop
-            return key.startsWith("section:")
+            return key.startsWith("section:") || key.startsWith("chat:group_")
               ? HtmlCommand.measure(sectionHeadRef.at(key), measured)
               : HtmlCommand.measure(pinLink.at(key), measured)
           }),

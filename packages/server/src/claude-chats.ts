@@ -703,7 +703,9 @@ export async function claudeChatRoute(
       return json({ saved: true })
     }
     if (root === "pin") {
-      await pin(`chat:${channelId(chat)}`, body?.pinned === true)
+      // A chat, or one of its groups.
+      const of = /^group_[0-9a-f-]{36}$/.test(chat) ? chat : channelId(chat)
+      await pin(`chat:${of}`, body?.pinned === true)
       return json({ pinned: body?.pinned === true })
     }
     await chats.send(chat, text(body?.text), root, text(body?.id))

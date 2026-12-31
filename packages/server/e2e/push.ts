@@ -642,6 +642,11 @@ async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
   assert.equal((await change("/chan_doors/group", { group: "Commercial" })).status, 200)
   const [made] = await groups()
   assert.deepEqual([made?.name, made?.channels], ["Commercial", ["chan_doors"]])
+  // The group itself pins to the sidebar, as a chat does.
+  assert.equal((await change(`/group_${made!.id}/pin`, { pinned: true })).status, 200)
+  assert.ok(
+    (await s.tool<{ pins: string[] }>("list_pins", {})).pins.includes(`chat:group_${made!.id}`),
+  )
   assert.equal((await change("/groups", { id: made!.id, name: "" })).status, 200)
   assert.deepEqual(await groups(), [])
   // Neither an agent's terminal nor a tool speaks as the person.

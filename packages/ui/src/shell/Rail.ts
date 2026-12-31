@@ -69,6 +69,7 @@ import { hasConnections } from "../settings/rows.ts"
 import { type LibraryPin, libraryPinKey } from "../docs/client.ts"
 import {
   chatPin,
+  groupPin,
   libraryPinHere,
   libraryPinRoute,
   pinnedRows,
@@ -721,13 +722,18 @@ export const PinnedRows = (h: Html.H<AppMessage>, model: AppModel, place: Place)
     h,
     { hook: "rows", label: "Pinned" },
     ...items.flatMap((one) =>
-      one.kind === "chat"
-        ? ChatRow(h, model, one.chat, place, pinOf(one.key))
-        : one.kind === "library"
-          ? LibraryPinRow(h, model, one.pin, place, pinOf(one.key))
-          : one.kind === "bot"
-            ? BotRow(h, model, one.bot, place, "rail", pinOf(one.key))
-            : AgentRow(h, model, one.terminal, place, "rail", true, pinOf(one.key)),
+      one.kind === "chatgroup"
+        ? ChatGroup(h, model, one.group.name, one.chats, place, {
+            ...pinOf(one.key),
+            key: one.key,
+          })
+        : one.kind === "chat"
+          ? ChatRow(h, model, one.chat, place, pinOf(one.key))
+          : one.kind === "library"
+            ? LibraryPinRow(h, model, one.pin, place, pinOf(one.key))
+            : one.kind === "bot"
+              ? BotRow(h, model, one.bot, place, "rail", pinOf(one.key))
+              : AgentRow(h, model, one.terminal, place, "rail", true, pinOf(one.key)),
     ),
   ).on("pointermove", ({ y }) => (drag !== null ? AppMessage.MovedPinDrag({ y }) : undefined))
 }
@@ -1200,6 +1206,8 @@ const ClaudeGroup = (
       kind === "duet" &&
       h.div.class("flex flex-col").children(
         ...model.claudeGroups.flatMap((group) => {
+          // Pinned, it has gone up there.
+          if (model.pins.includes(groupPin(group.id))) return []
           const of = live.filter((one) => group.channels.includes(one.id))
           return of.length === 0 ? [] : [ChatGroup(h, model, group.name, of, place)]
         }),
@@ -1222,35 +1230,44 @@ const ChatGroup = (
   name: string,
   chats: ReadonlyArray<Chat>,
   place: Place,
+  /** In Pinned: how it moves there. */
+  pin?: PinRow & { readonly key: string },
 ) => {
   const section = `chatgroup:${name}`
   const open = model.folded[section] !== true
+  const head = h.button
+    .class(
+      "claude-chatgroup flex min-h-row min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-control text-13 text-ink hover:bg-hover",
+      pin === undefined ? "mx-row pl-8" : "mr-row px-2",
+    )
+    .attr("type", "button")
+    .attr("aria-expanded", open ? "true" : "false")
+    .on("click", AppMessage.ToggledRailSection({ section }))
+    .on("contextmenu", ({ x, y }) => AppMessage.OpenedMenu({ target: section, x, y }), {
+      preventDefault: true,
+    })
+    .children(
+      h.span
+        .class("grid place-items-center text-muted")
+        .children(Icon(h, "folder", { small: true })),
+      h.span.class("min-w-0 truncate-1").children(name),
+      h.span
+        .class("grid flex-none place-items-center transition-transform", open && "rotate-90")
+        .attr("aria-hidden", "true")
+        .children(Icon(h, "chevron", { small: true })),
+      // Closed, it still says something inside is unread.
+      !open && chats.some((one) => one.unread) && unreadDot(h),
+    )
   return h.div
     .key(section)
     .class("flex flex-col")
     .children(
-      h.button
-        .class(
-          "claude-chatgroup mx-row flex min-h-row cursor-pointer items-center gap-1 rounded-control pl-8 text-13 text-ink hover:bg-hover",
-        )
-        .attr("type", "button")
-        .attr("aria-expanded", open ? "true" : "false")
-        .on("click", AppMessage.ToggledRailSection({ section }))
-        .on("contextmenu", ({ x, y }) => AppMessage.OpenedMenu({ target: section, x, y }), {
-          preventDefault: true,
-        })
-        .children(
-          h.span
-            .class("grid place-items-center text-muted")
-            .children(Icon(h, "folder", { small: true })),
-          h.span.class("min-w-0 truncate-1").children(name),
-          h.span
-            .class("grid flex-none place-items-center transition-transform", open && "rotate-90")
-            .attr("aria-hidden", "true")
-            .children(Icon(h, "chevron", { small: true })),
-          // Closed, it still says something inside is unread.
-          !open && chats.some((one) => one.unread) && unreadDot(h),
-        ),
+      pin === undefined
+        ? head
+        : h.div
+            .ref(sectionHeadRef.at(pin.key))
+            .class("group/row flex items-center", pin.movable.lifted === true && "opacity-50")
+            .children(pin.grip, head.on("pointerdown", pin.press)),
       open &&
         h.div.class("claude-grouped flex flex-col pl-4").children(ChatRows(h, model, chats, place)),
     )
@@ -1496,6 +1513,18 @@ export const StripPin = (
   where: "rail" | "now" = "rail",
 ) => {
   if (one.kind === "library") return StripLibraryPin(h, model, one.pin, place, where)
+  if (one.kind === "chatgroup") {
+    const first = one.chats[0]
+    return h.a
+      .key(one.key)
+      .class(
+        "strip-pin relative grid size-8 flex-none place-items-center rounded-control text-muted no-underline hover:bg-hover",
+      )
+      .attr("href", href(claudeRoute(first?.id)))
+      .attr("title", one.group.name)
+      .attr("aria-label", one.group.name)
+      .children(Icon(h, "folder"))
+  }
   if (one.kind === "chat") {
     const name = isClaude(one.chat) ? "Claude Duet" : one.chat.name
     const here = place.kind === "claude" && place.chat === one.chat.id

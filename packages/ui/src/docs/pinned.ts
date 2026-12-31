@@ -1,6 +1,6 @@
 // What is pinned in the Library, for the sidebar's Pinned: the docs and pages of every machine, in
 // the order they were pinned, as the Library lists them. The Library's pin is the only one there is.
-import type { Chat } from "../claude/client.ts"
+import type { Chat, Group } from "../claude/client.ts"
 import { Command, Subscription } from "effect/ui"
 import { Effect, Stream } from "effect"
 import { type Pinned, pinnedOf } from "../domain/fleet.ts"
@@ -26,6 +26,13 @@ export type PinnedRow =
   | Pinned
   | { readonly key: string; readonly kind: "library"; readonly pin: LibraryPin }
   | { readonly key: string; readonly kind: "chat"; readonly chat: Chat }
+  /** A group of Duet channels, with those of it that are not pinned by themselves. */
+  | {
+      readonly key: string
+      readonly kind: "chatgroup"
+      readonly group: Group
+      readonly chats: ReadonlyArray<Chat>
+    }
 
 /** All of them, in the person's one order. */
 export const pinnedRows = ({
@@ -33,7 +40,11 @@ export const pinnedRows = ({
   pins,
   libraryPins,
   claudeChats,
-}: Pick<AppModel, "world" | "pins" | "libraryPins" | "claudeChats">): ReadonlyArray<PinnedRow> => {
+  claudeGroups,
+}: Pick<
+  AppModel,
+  "world" | "pins" | "libraryPins" | "claudeChats" | "claudeGroups"
+>): ReadonlyArray<PinnedRow> => {
   const work = new Map(pinnedOf(world, pins).map((one) => [one.key, one]))
   const library = new Map(libraryPins.map((pin) => [libraryPinKey(pin), pin]))
   return withLibrary(pins, libraryPins).flatMap((key): ReadonlyArray<PinnedRow> => {
@@ -41,6 +52,14 @@ export const pinnedRows = ({
     if (pin) return [{ key, kind: "library", pin }]
     const chat = claudeChats.find((one) => chatPin(one.id) === key)
     if (chat) return [{ key, kind: "chat", chat }]
+    const group = claudeGroups.find((one) => groupPin(one.id) === key)
+    if (group) {
+      const of = claudeChats.filter(
+        (one) =>
+          group.channels.includes(one.id) && !one.archived && !pins.includes(chatPin(one.id)),
+      )
+      return [{ key, kind: "chatgroup", group, chats: of }]
+    }
     const one = work.get(key)
     return one ? [one] : []
   })
@@ -48,6 +67,9 @@ export const pinnedRows = ({
 
 /** A chat's pin key. */
 export const chatPin = (id: string): string => `chat:${id}`
+
+/** A group of channels' pin key. */
+export const groupPin = (id: string): string => `chat:group_${id}`
 
 export const libraryPinRoute = ({ page, id }: LibraryPin): AppRoute =>
   page === undefined ? docRoute(id) : libraryPageRoute(page, id)
