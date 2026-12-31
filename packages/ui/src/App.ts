@@ -92,6 +92,8 @@ import {
   LoadMeeting,
   InterruptTerminal,
   QueueToTerminal,
+  AwaitSaid,
+  SendSaid,
   SendToTerminal,
   UnqueueFromTerminal,
   MarkSeen,
@@ -289,8 +291,11 @@ import {
   botViewKey,
   botViewOf,
   chatOnly,
+  viewKey,
+  voiceOf,
   chatPrograms,
 } from "./model.ts"
+import { joined } from "./terminal/talk.ts"
 import {
   emptyLive,
   foldSdkEvents,
@@ -651,7 +656,7 @@ const peekShown = (h: Html.H<AppMessage>, model: AppModel): PeekViewOptions | un
     return {
       title: name,
       href: AppRoute.print(botRoute(name, view)),
-      ...(terminal === undefined || chatOnly(model)
+      ...(terminal === undefined || chatOnly()
         ? {}
         : {
             views: {
@@ -674,7 +679,7 @@ const peekShown = (h: Html.H<AppMessage>, model: AppModel): PeekViewOptions | un
     ...(page === undefined
       ? {}
       : { press: AppMessage.OpenedChild({ id: idOf(page), address: terminal.address }) }),
-    ...(hasClaudeSession(terminal) && !chatOnly(model)
+    ...(hasClaudeSession(terminal) && !chatOnly()
       ? {
           views: {
             on: viewOf(model, terminal),
@@ -1482,6 +1487,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   uiStateRead: false,
   remote: {},
   sdkLive: {},
+  chatVoice: null,
   pictureRev: {},
   tip: null,
   inbox: false,
@@ -1977,15 +1983,15 @@ export const App = Html.component({
     }
 
     // An agent's Chat or Terminal, shown at once and kept by throne for every reload and device.
-    // A phone keeps no pick: it never shows an agent's terminal, so its Chat would
-    // overwrite the desktop's Terminal.
     const saveView = (base: AppModel, id: string, view: "chat" | "terminal") => {
+      const key = viewKey(base, id)
       const saved = $.set({
         ...base,
-        agentView: { ...base.agentView, [id]: view },
-        agentViewSaving: { ...base.agentViewSaving, [id]: true },
-      }).run(SaveAgentView.make({ id, view }))
-      return view === "chat"
+        agentView: { ...base.agentView, [key]: view },
+        agentViewSaving: { ...base.agentViewSaving, [key]: true },
+      }).run(SaveAgentView.make({ id: key, view }))
+      // On a phone the composer would bring up the keyboard over what was asked for.
+      return view === "chat" && !base.narrow
         ? saved.run(FocusLanding.make({ key: id, pane: null, composer: true }))
         : saved
     }
@@ -2007,9 +2013,13 @@ export const App = Html.component({
       // Read at each new @, so a model or a machine just added is there; what was read shows meanwhile.
       return was ? set : set.run(LoadMentionModels.make({ source })).run(LoadMachines.make())
     }
+    /** Sent, with its last words still to come: they are at the prompt, and go from there. */
+    const speaking = (id: string) =>
+      model.chatVoice?.id === id && model.chatVoice.busy && model.chatVoice.sending
     const keepView = (id: string, view: "chat" | "terminal") => {
-      if (chatOnly(model) || model.draftTransfers[id] === "pending") return $.set(model)
-      if (model.chatSending[id]) return saveView(model, id, view)
+      if (chatOnly() || model.draftTransfers[id] === "pending") return $.set(model)
+      // A phone's terminal has a field of its own under it, with the chat's own draft in it.
+      if (model.narrow || model.chatSending[id] || speaking(id)) return saveView(model, id, view)
       const terminal = agentById(world, id)
       const original = toSent(draftOf(model, `chat:${id}`), mentionsOf(model, `chat:${id}`))
       if (
@@ -2038,6 +2048,25 @@ export const App = Html.component({
           action: view === "chat" ? "read" : "write",
         }),
       )
+    }
+    /** A phone's Chat has what is at its terminal's prompt, as what was said there. */
+    const withPrompt = (base: AppModel, terminal: Terminal | undefined) => {
+      const id = terminal && idOf(terminal)
+      if (
+        !terminal ||
+        !id ||
+        !terminal.live ||
+        terminal.status?.state === "blocked" ||
+        voiceOf(terminal) === null ||
+        base.draftTransfers[id] === "pending" ||
+        base.chatSending[id] ||
+        speaking(id)
+      )
+        return undefined
+      return {
+        model: { ...base, draftTransfers: { ...base.draftTransfers, [id]: "pending" as const } },
+        read: ExchangeDraft.make({ id, terminal: terminal.address, original: "", action: "read" }),
+      }
     }
     /** `midTurn`: the header's Archive, which interrupts a working agent's turn first. */
     const park = (ids: ReadonlyArray<string>, midTurn = false) => {
@@ -2574,9 +2603,9 @@ export const App = Html.component({
         if (
           route._tag === "BotTab" &&
           (route.params.tab === "chat" || route.params.tab === "terminal") &&
-          !chatOnly(model)
+          !chatOnly()
         ) {
-          const id = botViewKey(route.params.name)
+          const id = viewKey(model, botViewKey(route.params.name))
           const view = route.params.tab === "terminal" ? "terminal" : "chat"
           if ((model.agentView[id] ?? "chat") !== view) {
             return read(
@@ -3247,16 +3276,17 @@ export const App = Html.component({
           chatPrograms.has(before.program ?? "") &&
           !chatPrograms.has(onScreen.program ?? "") &&
           viewOf(settled, onScreen) === "chat" &&
-          !chatOnly(settled)
+          !chatOnly()
+        const leftKey = left ? viewKey(settled, idOf(onScreen)) : ""
         const viewed = left
           ? {
               ...settled,
-              agentView: { ...settled.agentView, [idOf(onScreen)]: "terminal" as const },
-              agentViewSaving: { ...settled.agentViewSaving, [idOf(onScreen)]: true },
+              agentView: { ...settled.agentView, [leftKey]: "terminal" as const },
+              agentViewSaving: { ...settled.agentViewSaving, [leftKey]: true },
             }
           : settled
         const set = left
-          ? $.set(viewed).run(SaveAgentView.make({ id: idOf(onScreen), view: "terminal" }))
+          ? $.set(viewed).run(SaveAgentView.make({ id: leftKey, view: "terminal" }))
           : $.set(viewed)
         const step = arrived ? set.run(go(agentRoute(idOf(arrived)))) : set
         const archived = world.fleetLoaded && world.connected ? undefined : archivedOnScreen(viewed)
@@ -4321,6 +4351,47 @@ export const App = Html.component({
           ? shown.run(savePane(page, kept))
           : shown.run(NoteLibrary.make().pipe(Command.asNoop))
       }
+      case "ChangedChatVoice": {
+        const { id, on, busy, status, words } = message
+        // Another Chat opened over this one, which goes on.
+        if (message.fresh === true && model.chatVoice !== null && model.chatVoice.id !== id)
+          return model
+        const was = model.chatVoice?.id === id && message.fresh !== true ? model.chatVoice : null
+        const sending = was?.sending === true
+        const next = $.set({
+          ...model,
+          chatVoice:
+            busy || status !== ""
+              ? { id, on, busy, status, words, sending: sending && busy }
+              : null,
+        })
+        return sending && !busy && message.failed !== true ? next.run(SendSaid.make({ id })) : next
+      }
+      case "HeardChatVoice": {
+        const { id, text } = message
+        const key = `chat:${id}`
+        const was = model.chatVoice?.id === id ? model.chatVoice : null
+        const next = $.set({
+          ...model,
+          drafts: { ...model.drafts, [key]: joined(draftOf(model, key), text) },
+          chatVoice: was
+            ? { ...was, words: "", sending: false, busy: was.busy && !was.sending }
+            : model.chatVoice,
+        })
+        return was?.sending === true || message.send === true
+          ? next.run(SendSaid.make({ id }))
+          : next
+      }
+      case "LostChatVoice":
+        return $.set(
+          notice(
+            {
+              ...model,
+              chatVoice: model.chatVoice?.id === message.id ? null : model.chatVoice,
+            },
+            "Not sent. What you said is still at Claude Code's prompt: look in its Terminal.",
+          ),
+        )
       case "ExchangedDraft": {
         const { id, terminal, action, original, text, cursor, status } = message
         const key = `chat:${id}`
@@ -4366,13 +4437,19 @@ export const App = Html.component({
               },
             ),
           )
-        if (status !== "ok" || (text && current && text !== current)) return $.set(conflict())
+        // A phone's field is under its terminal too, so what is in both was written one after the other.
+        const both = model.narrow && text !== "" && current !== "" && text !== current
+        if (status !== "ok" || (text && current && text !== current && !both))
+          return $.set(conflict())
         if (!text) return $.set(done)
         // Copy first. Only release the terminal's copy if it still matches exactly.
         const again = draftAgain(model, agentById(world, id), key, text)
         return $.set({
           ...model,
-          drafts: { ...model.drafts, [key]: again.draft },
+          drafts: {
+            ...model.drafts,
+            [key]: both ? joined(draftOf(model, key), again.draft) : again.draft,
+          },
           draftMentions: { ...model.draftMentions, [key]: again.mentions },
         }).run(ExchangeDraft.make({ id, terminal, action: "clear", original: text, cursor }))
       }
@@ -4418,6 +4495,21 @@ export const App = Html.component({
       // after the words as today's throne sends them: Claude Code reads each, and loads an image.
       case "SentChat": {
         if (model.draftTransfers[message.id] || model.chatSending[message.id]) return model
+        // Said into this Chat until now: it goes whole, once it is all there.
+        const voice = model.chatVoice
+        const spoken = chatTerminal(world, message.id)
+        if (
+          voice?.id === message.id &&
+          voice.busy &&
+          message.typed !== true &&
+          spoken !== undefined &&
+          voiceOf(spoken) !== null
+        )
+          return voice.sending
+            ? model
+            : $.set({ ...model, chatVoice: { ...voice, sending: true } }).run(
+                AwaitSaid.make({ id: message.id, address: spoken.address }),
+              )
         const key = `chat:${message.id}`
         const files = model.chatFiles[message.id] ?? []
         if (files.some((one) => one.state === "sending")) return model
@@ -4459,7 +4551,7 @@ export const App = Html.component({
         }).run(
           // A slash command is the session's own to run, even mid-turn: queued, the
           // mod would hand its words to the model instead.
-          isSessionCommand(model, terminal, text)
+          message.typed === true || isSessionCommand(model, terminal, text)
             ? SendToTerminal.make({
                 terminal: terminal.address,
                 text,
@@ -4467,6 +4559,10 @@ export const App = Html.component({
                 ...(owner === undefined ? {} : { owner }),
                 ...ofLets(lets),
                 restore: typed,
+                // A slash command goes alone, or it is none.
+                ...(voiceOf(terminal) !== null && !isSessionCommand(model, terminal, text)
+                  ? { withPrompt: true }
+                  : {}),
               })
             : chatCommand(world, terminal, text, message.id, typed, owner, lets),
         )
@@ -4805,6 +4901,24 @@ export const App = Html.component({
         return address === null || model.narrow
           ? picked
           : picked.run(FocusLanding.make({ key: message.page, pane: address }))
+      }
+      // A phone's switch: the agent's side comes to the front, as its Chat or its Terminal.
+      case "PickedPaneView": {
+        const shown = withPane(model, message.page, { phone: "agent" })
+        const place = placeOf(model.route)
+        if (place.kind === "bot") {
+          const taken =
+            message.view === "chat" && place.tab === "terminal"
+              ? withPrompt(shown, terminalOfBot(world.terminals, place.name))
+              : undefined
+          const picked = $.set(taken?.model ?? shown).run(go(botRoute(place.name, message.view)))
+          return taken ? picked.run(taken.read) : picked
+        }
+        const terminal = agentById(world, message.page)
+        if (terminal === undefined || viewOf(model, terminal) === message.view) return $.set(shown)
+        const taken = message.view === "chat" ? withPrompt(shown, terminal) : undefined
+        const picked = saveView(taken?.model ?? shown, message.page, message.view)
+        return taken ? picked.run(taken.read) : picked
       }
       case "ClosedPaneTab": {
         const address = addressOf(message.tab)
@@ -6400,8 +6514,10 @@ export const App = Html.component({
           const botTerminal = terminalOfBot(world.terminals, bot.name)
           const page = botPage(bot.name)
           const state = botState(world, bot)
-          // A phone shows a bot as its chat only.
-          const onTerminal = place.tab === "terminal" && !model.narrow
+          // A bot that is not running has no terminal to pick on a phone.
+          const pick =
+            !chatOnly() && botTerminal !== undefined && state !== "stopped" && state !== "starting"
+          const onTerminal = place.tab === "terminal" && (!model.narrow || pick)
           // Its pane: its chat or its terminal, and its tabs beside (its shells, its Files).
           const work =
             place.tab === "chat" || place.tab === "terminal"
@@ -6409,6 +6525,7 @@ export const App = Html.component({
                   page,
                   host: botTerminal,
                   mainLabel: onTerminal ? "Terminal" : "Chat",
+                  ...(pick ? { view: onTerminal ? "terminal" : "chat" } : {}),
                   main:
                     onTerminal && botTerminal
                       ? Screen(h, model, botTerminal)

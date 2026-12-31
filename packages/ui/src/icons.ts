@@ -117,8 +117,10 @@ const icons = {
     line("M5.8 8.5h.01M8.6 8.5h.01M11.4 8.5h.01M14.2 8.5h.01M7.2 11.7h5.6"),
   ],
   // The headers' actions, one glyph each (their words are in the tooltip and the ⋯).
+  enter: [line("M15.6 5.2v3.6a2.6 2.6 0 0 1-2.6 2.6H4.6M8.2 7.8l-3.6 3.6L8.2 15")],
   plus: [line("M10 4v12M4 10h12")],
   down: [line("M10 4v12M5.2 11.2 10 16l4.8-4.8")],
+  microphone: [box(7.4, 2.8, 5.2, 9, 2.6), line("M4.6 9.6a5.4 5.4 0 0 0 10.8 0M10 15v2.4")],
   up: [line("M10 16V4M5.2 8.8 10 4l4.8 4.8")],
   locate: [ring(10, 10, 5), dot(10, 10, 1.5), line("M10 2.6V5M10 15v2.4M2.6 10H5M15 10h2.4")],
   download: [

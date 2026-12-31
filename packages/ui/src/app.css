@@ -1576,6 +1576,44 @@ select.caret {
   max-height: 40vh;
 }
 
+/* A phone's keys and field under a terminal (terminal/TouchDock.ts). A key held down
+   repeats, so nothing of the browser's own may start under the thumb. */
+.touch-dock button {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+/* Held to talk: a thumb that slips scrolls nothing, and ends no recording. */
+.touch-dock .dock-talk {
+  touch-action: none;
+}
+/* A notice at the foot would lie on the keys: it comes under the header and the switch instead. */
+@media (width < 860px) {
+  .main-stage:has(.touch-dock) > .notice-region {
+    top: 7rem;
+    bottom: auto;
+    margin: 0;
+    translate: none;
+  }
+}
+/* A phone's terminal has the header's and the footer's room (agent/Pane.ts). */
+.app:has(.terminal-shown) :is(.tabbar, .usage-strip),
+.view:has(.terminal-shown) > .bar {
+  display: none;
+}
+.main-stage:has(.terminal-shown) > .notice-region {
+  top: 3.5rem;
+}
+/* The tab bar kept it clear of an iPhone's home indicator. */
+html:not(.keyboard-up) .terminal-shown .touch-dock {
+  padding-bottom: max(0.5rem, calc(env(safe-area-inset-bottom) * 0.6));
+}
+.dock-field {
+  field-sizing: content;
+  max-height: 30vh;
+}
+
 /* One line of it is as tall as the buttons beside it, so its words are level with their glyphs
    at a thumb's size as at a mouse's, and with a chip's taller lines. */
 :is(.compose-box, .compose-words) > :is(.compose-field, .compose-chips) {
@@ -2060,13 +2098,25 @@ html.keyboard-up :is(.tabbar, .usage-strip) {
     flex-basis: 100%;
     padding-inline: var(--words-pad);
   }
-  .compose-tall > .compose-send {
+  .compose-tall > :is(.chat-talk, .compose-words:not(:has(~ .chat-talk)) ~ .compose-send) {
     margin-left: auto;
   }
 }
-/* Nothing written, nothing attached: no button to send it. */
-.compose-words:has(> .compose-field:placeholder-shown) ~ .compose-send:disabled {
+/* Nothing written, nothing attached: no button to send it. Beside a microphone it keeps its
+   place: coming as the first word is said, it would be where the thumb is about to stop it. */
+.compose-words:not(:has(~ .chat-talk)):has(> .compose-field:placeholder-shown)
+  ~ .compose-send:disabled {
   display: none;
+}
+
+/* The microphone, on: filled, with one soft ring that follows what it hears (--level,
+   terminal/talk.ts). Nothing else moves: it is beside the words being read. */
+.talk-button[aria-pressed="true"] {
+  background: var(--color-accent);
+  color: var(--color-surface);
+  box-shadow: 0 0 0 calc(1px + var(--level, 0) * 4px)
+    color-mix(in srgb, var(--color-accent) 25%, transparent);
+  transition: box-shadow 220ms ease-out;
 }
 /* With no Send beside it, the hint ends as far from the box's edge as attach's plus begins. */
 .compose-words:has(> .compose-field:placeholder-shown):has(~ .compose-send:disabled) {

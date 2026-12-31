@@ -95,6 +95,7 @@ test("the routes that are no actions: each is on the list or refused by name", (
 
 test("never over the link: secrets' values, who reaches throne, new machines, and updates", () => {
   for (const [method, path, reason] of [
+    ["GET", "/api/mic", "agents"],
     ["GET", "/api/secrets/values", "secret"],
     ["POST", "/api/shares", "trust"],
     ["GET", "/api/cloudflare", "trust"],

@@ -1,7 +1,6 @@
 // The app's requests, each a Command whose answer is a message. Reads put
 // what the server holds into the world; changes answer with a line for the
 // notice. Every one goes through client.ts.
-import { remember } from "./storage.ts"
 import { shownName } from "./domain/machineId.ts"
 import { lookAgain } from "./machines/follow.ts"
 import { tellOutcome } from "./machines/known.ts"
@@ -13,6 +12,7 @@ import { Command, Component } from "effect/ui"
 import { Fleet } from "@throne/protocol"
 import { Effect, Equal, Queue, Schema, Stream } from "effect"
 import { inClaude } from "./embed/marker.ts"
+import { leftVoice } from "./agent/ChatVoice.ts"
 import {
   pageUrl,
   sendToPage,
@@ -23,6 +23,9 @@ import {
 } from "./agent/page-bridge.ts"
 import { request } from "./api.ts"
 import * as client from "./client.ts"
+import { remember } from "./storage.ts"
+import { promptOnceWritten } from "./terminal/spoken.ts"
+import { joined } from "./terminal/talk.ts"
 import { liveStream } from "./shell/live.ts"
 import { Saver } from "./domain/saver.ts"
 import { drawGrain } from "./domain/character.ts"
@@ -448,6 +451,15 @@ const queueChat = async (
   return done.ok ? accepted(from, by) : refused(from, restore, `Not queued: ${done.reason}`, by)
 }
 
+/** Takes what was said to Claude Code from its prompt, where it would hold up what is sent after it. */
+const takePrompt = async (terminal: string): Promise<string> => {
+  const read = await promptOnceWritten(terminal)
+  if (!read.ok || read.value.status !== "ok") return ""
+  const { text } = read.value
+  const cleared = await client.editorDraft(terminal, { expected: text, text: "", cursor: 0 })
+  return cleared.ok && cleared.value.status === "ok" ? text : ""
+}
+
 export const SendToTerminal = Command.make(
   "app/SendToTerminal",
   {
@@ -455,10 +467,12 @@ export const SendToTerminal = Command.make(
       terminal: Schema.String,
       text: Schema.String,
       after: Schema.optionalKey(Schema.String),
+      /** What is at its prompt goes first, in the same message. */
+      withPrompt: Schema.optionalKey(Schema.Boolean),
       ...ChatOrigin,
     },
   },
-  ({ terminal, text, chat, owner, restore, after, lets }) =>
+  ({ terminal, text: words, chat, owner, restore: typed, after, withPrompt, lets }) =>
     Effect.promise(async () => {
       const from = { chat, owner, lets }
       // The words are for this agent of this machine, whichever is in front by the time they go.
@@ -468,8 +482,11 @@ export const SendToTerminal = Command.make(
       if (after !== undefined) {
         const latest = await client.loadTranscript(terminal, after, by)
         if (!latest.ok || latest.value.cursor !== after)
-          return queueChat(terminal, text, from, restore, by)
+          return queueChat(terminal, words, from, typed, by)
       }
+      const said = withPrompt === true ? await takePrompt(terminal) : ""
+      const text = joined(said, words)
+      const restore = joined(said, typed)
       const done = await client.sendToTerminal(terminal, text, chat !== null, by, lets)
       if (done.ok) {
         // Typed, but the Enter did not start a turn: the words sit in its prompt
@@ -492,6 +509,25 @@ export const SendToTerminal = Command.make(
           : `Not sent: ${done.reason}`,
         by,
       )
+    }),
+)
+
+/** A Chat's Send, pressed while it was still being spoken to. */
+export const SendSaid = Command.make("app/SendSaid", { args: { id: Schema.String } }, ({ id }) =>
+  Effect.succeed(AppMessage.SentChat({ id })),
+)
+
+/** Sent while it was spoken to: should the Chat be left before its words are in, they go all the same. */
+export const AwaitSaid = Command.make(
+  "app/AwaitSaid",
+  { args: { id: Schema.String, address: Schema.String } },
+  ({ id, address }) =>
+    Effect.promise(async () => {
+      const said = await leftVoice(address)
+      if (said === undefined) return Component.noop
+      return said === "failed"
+        ? AppMessage.LostChatVoice({ id })
+        : AppMessage.HeardChatVoice({ id, text: said.heard, send: true })
     }),
 )
 
@@ -1434,14 +1470,19 @@ export const ExchangeDraft = Command.make(
   ({ id, terminal, original, action, cursor }) =>
     Effect.promise(async () => {
       const field = () => inFront<HTMLTextAreaElement>(`[data-chat-draft="${CSS.escape(id)}"]`)
-      const result = await client.editorDraft(
-        terminal,
+      const result =
         action === "read"
-          ? undefined
-          : action === "clear"
-            ? { expected: original, text: "", cursor: 0 }
-            : { expected: "", text: original, cursor: field()?.selectionStart ?? original.length },
-      )
+          ? await promptOnceWritten(terminal)
+          : await client.editorDraft(
+              terminal,
+              action === "clear"
+                ? { expected: original, text: "", cursor: 0 }
+                : {
+                    expected: "",
+                    text: original,
+                    cursor: field()?.selectionStart ?? original.length,
+                  },
+            )
       if (action === "clear" && cursor !== undefined) {
         requestAnimationFrame(() => {
           const input = field()

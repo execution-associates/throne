@@ -371,11 +371,12 @@ export const BotPage = Html.component({
   ],
   view: (h, model) => {
     const { state, where, narrow, now, folded } = h.props
-    // A phone shows a bot as its chat only: a terminal does not work well there.
-    const tab =
-      (narrow || inClaude() || !agentsInTerminals()) && h.props.tab === "terminal"
-        ? "chat"
-        : h.props.tab
+    // A phone's switch between the two is part of what a stopped bot's Terminal lacks: its Chat shows.
+    const noTerminal =
+      inClaude() ||
+      !agentsInTerminals() ||
+      (narrow && (h.props.terminal === null || state === "stopped" || state === "starting"))
+    const tab = noTerminal && h.props.tab === "terminal" ? "chat" : h.props.tab
     const reach = h.props.reach ?? null
     const bot: Bot = model.saving === null ? h.props.bot : { ...h.props.bot, ...model.saving }
     const name = bot.name
@@ -497,7 +498,8 @@ export const BotPage = Html.component({
         controls: [
           // One group: the views (Chat or Terminal, and the gear for Settings) never fold;
           // the actions fold into the ⋯ at its end, least used first, when they do not fit.
-          !narrow &&
+          // A phone has them in the switch under the header, but for a bot with no inbox, which has none.
+          (!narrow || (!noTerminal && tab === "chat" && !hasInbox && model.chat !== "unknown")) &&
             !inClaude() &&
             agentsInTerminals() &&
             Segmented(h, {

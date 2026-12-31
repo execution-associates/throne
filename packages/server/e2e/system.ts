@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path"
 import puppeteer, { type Browser, type Page } from "puppeteer-core"
 import type { AskEventLine } from "../src/ask-event-log.ts"
 import { migrateAll } from "../src/store.ts"
+import { microphoneWav } from "./voice.ts"
 import { ownHomes } from "./leftovers.ts"
 
 export interface System {
@@ -196,7 +197,7 @@ const App = Context.Service<System>("throne/e2e/System")
 // The application runs as its own process so a restart is a genuine cold start.
 // Only the database and core outlive it. The owning scope also cleans up a
 // partially started journey (Chrome failure, failed assertion or server exit).
-const live = (motion: boolean) =>
+const live = (motion: boolean, microphone: boolean) =>
   Layer.effect(
     App,
     Effect.gen(function* () {
@@ -315,6 +316,8 @@ const live = (motion: boolean) =>
         "chrome-headless-shell/*/*/chrome-headless-shell",
       ).scanSync({ cwd: join(homedir(), "browsers"), absolute: true })
       if (!executablePath) throw new Error("Missing sandbox Chrome; run bun run setup")
+      const wav = join(home, "microphone.wav")
+      if (microphone) yield* Effect.promise(() => writeFile(wav, microphoneWav()))
       const browser = yield* Effect.acquireRelease(
         Effect.promise(() =>
           puppeteer.launch({
@@ -325,6 +328,13 @@ const live = (motion: boolean) =>
             args: [
               "--no-sandbox",
               "--disable-gpu",
+              ...(microphone
+                ? [
+                    "--use-fake-device-for-media-stream",
+                    "--use-fake-ui-for-media-stream",
+                    `--use-file-for-fake-audio-capture=${wav}`,
+                  ]
+                : []),
               // WebGL2 in software: the field and the grains draw as they do on a real screen.
               "--use-angle=swiftshader",
               "--enable-unsafe-swiftshader",
@@ -421,7 +431,7 @@ const live = (motion: boolean) =>
 export function journey(
   name: string,
   run: (system: System) => Promise<void>,
-  { motion = false }: { motion?: boolean } = {},
+  { motion = false, microphone = false }: { motion?: boolean; microphone?: boolean } = {},
 ) {
   return Effect.runPromise(
     Effect.provide(
@@ -473,7 +483,7 @@ export function journey(
           await system.page.screenshot({ path: `${root}/.dev/e2e/${name}.png` })
         })
       }),
-      live(motion),
+      live(motion, microphone),
     ),
   )
 }

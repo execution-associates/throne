@@ -6,6 +6,7 @@ import { ImageAddon } from "@xterm/addon-image"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { isLocal, type TermSocket, termSocket } from "../linux/shell.ts"
 import { passes } from "../linux/says.ts"
+import { touchKeyboard } from "../domain/sendKey.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { arrowsToColumn, arrowsToRow } from "./clickArrows.ts"
 import {
@@ -20,7 +21,20 @@ import { createTerminal } from "./createTerminal.ts"
 import { installKittyPlaceholders } from "./kittyPlaceholders.ts"
 import { installKittyPlacementTracking } from "./kittyPlacements.ts"
 import { pixelsAfter, toToldPixels } from "./mousePixels.ts"
+import { pageMicrophone } from "./microphone.ts"
 import { openLink } from "./links.ts"
+import { talker, unheard } from "./talk.ts"
+import {
+  afterKey,
+  dockAt,
+  heldBy,
+  type Holding,
+  noModifiers,
+  nothingHeld,
+  offerTerminal,
+  pressOn,
+  type TerminalReach,
+} from "./touchKeys.ts"
 
 /**
  * How a terminal is painted: the theme's colours and type, as JSON so a
@@ -85,6 +99,7 @@ export const xtermColours = (painting: Painting) => ({
 
 /** What an attach stream reports: it is flowing, it dropped and is being rejoined, or it is over. */
 export type StreamReport =
+  | { readonly state: "microphone"; readonly status: string }
   | { readonly state: "live" }
   | { readonly state: "reconnecting"; readonly why?: string }
   | { readonly state: "ended"; readonly reason: string }
@@ -127,6 +142,11 @@ export const isThroneKey = (event: {
 // Watching draws the terminal at the size its program already has, scaled to
 // fit, and sends nothing: no keys and no size. Taking it over sizes the
 // terminal to this element, as herdr-core's last active viewer does.
+//
+// The screen somebody uses sets the size. Opening a terminal sizes it, and so does
+// any press, click, scroll or focus on a screen (`claim`). A stream that is merely rejoined leaves the size alone, so a
+// phone left open never takes it back from a desk; and a phone puts back, as it
+// leaves, the size it found.
 export const AttachTerminal = Mount.makeStream(
   "AttachTerminal",
   {
@@ -194,7 +214,7 @@ export const AttachTerminal = Mount.makeStream(
             if (!installKittyPlaceholders(images, term)) {
               console.warn("kitty placeholders are off: the image addon has changed shape")
             }
-            term.attachCustomKeyEventHandler((event) => !isThroneKey(event))
+            term.attachCustomKeyEventHandler((event) => pressing || !isThroneKey(event))
             // Selecting copies, as today's throne has it. A program that takes
             // the mouse (Claude Code fullscreen) selects for itself and sends
             // the text as OSC 52; otherwise the selection is xterm's own.
@@ -202,7 +222,7 @@ export const AttachTerminal = Mount.makeStream(
             // event, so xterm's selection is copied as the button comes up,
             // and a drag over a program that takes the mouse opens a write
             // there for the OSC 52 that follows (`holdClipboard`).
-            let held: ((text: string) => void) | null = null
+            let copyHeld: ((text: string) => void) | null = null
             // What runs in the browser's own Linux may be anybody's program (linux/shell.ts), and
             // what it puts in the clipboard is pasted elsewhere: it does so only as the answer to a
             // key or a click that the person gave it, once for each.
@@ -221,8 +241,8 @@ export const AttachTerminal = Mount.makeStream(
             const osc = term.parser.registerOscHandler(52, (data) => {
               const text = osc52Text(data)
               if (text === null || !mayCopy()) return true
-              const fill = held
-              held = null
+              const fill = copyHeld
+              copyHeld = null
               if (fill) fill(text)
               else writeClipboard(text)
               return true
@@ -253,7 +273,8 @@ export const AttachTerminal = Mount.makeStream(
                 return
               }
               // A plain click copies nothing, so it opens no write.
-              if (selecting && term.modes.mouseTrackingMode !== "none") held = holdClipboard(2000)
+              if (selecting && term.modes.mouseTrackingMode !== "none")
+                copyHeld = holdClipboard(2000)
               if (!selecting) moveCursor(event)
             }
             // omp's prompt takes no clicks of its own (clickArrows.ts). Alt-click is xterm's.
@@ -295,6 +316,7 @@ export const AttachTerminal = Mount.makeStream(
               }, 30)
             })
             const onMouseDown = (event: MouseEvent) => {
+              claim()
               moving = undefined
               if (event.button !== 0) return
               pressed = { x: event.clientX, y: event.clientY }
@@ -358,6 +380,63 @@ export const AttachTerminal = Mount.makeStream(
                 socket.send(JSON.stringify(message))
               }
             }
+            const touch = touchKeyboard()
+            /** The size it had as it was opened here, for a phone to put back. */
+            let found: { readonly cols: number; readonly rows: number } | undefined
+            /** The widths this screen gave it. */
+            const given = new Set<number>()
+            /** Its stream was open here before: another one is a rejoin, not somebody opening it. */
+            let opened = false
+            /**
+             * This screen is being used: the terminal takes its size. Said whether or not it has it
+             * already, as what this page knows of that may be old; herdr-core then does nothing.
+             */
+            const claim = () => {
+              given.add(term.cols)
+              control({ type: "resize", cols: term.cols, rows: term.rows })
+            }
+            for (const kind of ["wheel", "touchstart", "keydown"])
+              node.addEventListener(kind, claim, { capture: true, passive: true })
+
+            const mic = pageMicrophone.attach({
+              send: control,
+              buffered: () =>
+                socket && "bufferedAmount" in socket ? Number(socket.bufferedAmount) : 0,
+              level: (level) => {
+                talk.level(level)
+                dockAt(current?.address)?.level(level)
+              },
+              show: (status) => {
+                report({ state: "microphone", status })
+                talk.said(status)
+              },
+            })
+            // Space held down by the dock's microphone.
+            const talk = talker({
+              space: () => {
+                if (watching || socket?.readyState !== WebSocket.OPEN) return false
+                pressing = true
+                try {
+                  term.input(" ", true)
+                } finally {
+                  pressing = false
+                }
+                return true
+              },
+              held: () => mic.held(),
+              cut: () => mic.reset(),
+              changed: (on) => dockAt(current?.address)?.talking(on),
+              unheard: () => {
+                mic.reset()
+                report({ state: "microphone", status: unheard })
+              },
+            })
+            const gesture = (event: Event) => {
+              if (!watching && socket?.readyState === WebSocket.OPEN && !isLocal(current?.address))
+                mic.input(event)
+            }
+            const gestures = ["keydown", "beforeinput", "input"]
+            for (const kind of gestures) node.addEventListener(kind, gesture, true)
             const layout = () => {
               const screen = node.querySelector<HTMLElement>(".xterm")
               if (!watching) {
@@ -409,11 +488,18 @@ export const AttachTerminal = Mount.makeStream(
                 socket = undefined
                 previous?.close()
               }
+              // Rejoined with nobody at it, it takes its size only once it is used (herdr-core's
+              // `resumed`): another screen may be in use.
+              const quiet =
+                !again &&
+                opened &&
+                (touch || !document.hasFocus() || !node.contains(document.activeElement))
               const query = new URLSearchParams({
                 t: args.address,
                 cols: String(term.cols),
                 rows: String(term.rows),
               })
+              if (quiet) query.set("resumed", "1")
               if (watching) query.set("observe", "1")
               const next = termSocket(query)
               next.binaryType = "arraybuffer"
@@ -430,6 +516,7 @@ export const AttachTerminal = Mount.makeStream(
                 if (again) {
                   // Another came meanwhile, or this pane is gone.
                   if (socket !== previous) return next.close()
+                  mic.reset()
                   socket = next
                   previous?.close()
                 } else if (next !== socket) return
@@ -438,7 +525,9 @@ export const AttachTerminal = Mount.makeStream(
                 takesKeys(true)
                 settle = setTimeout(settled, settledMs)
                 if (watching) return
-                control({ type: "resize", cols: term.cols, rows: term.rows })
+                opened = true
+                if (!quiet) claim()
+                else if (touch) return
                 // A reconnect or a remount comes at any time, so it takes the keys
                 // only when nothing else is holding them.
                 if (!again && !typingElsewhere(node)) term.focus()
@@ -448,6 +537,10 @@ export const AttachTerminal = Mount.makeStream(
                 if (typeof event.data === "string") {
                   const notice = JSON.parse(event.data) as TerminalNotice
                   if (notice.type === "closed") reason = notice.reason
+                  if (notice.type === "mic" && !watching && !isLocal(args.address)) {
+                    talk.notice(notice.on)
+                    mic.notice(notice)
+                  }
                   return
                 }
                 settled()
@@ -456,6 +549,8 @@ export const AttachTerminal = Mount.makeStream(
               next.onclose = () => {
                 if (next !== socket) return
                 socket = undefined
+                talk.hush()
+                mic.reset()
                 takesKeys(false)
                 clearTimeout(settle)
                 const why = reason !== undefined && passes(reason) ? reason : undefined
@@ -539,18 +634,99 @@ export const AttachTerminal = Mount.makeStream(
             // A web font that arrives after the terminal opened changes the cell size.
             void document.fonts?.ready.then(() => layout())
 
+            // What the dock under it on a phone does (TouchDock.ts).
+            let withdraw: (() => void) | undefined
+            let holding: Holding = nothingHeld
+            /** A key of the dock's, or its text, is going in. */
+            let pressing = false
+            /** The on-screen keyboard types into it. */
+            let typingOn = false
+            const asDock = (does: () => void): boolean => {
+              if (watching || socket?.readyState !== WebSocket.OPEN) return false
+              claim()
+              pressing = true
+              try {
+                does()
+              } finally {
+                pressing = false
+              }
+              return true
+            }
+            const reach: TerminalReach = {
+              press: (key, modifiers) =>
+                asDock(() => term.textarea && pressOn(term.textarea, key, modifiers)),
+              submit: (text) => {
+                if (!asDock(() => term.paste(text))) return false
+                // At once, so that no line is left at the prompt for the next to be joined to.
+                return reach.press("Enter", noModifiers)
+              },
+              talk: (on, mode, may) => {
+                if (!on) return talk.stop()
+                if (isLocal(current?.address) || !asDock(() => mic.press())) return
+                talk.start(mode, may)
+              },
+              typing: (on) => {
+                const field = term.textarea
+                if (!field) return
+                typingOn = false
+                field.inputMode = on ? "text" : "none"
+                // A field that has the focus already brings up no keyboard.
+                field.blur()
+                if (on) field.focus({ preventScroll: true })
+                typingOn = on
+                dockAt(current?.address)?.typing(on)
+              },
+              hold: (next) => {
+                holding = next
+              },
+              text: () => {
+                const lines: Array<string> = []
+                const buffer = term.buffer.active
+                for (let row = 0; row < buffer.length; row += 1) {
+                  const line = buffer.getLine(row)
+                  if (!line) continue
+                  const more = buffer.getLine(row + 1)?.isWrapped === true
+                  const text = line.translateToString(!more)
+                  if (line.isWrapped && lines.length > 0) lines[lines.length - 1] += text
+                  else lines.push(text)
+                }
+                return lines.join("\n").trimEnd()
+              },
+              docked: (on) => {
+                const field = term.textarea
+                if (field) field.inputMode = on ? "none" : ""
+                // Alt with a letter is Meta, not the sign an Apple keyboard makes of the two.
+                term.options.macOptionIsMeta = on
+                if (!on) holding = nothingHeld
+              },
+            }
+
             const connect = (args: Args) => {
               paint(args.painting)
               const same =
                 current !== undefined &&
                 current.address === args.address &&
                 current.watching === args.watching &&
-                current.cols === args.cols &&
-                current.rows === args.rows &&
+                // Taken over, it has this element's size: the fleet's is only what it has just now.
+                (!args.watching || (current.cols === args.cols && current.rows === args.rows)) &&
                 current.round === args.round
+              const moved = current?.address !== args.address || current?.watching !== args.watching
               current = args
+              // Another screen's size, not one this phone gave it: the one to put back.
+              if (!moved && !watching && args.cols > 0 && !given.has(args.cols))
+                found = { cols: args.cols, rows: args.rows }
               if (same) return
+              talk.hush()
+              mic.reset()
               watching = args.watching
+              if (moved) {
+                opened = false
+                given.clear()
+                found =
+                  !watching && args.cols > 0 ? { cols: args.cols, rows: args.rows } : undefined
+                withdraw?.()
+                withdraw = watching ? undefined : offerTerminal(args.address, reach)
+              }
               tries = 0
               term.options.disableStdin = watching
               term.options.cursorBlink = !watching
@@ -574,6 +750,17 @@ export const AttachTerminal = Mount.makeStream(
             })
             const typed = term.onData((data) => {
               moving = undefined
+              // The dock's Ctrl or Alt, then a letter on the phone's keyboard.
+              const held = heldBy(holding)
+              if (!pressing && data.length === 1 && (held.ctrl || held.alt)) {
+                // Spent here and now: the next letter may come before the dock has drawn it.
+                holding = afterKey(holding)
+                dockAt(current?.address)?.spent()
+                reach.press(data, held)
+                return
+              }
+              // Claude Code listens no longer once Enter is typed, whatever the dock's button says.
+              if (!pressing && data === "\r") talk.stop()
               if (!watching && socket?.readyState === WebSocket.OPEN) {
                 const cell = term.dimensions?.css.cell
                 socket.send(encoder.encode(inPixels && cell ? toToldPixels(data, cell) : data))
@@ -593,6 +780,7 @@ export const AttachTerminal = Mount.makeStream(
             /** It was another width meanwhile, whatever it is now. */
             let turned = false
             const resized = term.onResize(({ cols, rows }) => {
+              given.add(cols)
               if (watching || !isLocal(current?.address))
                 return control({ type: "resize", cols, rows })
               turned ||= cols !== width
@@ -607,17 +795,46 @@ export const AttachTerminal = Mount.makeStream(
                 }, redrawMs)
               }, sizedMs)
             })
-            const onFocus = () => control({ type: "focus", focused: true })
-            const onBlur = () => control({ type: "focus", focused: false })
+            const onFocus = () => {
+              claim()
+              control({ type: "focus", focused: true })
+            }
+            const onBlur = () => {
+              control({ type: "focus", focused: false })
+              // The keyboard was put away, or another field took it.
+              if (typingOn) reach.typing(false)
+            }
             term.textarea?.addEventListener("focus", onFocus)
             term.textarea?.addEventListener("blur", onBlur)
-            const observer = new ResizeObserver(layout)
+            // A phone's keyboard slides in: one size at its end, not one for every step.
+            let sliding: ReturnType<typeof setTimeout> | undefined
+            const observer = new ResizeObserver(() => {
+              if (!touch) return layout()
+              clearTimeout(sliding)
+              sliding = setTimeout(layout, sizedMs)
+            })
             observer.observe(node)
 
             return {
               connect,
               dispose: () => {
+                withdraw?.()
+                for (const kind of gestures) node.removeEventListener(kind, gesture, true)
+                talk.hush()
+                mic.reset()
                 observer.disconnect()
+                clearTimeout(sliding)
+                for (const kind of ["wheel", "touchstart", "keydown"])
+                  node.removeEventListener(kind, claim, { capture: true })
+                // Unless some other screen has sized it since.
+                if (
+                  touch &&
+                  current &&
+                  found &&
+                  found.cols !== term.cols &&
+                  (current.cols === term.cols || current.cols === found.cols)
+                )
+                  control({ type: "resize", ...found })
                 if (frame !== undefined) cancelAnimationFrame(frame)
                 follow.dispose()
                 osc.dispose()
@@ -678,6 +895,7 @@ const typingElsewhere = (node: HTMLElement): boolean => {
 
 export const TerminalPaneMessage = UiSchema.TaggedEnum({
   JoinedStream: {},
+  Microphone: { status: Schema.String },
   LostStream: { why: Schema.String },
   EndedStream: { reason: Schema.String },
   TriedAgain: {},
@@ -687,6 +905,7 @@ const TerminalPaneProps = Schema.Struct({
   address: Schema.String,
   /** Watch at the program's own size, scaled to fit, and send it nothing. */
   watching: Schema.Boolean,
+  /** The size it has now, whoever set it; 0 where that isn't known. */
   cols: Schema.Number,
   rows: Schema.Number,
   /** The theme's colours and font as JSON (`xtermTheme`); the default palette without it. */
@@ -696,6 +915,7 @@ const TerminalPaneProps = Schema.Struct({
 })
 
 const TerminalPaneModel = Schema.Struct({
+  microphone: Schema.String,
   stream: Schema.Literals(["joining", "live", "reconnecting", "ended"]),
   reason: Schema.String,
   /** How often the person had it tried again. */
@@ -713,8 +933,9 @@ export const TerminalPane = Html.component({
   model: TerminalPaneModel,
   message: TerminalPaneMessage,
 }).make({
-  init: ($) => $.set({ stream: "joining", reason: "", round: 0 }),
+  init: ($) => $.set({ stream: "joining", reason: "", round: 0, microphone: "" }),
   update: {
+    Microphone: ($, { status }) => $.evolve({ microphone: status }),
     JoinedStream: ($) => $.evolve({ stream: "live" }),
     LostStream: ($, { why }) => $.evolve({ stream: "reconnecting", reason: why }),
     EndedStream: ($, { reason }) => $.evolve({ stream: "ended", reason }),
@@ -742,14 +963,30 @@ export const TerminalPane = Html.component({
               round: model.round,
             }).pipe(
               Mount.map((report) =>
-                report.state === "live"
-                  ? TerminalPaneMessage.JoinedStream()
-                  : report.state === "reconnecting"
-                    ? TerminalPaneMessage.LostStream({ why: report.why ?? "" })
-                    : TerminalPaneMessage.EndedStream({ reason: report.reason }),
+                report.state === "microphone"
+                  ? TerminalPaneMessage.Microphone({ status: report.status })
+                  : report.state === "live"
+                    ? TerminalPaneMessage.JoinedStream()
+                    : report.state === "reconnecting"
+                      ? TerminalPaneMessage.LostStream({ why: report.why ?? "" })
+                      : TerminalPaneMessage.EndedStream({ reason: report.reason }),
               ),
             ),
           ),
+        !h.props.watching &&
+          h.div
+            .class(
+              "pointer-events-none absolute top-2 right-4 z-10",
+              model.microphone
+                ? "xterm-note rounded-control border border-line bg-surface-deep px-2 py-1 text-12 text-muted"
+                : "sr-only",
+            )
+            .attr("role", "status")
+            .children(
+              model.microphone === "Recording" &&
+                h.span.class("mr-1 inline-block size-2 rounded-full bg-accent"),
+              model.microphone,
+            ),
         model.stream === "reconnecting" &&
           h.div
             .class(

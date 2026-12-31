@@ -413,6 +413,7 @@ export const linkRoutes: ReadonlyArray<Special> = [
 export const refusedRoutes: Readonly<Record<string, Refusal>> = {
   shares: "trust",
   cloudflare: "trust",
+  mic: "agents",
   "job-sdk": "agents",
   "chat-queue/mine/take": "agents",
   "chat-queue/mine/turn": "agents",

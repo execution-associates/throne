@@ -1,11 +1,12 @@
 // The tap: Claude Code's own Anthropic traffic, read on its way through so
 // its Chat can show a reply as it is written. Claude Code in a terminal writes
 // its transcript a whole message at a time. The tap's proxy (tap-proxy.ts)
-// hands it every request a session sends to api.anthropic.com; it forwards
+// hands it ordinary HTTP requests for api.anthropic.com. It forwards
 // each to Anthropic as it came, the session's own credentials included, and
 // answers with Anthropic's response as it came. On the way through it keeps
 // the main conversation's streamed events, per session, for the Chat to read
-// (read_sdk_stream), until the next message starts.
+// (read_sdk_stream), until the next message starts. Voice needs a duplex
+// stream, so tap-voice.ts bridges it separately and keeps none of it.
 //
 // Only the main thread is kept: a streamed /v1/messages request naming its
 // session (x-claude-code-session-id), from no subagent
@@ -75,14 +76,14 @@ function mainThread(headers: Headers, body: ArrayBuffer | undefined): boolean {
 }
 
 /** Claude Code tries a 503 again by itself, then shows what it says. */
-const refused = (message: string) =>
+export const refused = (message: string) =>
   Response.json({ type: "error", error: { type: "api_error", message } }, { status: 503 })
 
 export class Tap {
   private readonly sessions = new Map<string, Buffer>()
 
   constructor(
-    private readonly upstream: string = anthropicUpstream,
+    readonly upstream: string = anthropicUpstream,
     private readonly now: () => number = Date.now,
     /** The secrets to hide. Without one nothing is hidden: tests of what else the tap does. */
     readonly book?: MaskBook,
