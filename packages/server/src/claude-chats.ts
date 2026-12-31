@@ -11,6 +11,8 @@ import type { ClaudeProjects } from "./claude-projects.ts"
 import type { ClaudeSessions } from "./claude-sessions.ts"
 import type { Duet } from "./duet.ts"
 
+export type Busy = "working" | "waiting" | ""
+
 export interface ClaudeChat {
   readonly id: string
   readonly name: string
@@ -18,6 +20,8 @@ export interface ClaudeChat {
   readonly unread: boolean
   readonly at: string
   readonly archived: boolean
+  /** What its coordinator is at now: working, waiting on the person, or neither. */
+  readonly busy: Busy
   /** The icon and colour Claude draws it with, by Claude's names; empty when it has none. */
   readonly icon: string
   readonly color: string
@@ -46,11 +50,52 @@ export interface ClaudeMessage {
   readonly ask: string
 }
 
+/** A permission a session is stopped on, as claude.ai puts it on a card. */
+export interface ClaudeAsk {
+  readonly request: string
+  readonly session: string
+  readonly title: string
+  readonly rows: ReadonlyArray<{ readonly label: string; readonly value: string }>
+  /** Allow and Decline answer it; a question of several choices is answered in claude.ai. */
+  readonly answerable: boolean
+}
+
+/** What a session's record says it is stopped on. */
+export function pendingOf(session: Row): ReadonlyArray<Row> {
+  if (session.worker_status !== "requires_action") return []
+  const kept = record(session.external_metadata)
+  const all = rows(kept.pending_actions)
+  return all.length > 0 ? all : kept.pending_action ? [record(kept.pending_action)] : []
+}
+
+export function askOf(session: string, pending: Row): ClaudeAsk {
+  const input = record(pending.input)
+  const shown = record(pending.server_display)
+  const said = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value))
+  // Claude's own choice of what to show of it, else everything it would send.
+  const listed = rows(shown.rows)
+    .filter((row) => row.style !== "routes")
+    .map((row) => ({ label: text(row.label), value: said(input[text(row.id)] ?? "") }))
+  return {
+    request: text(pending.request_id),
+    session,
+    title: text(shown.title) || text(pending.display_tool_name) || text(pending.tool_name),
+    rows:
+      listed.length > 0
+        ? listed
+        : Object.entries(input).map(([label, value]) => ({ label, value: said(value) })),
+    answerable: pending.tool_name !== "AskUserQuestion",
+  }
+}
+
 export interface ClaudePage {
+  /** What the session behind these is stopped on. */
+  readonly asks: ReadonlyArray<ClaudeAsk>
   /** Oldest first. */
   readonly messages: ReadonlyArray<ClaudeMessage>
   /** Where the ones before these start; empty when these are the first. */
   readonly before: string
+  readonly busy: Busy
 }
 
 /** A project's thread, or a Duet channel's task, as the panel beside a chat lists it. */
@@ -288,6 +333,34 @@ export function claudeChats(deps: {
 
   /** A Duet channel by its coordinator's session, which says the channel it is for. */
   const channelOf = new Map<string, string>()
+  /** Each chat's coordinator, by the chat. */
+  const coordinators = new Map<string, string>()
+  /** What every coordinator is at, asked in one call and kept a moment. */
+  let states: { readonly at: number; readonly of: Promise<ReadonlyMap<string, Busy>> } | undefined
+  const busyNow = () => {
+    if (!states || Date.now() - states.at > 3_000) {
+      const of = read("Claude's sessions", "/v1/code/sessions?limit=100&tags=hearth-overview").then(
+        (got) =>
+          new Map(
+            rows(got.data).map((one) => [
+              text(one.id),
+              one.worker_status === "running"
+                ? ("working" as const)
+                : one.worker_status === "requires_action"
+                  ? ("waiting" as const)
+                  : ("" as const),
+            ]),
+          ),
+      )
+      states = { at: Date.now(), of }
+      of.catch(() => (states = undefined))
+    }
+    // Not knowing says nothing: it never fails a chat.
+    return states.of.catch(() => new Map<string, Busy>())
+  }
+  const busyOf = async (chat: string): Promise<Busy> =>
+    (await busyNow()).get(coordinators.get(chat) ?? "") ?? ""
+
   const lastRead = new Map<string, ClaudeChat>()
   const duetChat = async (name: string, session: string): Promise<ClaudeChat | undefined> => {
     try {
@@ -312,10 +385,12 @@ export function claudeChats(deps: {
     }
     const got = await read(`#${name}`, `/v1/code/channels/${channelId(id)}`)
     const channel = (got.channel ?? {}) as Row
+    coordinators.set(id, session.replace(/^session_/, "cse_"))
     return {
       id,
       name,
       kind: "duet",
+      busy: "",
       unread: channel.has_unread === true && channel.archived_at == null,
       archived: channel.archived_at != null,
       at: text(channel.last_activity_at),
@@ -328,10 +403,15 @@ export function claudeChats(deps: {
     const got = await read("Claude's projects", "/v1/code/channels?scope=all")
     return rows(got.data)
       .filter((one) => one.caller_own_project === true && one.disabled_at == null)
+      .map((one) => {
+        coordinators.set(text(one.id), text(one.channel_session_id))
+        return one
+      })
       .map((one) => ({
         id: text(one.id),
         name: text(one.name),
         kind: "project" as const,
+        busy: "" as const,
         unread: one.has_unread === true && one.archived_at == null,
         archived: one.archived_at != null,
         at: text(one.last_activity_at),
@@ -369,7 +449,27 @@ export function claudeChats(deps: {
     return kept.chats
   }
 
-  const page = (got: Row, before: string): ClaudePage => ({
+  /** The thread sessions seen, by their chat: with its coordinator, whom a card can be of. */
+  const threads = new Map<string, Set<string>>()
+  const sessionRecord = async (session: string): Promise<Row> => {
+    const got = await read("The session", `/v1/code/sessions/${encodeURIComponent(session)}`)
+    return record(got.response_shape ?? got.session ?? got)
+  }
+  const asksOf = async (session: string | undefined): Promise<ReadonlyArray<ClaudeAsk>> => {
+    if (!session) return []
+    // A card that cannot be read never fails the chat.
+    const got = await sessionRecord(session).catch(() => ({}) as Row)
+    return pendingOf(got).map((one) => askOf(session, one))
+  }
+
+  const page = (
+    got: Row,
+    before: string,
+    busy: Busy = "",
+    asks: ReadonlyArray<ClaudeAsk> = [],
+  ): ClaudePage => ({
+    busy,
+    asks,
     messages: rows(got.data)
       .flatMap((row) => claudeMessage(row) ?? [])
       .toSorted((a, b) => a.at.localeCompare(b.at)),
@@ -393,13 +493,23 @@ export function claudeChats(deps: {
     )
   }
 
+  /** The list, with what each is at now over what was last read of it. */
+  const listed = async () => {
+    const chats = await list()
+    const busy = await busyNow()
+    return chats.map((one) => ({ ...one, busy: busy.get(coordinators.get(one.id) ?? "") ?? "" }))
+  }
+
   return {
-    list,
+    list: listed,
     async timeline(chat: string, cursor: string, looked: boolean): Promise<ClaudePage> {
       const query = new URLSearchParams({ limit: "50", ...(cursor ? { cursor } : {}) })
       const got = await read("The chat", `/v1/code/channels/${channelId(chat)}/timeline?${query}`)
       if (!cursor && looked) seen(chat).catch(() => undefined)
-      return page(got, text(got.next_cursor))
+      await list().catch(() => undefined)
+      const busy = await busyOf(chat)
+      const asks = busy === "waiting" ? await asksOf(coordinators.get(chat)) : []
+      return page(got, text(got.next_cursor), busy, asks)
     },
     /** What stands beside a chat: a project's threads, or a Duet channel's tasks. */
     async beside(chat: string, day: string): Promise<ReadonlyArray<ClaudeItem>> {
@@ -422,7 +532,53 @@ export function claudeChats(deps: {
     },
     async thread(chat: string, root: string): Promise<ClaudePage> {
       const path = `/v1/code/channels/${channelId(chat)}/threads/${messageId(root)}?limit=200`
-      return page(await read("The thread", path), "")
+      const got = await read("The thread", path)
+      const session = rows(got.data)
+        .map((row) => text(rows(row.bound_sessions)[0]?.id))
+        .find((one) => one !== "")
+      if (session) threads.set(chat, (threads.get(chat) ?? new Set()).add(session))
+      return page(got, "", "", await asksOf(session))
+    },
+    /** Allows or declines what a session of this chat is stopped on, as the person. */
+    async answer(chat: string, session: string, request: string, allow: boolean): Promise<void> {
+      await list()
+      if (coordinators.get(channelId(chat)) !== session && !threads.get(chat)?.has(session))
+        throw new ActionError("that card is not of this chat", 404)
+      // Read again: what is allowed is what Claude holds, never what a page sends.
+      const pending = pendingOf(await sessionRecord(session)).find(
+        (one) => one.request_id === request && one.tool_name !== "AskUserQuestion",
+      )
+      if (!pending) throw new ActionError("it is no longer waiting", 409)
+      const target = session.replace(/^cse_/, "session_")
+      const answer = await call(`/v1/sessions/${encodeURIComponent(target)}/events`, {
+        method: "POST",
+        body: JSON.stringify({
+          events: [
+            {
+              type: "control_response",
+              uuid: randomUUID(),
+              session_id: target,
+              response: {
+                subtype: "success",
+                request_id: request,
+                response: allow
+                  ? {
+                      behavior: "allow",
+                      updatedInput: record(pending.input),
+                      toolUseID: pending.tool_use_id,
+                    }
+                  : {
+                      behavior: "deny",
+                      message: "The person declined it.",
+                      toolUseID: pending.tool_use_id,
+                    },
+              },
+            },
+          ],
+        }),
+      })
+      if (!answer.ok) throw await apiError("the answer was not sent", answer)
+      states = undefined
     },
     async send(chat: string, body: string, root: string, id: string): Promise<void> {
       if (body.trim() === "") throw new ActionError("there is nothing to send")
@@ -485,6 +641,9 @@ export async function claudeChatRoute(
     const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()
     if (type !== "application/json") return json({ error: "send the message as JSON" }, 415)
     const body = (await request.json().catch(() => null)) as {
+      session?: unknown
+      request?: unknown
+      allow?: unknown
       pinned?: unknown
       text?: unknown
       id?: unknown
@@ -492,6 +651,10 @@ export async function claudeChatRoute(
     if (root === "pin") {
       await pin(`chat:${channelId(chat)}`, body?.pinned === true)
       return json({ pinned: body?.pinned === true })
+    }
+    if (root === "answer") {
+      await chats.answer(chat, text(body?.session), text(body?.request), body?.allow === true)
+      return json({ answered: true })
     }
     await chats.send(chat, text(body?.text), root, text(body?.id))
     return json({ sent: true })

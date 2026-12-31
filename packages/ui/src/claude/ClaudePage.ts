@@ -9,7 +9,17 @@ import { Button } from "../ui/Button.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Prose } from "../ui/Prose.ts"
 import { chatMark, unreadDot } from "./mark.ts"
-import { Chat, Item, postMessage, readBeside, readChats, readMessages, Said } from "./client.ts"
+import {
+  Chat,
+  Item,
+  postMessage,
+  readBeside,
+  readChats,
+  readMessages,
+  Said,
+  answerCard,
+  Card,
+} from "./client.ts"
 import { Panel, stateMark, TaskCard } from "./panel.ts"
 
 export const ClaudePageMessage = UiSchema.TaggedEnum({
@@ -18,14 +28,22 @@ export const ClaudePageMessage = UiSchema.TaggedEnum({
   BesideTicked: {},
   Beside: { items: Schema.Array(Item) },
   BesideFailed: { reason: Schema.String },
-  ReadThread: { messages: Schema.Array(Said) },
+  ReadThread: { messages: Schema.Array(Said), asks: Schema.Array(Card) },
+  ClickedAnswer: { card: Card, allow: Schema.Boolean },
+  Answered: { request: Schema.String },
+  AnswerFailed: { reason: Schema.String },
   ThreadFailed: { reason: Schema.String },
   ToggledBeside: {},
   Picked: { id: Schema.String },
   ToggledGroup: { group: Schema.String },
   Listed: { chats: Schema.Array(Chat) },
   ListFailed: { reason: Schema.String },
-  Read: { messages: Schema.Array(Said), before: Schema.String },
+  Read: {
+    messages: Schema.Array(Said),
+    before: Schema.String,
+    busy: Schema.Literals(["working", "waiting", ""]),
+    asks: Schema.Array(Card),
+  },
   Failed: { reason: Schema.String },
   ClickedOlder: {},
   Typed: { thread: Schema.String, text: Schema.String },
@@ -126,7 +144,7 @@ export const ReadClaudeThread = Command.make(
     Effect.promise(async () => {
       const got = await readMessages(chat, thread)
       return got.ok
-        ? M.ReadThread({ messages: got.value.messages })
+        ? M.ReadThread({ messages: got.value.messages, asks: got.value.asks })
         : M.ThreadFailed({ reason: got.reason })
     }),
 )
@@ -146,6 +164,16 @@ const boxFor = (chat: string, thread: string): typeof Box.Type => ({
   unsent: "",
   failed: null,
 })
+
+export const AnswerClaudeCard = Command.make(
+  "claude/Answer",
+  { args: { chat: Schema.String, card: Card, allow: Schema.Boolean } },
+  ({ chat, card, allow }) =>
+    Effect.promise(async () => {
+      const got = await answerCard(chat, card, allow)
+      return got.ok ? M.Answered({ request: card.request }) : M.AnswerFailed({ reason: got.reason })
+    }),
+)
 
 /** Duet's links to its own tasks lead nowhere outside its app: their words stay. */
 const readable = (text: string) => text.replace(/\[([^\]]+)\]\(aibo:[^)]*\)/g, "$1")
@@ -171,6 +199,14 @@ export const ClaudePage = Html.component({
     older: Schema.Boolean,
     busy: Schema.Boolean,
     main: Box,
+    /** What the coordinator is at, and whether something sent has yet to be taken up. */
+    state: Schema.Literals(["working", "waiting", ""]),
+    awaiting: Schema.Boolean,
+    asks: Schema.Array(Card),
+    threadAsks: Schema.Array(Card),
+    /** The card being answered, and why the last answer failed. */
+    answering: Schema.String,
+    unanswered: Schema.String,
     reply: Box,
     listError: Schema.String,
     error: Schema.String,
@@ -198,6 +234,12 @@ export const ClaudePage = Html.component({
       older: false,
       busy: chat !== "",
       main: boxFor(chat, ""),
+      state: "",
+      awaiting: false,
+      asks: [],
+      threadAsks: [],
+      answering: "",
+      unanswered: "",
       reply: boxFor(chat, thread),
       listError: "",
       error: "",
@@ -224,6 +266,7 @@ export const ClaudePage = Html.component({
       const next = $.evolve({
         reply: boxFor(chat, thread),
         replies: null,
+        threadAsks: [],
         threadBusy: thread !== "",
         threadError: "",
       })
@@ -254,8 +297,22 @@ export const ClaudePage = Html.component({
           ),
     Beside: ($, { items }) => $.evolve({ items, itemsError: "" }),
     BesideFailed: ($, { reason }) => $.evolve({ itemsError: reason }),
-    ReadThread: ($, { messages }) =>
-      $.evolve({ replies: messages, threadBusy: false, threadError: "" }),
+    ReadThread: ($, { messages, asks }) =>
+      $.evolve({ replies: messages, threadAsks: asks, threadBusy: false, threadError: "" }),
+    ClickedAnswer: ($, { card, allow }) =>
+      $.model.answering !== ""
+        ? $.model
+        : $.evolve({ answering: card.request, unanswered: "" }).run(
+            AnswerClaudeCard.make({ chat: $.props.chat, card, allow }),
+          ),
+    Answered: ($, { request }) =>
+      $.evolve({
+        answering: "",
+        asks: $.model.asks.filter((one) => one.request !== request),
+        threadAsks: $.model.threadAsks.filter((one) => one.request !== request),
+        state: "working",
+      }),
+    AnswerFailed: ($, { reason }) => $.evolve({ answering: "", unanswered: reason }),
     ThreadFailed: ($, { reason }) => $.evolve({ threadError: reason, threadBusy: false }),
     ToggledBeside: ($) => {
       if ($.model.beside) besideOpen.delete($.props.chat)
@@ -272,7 +329,7 @@ export const ClaudePage = Html.component({
     ListTicked: ($) => $.evolve({ listError: $.model.listError }).run(ListClaudeChats.make()),
     Listed: ($, { chats }) => $.evolve({ chats, listError: "" }),
     ListFailed: ($, { reason }) => $.evolve({ listError: reason }),
-    Read: ($, { messages, before }) => {
+    Read: ($, { messages, before, busy, asks }) => {
       // The newest page is read again and again, over the older ones already read. One that
       // no longer reaches them (much arrived meanwhile) takes their place, leaving no hole.
       const held = $.model.messages ?? []
@@ -285,6 +342,10 @@ export const ClaudePage = Html.component({
         before: kept.length === 0 ? before : $.model.before,
         busy: false,
         error: "",
+        state: busy,
+        asks,
+        // Taken up once it is at work, or has answered.
+        awaiting: $.model.awaiting && busy === "" && messages.at(-1)?.mine === true,
       })
     },
     ReadOlder: ($, { messages, before }) => {
@@ -345,7 +406,9 @@ export const ClaudePage = Html.component({
         failed: null,
       }
       return thread === ""
-        ? $.evolve({ main: sent, busy: true }).run(ReadClaudeChat.make({ chat, thread: "" }))
+        ? $.evolve({ main: sent, busy: true, awaiting: true }).run(
+            ReadClaudeChat.make({ chat, thread: "" }),
+          )
         : $.evolve({ reply: sent, threadBusy: true }).run(ReadClaudeThread.make({ chat, thread }))
     },
     SendFailed: ($, { thread, reason, text, id }) => {
@@ -552,6 +615,45 @@ export const ClaudePage = Html.component({
             )
     }
 
+    /** A permission waiting on the person, with all of what it would do. */
+    const card = (one: Card) =>
+      h.div
+        .key(`ask:${one.request}`)
+        .class(
+          "claude-card flex min-w-0 flex-col gap-2 rounded-box border border-line bg-plate p-3",
+        )
+        .children(
+          h.p.class("text-14 font-medium text-strong").children(one.title),
+          ...one.rows.map((row, at) =>
+            h.div
+              .key(String(at))
+              .class("flex min-w-0 flex-col gap-1")
+              .children(
+                h.span.class("text-12 text-muted").children(row.label),
+                h.p.class("text-13 whitespace-pre-wrap text-ink wrap-anywhere").children(row.value),
+              ),
+          ),
+          model.unanswered !== "" && Problem(h, model.unanswered),
+          one.answerable
+            ? h.div.class("flex justify-between gap-2").children(
+                Button(h, { label: "Decline", hook: "claude-decline" }).on(
+                  "click",
+                  M.ClickedAnswer({ card: one, allow: false }),
+                ),
+                Button(h, {
+                  label: "Allow once",
+                  pending: model.answering === one.request,
+                  hook: "claude-allow",
+                }).on("click", M.ClickedAnswer({ card: one, allow: true })),
+              )
+            : h.a
+                .class("text-13 text-accent")
+                .attr("href", `https://claude.ai/code/${one.session.replace(/^cse_/, "session_")}`)
+                .attr("target", "_blank")
+                .attr("rel", "noreferrer")
+                .children("Answer in claude.ai"),
+        )
+
     /** What passed between sessions, a run of it in one fold, closed until opened. */
     const relayed = (run: ReadonlyArray<Said>) =>
       h.details
@@ -601,16 +703,25 @@ export const ClaudePage = Html.component({
     const task =
       open?.kind === "duet" ? model.items?.find((one) => one.thread === thread) : undefined
     const threadMessages = () =>
-      h.div
-        .class("flex flex-col gap-4")
-        .children(
-          model.threadError !== "" && Problem(h, model.threadError),
-          model.replies === null
-            ? model.threadError === "" && Loading(h, "Loading the thread…")
-            : h.div
-                .class("flex flex-col gap-4")
-                .children(...listedMessages(latest(model.replies), true)),
-        )
+      h.div.class("flex flex-col gap-4").children(
+        model.threadError !== "" && Problem(h, model.threadError),
+        model.replies === null
+          ? model.threadError === "" && Loading(h, "Loading the thread…")
+          : h.div
+              .class("flex flex-col gap-4")
+              .children(...listedMessages(latest(model.replies), true)),
+        ...model.threadAsks.map(card),
+        (model.reply.sending ||
+          model.items?.find((one) => one.thread === thread)?.state === "working") &&
+          h.p
+            .key("busy")
+            .class("claude-busy flex items-center gap-2 text-13 text-muted")
+            .attr("role", "status")
+            .children(
+              stateMark(h, "working"),
+              model.reply.sending ? "Sending…" : "Claude is working…",
+            ),
+      )
 
     const conversation = () =>
       h.div
@@ -640,6 +751,26 @@ export const ClaudePage = Html.component({
                         .class("flex flex-col gap-4")
                         .children(...listedMessages(latest(model.messages), false)),
                 model.error !== "" && Problem(h, model.error),
+                ...model.asks.map(card),
+                ((model.state !== "" && model.asks.length === 0) ||
+                  model.awaiting ||
+                  model.main.sending) &&
+                  h.p
+                    .key("busy")
+                    .class(
+                      "claude-busy flex items-center gap-2 self-start rounded-control border border-line px-3 py-2 text-13 text-muted",
+                    )
+                    .attr("role", "status")
+                    .children(
+                      stateMark(h, model.state === "waiting" ? "waiting" : "working"),
+                      model.main.sending
+                        ? "Sending…"
+                        : model.state === "working"
+                          ? "Claude is working…"
+                          : model.state === "waiting"
+                            ? "Waiting on you in claude.ai"
+                            : "Sent. Waiting for Claude…",
+                    ),
               ),
             ),
           composer(""),

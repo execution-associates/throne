@@ -592,6 +592,18 @@ async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
       [false, "Sent to", 0],
     ],
   )
+  // A permission it is stopped on, allowed once from here; another's is refused.
+  type Asked = { busy: string; asks: Array<{ request: string; session: string }> }
+  const asked = await read<Asked>("/chan_doors")
+  assert.equal(asked.busy, "waiting")
+  const answer = (session: string) =>
+    fetch(`${at}/chan_doors/answer`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: s.base },
+      body: JSON.stringify({ session, request: asked.asks[0]!.request, allow: true }),
+    })
+  assert.equal((await answer("cse_other")).status, 404)
+  assert.equal((await answer(asked.asks[0]!.session)).status, 200)
   assert.equal((await read<Page>("/chan_doors/cmsg_1")).messages[0]!.text, "They are open.")
   type Beside = {
     items: Array<{ title: string; line: string; group: string; thread: string }>
@@ -778,8 +790,6 @@ export async function claudeStandIn(s: System) {
           { status: 403 },
         )
       // The Duet channel as a chat: its coordinator's session says which it is.
-      if (pathname === "/v1/code/sessions/cse_duet")
-        return Response.json({ session: { created_for_hearth_channel_id: "chan_doors" } })
       if (pathname === "/v1/code/channels/chan_doors")
         return Response.json({ channel: { id: "chan_doors", has_unread: true } })
       // Reading an unread one marks it read.
@@ -813,6 +823,20 @@ export async function claudeStandIn(s: System) {
               ],
             },
           ],
+        })
+      if (pathname === "/v1/code/sessions")
+        return Response.json({ data: [{ id: "cse_duet", worker_status: "requires_action" }] })
+      if (pathname === "/v1/code/sessions/cse_duet")
+        return Response.json({
+          session: {
+            created_for_hearth_channel_id: "chan_doors",
+            worker_status: "requires_action",
+            external_metadata: {
+              pending_actions: [
+                { request_id: "r1", tool_name: "send", tool_use_id: "u1", input: { to: "Sam" } },
+              ],
+            },
+          },
         })
       if (pathname === "/v1/code/channels/chan_doors/timeline")
         return Response.json({

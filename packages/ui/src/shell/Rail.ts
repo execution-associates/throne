@@ -1,3 +1,4 @@
+import { stateMark } from "../claude/panel.ts"
 import { type SectionKey, sectionDragKey, sectionKeys, sectionOrderOf } from "../domain/pinOrder.ts"
 import type { Chat } from "../claude/client.ts"
 import { chatMark, isClaude, unreadDot } from "../claude/mark.ts"
@@ -1223,7 +1224,7 @@ const ChatRow = (
     ),
     titleText: title,
     titleTone: chat.unread ? "strong" : chat.archived ? "muted" : "ink",
-    meta: chat.unread ? unreadDot(h) : undefined,
+    meta: chat.busy !== "" ? stateMark(h, chat.busy) : chat.unread ? unreadDot(h) : undefined,
     actions: [More(h, title, target)],
     gutter: pin ? { fold: pin.grip } : true,
     here,

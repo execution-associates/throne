@@ -4,7 +4,7 @@ import { Effect, Stream } from "effect"
 import { type Chat, readChats } from "./client.ts"
 
 export const watchClaudeChats = <M>(listed: (chats: ReadonlyArray<Chat>) => M) =>
-  Subscription.make("claude-sidebar", "30 seconds", (every) =>
+  Subscription.make("claude-sidebar", "8 seconds", (every) =>
     Stream.tick(every).pipe(
       Stream.mapEffect(() => Effect.promise(readChats)),
       Stream.filter((answer) => answer.ok),

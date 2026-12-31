@@ -11,6 +11,7 @@ export const Chat = Schema.Struct({
   icon: Schema.String,
   color: Schema.String,
   archived: Schema.Boolean,
+  busy: Schema.Literals(["working", "waiting", ""]),
 })
 export type Chat = typeof Chat.Type
 
@@ -64,13 +65,34 @@ export const readBeside = (chat: string) =>
   )
 
 const Chats = Schema.Struct({ chats: Schema.Array(Chat) })
-const Page = Schema.Struct({ messages: Schema.Array(Said), before: Schema.String })
+export const Card = Schema.Struct({
+  request: Schema.String,
+  session: Schema.String,
+  title: Schema.String,
+  rows: Schema.Array(Schema.Struct({ label: Schema.String, value: Schema.String })),
+  answerable: Schema.Boolean,
+})
+export type Card = typeof Card.Type
+
+const Page = Schema.Struct({
+  asks: Schema.Array(Card),
+  messages: Schema.Array(Said),
+  before: Schema.String,
+  busy: Schema.Literals(["working", "waiting", ""]),
+})
 
 const at = (...parts: ReadonlyArray<string>) =>
   ["/api/claude-chats", ...parts.filter(Boolean).map(encodeURIComponent)].join("/")
 
 export const pinChat = (chat: string, pinned: boolean) =>
   send(() => undefined)("POST", at(chat, "pin"), { pinned })
+
+export const answerCard = (chat: string, card: Card, allow: boolean) =>
+  send(() => undefined)("POST", at(chat, "answer"), {
+    session: card.session,
+    request: card.request,
+    allow,
+  })
 
 export const readChats = () => send(Schema.decodeUnknownSync(Chats))("GET", at())
 /** A chat's messages, or one thread's; `before` asks for the ones before those read. */
