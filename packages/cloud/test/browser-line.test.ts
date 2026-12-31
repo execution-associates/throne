@@ -663,3 +663,28 @@ test("a service worker needs browser interception before its renderer can answer
   await comes(() => it.run.closeSession.mock.calls.length > 0)
   expect(it.run.closeSession).toHaveBeenCalledTimes(1)
 })
+
+test("a press reads the new window even when Chrome takes longer to protect it than the old page takes to settle", async () => {
+  const renderer = Promise.withResolvers<void>()
+  const it = far(async ({ method, params, sessionId }) => {
+    if (method === "Runtime.evaluate" && params.expression.includes("__throneHands.what("))
+      return { result: { result: { value: { at: "https://shop.example/", x: 20, y: 30 } } } }
+    if (method === "Input.dispatchMouseEvent" && params.type === "mouseReleased") {
+      it.pages.set("popup", { url: "https://shop.example/hidden", session: "inside" })
+      const targetInfo = { type: "page", targetId: "popup" }
+      it.emit({ method: "Target.targetCreated", params: { targetInfo } })
+      it.emit({
+        method: "Target.attachedToTarget",
+        params: { targetInfo, sessionId: "protection", waitingForDebugger: true },
+      })
+    }
+    if (sessionId !== "protection") return
+    if (method === "Fetch.enable") await Bun.sleep(1000)
+    // A paused popup has no renderer to answer these commands until the browser releases it.
+    if (method.startsWith("Network.")) await renderer.promise
+    if (method === "Runtime.runIfWaitingForDebugger") renderer.resolve()
+  })
+  await it.browser.go("a", "https://shop.example/")
+  expect(await it.browser.press("a", 1)).toEqual({ page: "PAGE https://shop.example/hidden" })
+  expect(it.sent.some((one) => one.method === "Runtime.runIfWaitingForDebugger")).toBe(true)
+})
