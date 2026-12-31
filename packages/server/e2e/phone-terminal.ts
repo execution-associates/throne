@@ -216,9 +216,14 @@ export async function run(s: System) {
     await hold.end()
     await drawn(phone, "^[[D^[[D^[[D")
     await key("interrupt")
-    await phone.type(field, "echo back at $((40+2))")
+    // A field that grew with a long line is one row again once it is sent.
+    const tall = () => phone.$eval(field, (one) => one.clientHeight)
+    const empty = await tall()
+    await phone.type(field, "echo a line that needs more than one row of it, back at $((40+2))")
+    assert.ok((await tall()) > empty)
     await phone.tap(".dock-send")
     await drawn(phone, "back at 42")
+    await s.until(async () => (await tall()) === empty, "the field to be one row again")
     const shots = process.env.THRONE_E2E_SHOTS
     if (shots) await phone.screenshot({ path: `${shots}/shell.png` })
     // The rest of the keys, and the terminal's text to copy from.

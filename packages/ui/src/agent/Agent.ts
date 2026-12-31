@@ -322,7 +322,7 @@ export const AgentView = (
       PaneWork(h, model, {
         page: id,
         host: terminal,
-        mainLabel: "Agent",
+        mainLabel: hasClaudeSession(terminal) ? "Agent" : "Terminal",
         ...(hasClaudeSession(terminal) && !chatOnly() ? { view: viewOf(model, terminal) } : {}),
         main:
           viewOf(model, terminal) === "chat"

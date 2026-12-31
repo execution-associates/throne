@@ -45,8 +45,13 @@ const fullHeight = (): number => {
   return tallest.height
 }
 
+/** What each field was last fitted to: its text, the cap, its width. */
+const fitted = new WeakMap<HTMLTextAreaElement, string>()
+
 /** Fits a field to its text, up to the cap; past it the field scrolls with the caret in view. */
 export const fit = (field: HTMLTextAreaElement): void => {
+  // Fitted as it is typed in, it no longer has the height it was last looked at with.
+  fitted.delete(field)
   // A field resized by hand (resize-y) keeps the height it was given.
   if (field.dataset.sized === "hand") return
   const cap = Math.round(visibleHeight() * GROW_SHARE)
@@ -68,9 +73,6 @@ export const fit = (field: HTMLTextAreaElement): void => {
       : scrolled
 }
 
-/** What each field was last fitted to: its text, the cap, its width. */
-const fitted = new WeakMap<HTMLTextAreaElement, string>()
-
 let raf = 0
 /** Fits the fields whose text, width or cap changed since; the rest are left alone. */
 const fitAll = (): void => {
@@ -81,8 +83,8 @@ const fitAll = (): void => {
       if (!growing(field) || field.offsetParent === null) continue
       const now = `${cap}:${field.clientWidth}:${field.value}`
       if (fitted.get(field) === now) continue
-      fitted.set(field, now)
       fit(field)
+      fitted.set(field, now)
     }
   })
 }
@@ -151,12 +153,12 @@ export const followKeyboard = (): void => {
     { capture: true },
   )
   // A field drawn with text already (a draft put back, a value set by the app)
-  // and the app's own changes to a value (a send clears it) fit as they come.
+  // and the app's own changes to a value (a send clears it, and turns its button off) fit as they come.
   new MutationObserver(fitAll).observe(document.body, {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["rows", "class"],
+    attributeFilter: ["rows", "class", "disabled"],
   })
   window.addEventListener("resize", fitAll)
 }

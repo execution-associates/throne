@@ -6379,8 +6379,10 @@ export const App = Html.component({
           const botTerminal = terminalOfBot(world.terminals, bot.name)
           const page = botPage(bot.name)
           const state = botState(world, bot)
-          const onTerminal =
-            place.tab === "terminal" && (!model.narrow || botTerminal !== undefined)
+          // A bot that is not running has no terminal to pick on a phone.
+          const pick =
+            !chatOnly() && botTerminal !== undefined && state !== "stopped" && state !== "starting"
+          const onTerminal = place.tab === "terminal" && (!model.narrow || pick)
           // Its pane: its chat or its terminal, and its tabs beside (its shells, its Files).
           const work =
             place.tab === "chat" || place.tab === "terminal"
@@ -6388,7 +6390,7 @@ export const App = Html.component({
                   page,
                   host: botTerminal,
                   mainLabel: onTerminal ? "Terminal" : "Chat",
-                  ...(chatOnly() ? {} : { view: onTerminal ? "terminal" : "chat" }),
+                  ...(pick ? { view: onTerminal ? "terminal" : "chat" } : {}),
                   main:
                     onTerminal && botTerminal
                       ? Screen(h, model, botTerminal)
