@@ -98,9 +98,9 @@ export const AppRoute = Route.union({
   /** What passed through throne. */
   Log: Route.make("/log"),
   /** Duet channels and Claude projects, as chats. */
-  Claude: Route.make("/claude"),
-  ClaudeChat: Route.make("/claude/:chat", { params: { chat: Schema.String } }),
-  ClaudeThread: Route.make("/claude/:chat/:thread", {
+  Claude: Route.make("/chats"),
+  ClaudeChat: Route.make("/chats/:chat", { params: { chat: Schema.String } }),
+  ClaudeThread: Route.make("/chats/:chat/:thread", {
     params: { chat: Schema.String, thread: Schema.String },
   }),
   /** The old Pushes tab, kept so its links still parse: it opens Webhooks. */

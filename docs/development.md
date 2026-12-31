@@ -1599,7 +1599,7 @@ away, and its pushes wait. `send_to_duet` and `send_to_claude_project` write to 
 `list_coordinators` lists both. `THRONE_CLAUDE_SESSIONS_URL` puts a stand-in in place of Claude's API, for the
 end-to-end tests.
 
-The Claude page (`ui/src/claude/`, `/claude`) has the same channels and projects as chats: their timelines,
+The Claude page (`ui/src/claude/`, `/chats`) has the same channels and projects as chats: their timelines,
 threads and a composer, over `/api/claude-chats` (`claude-chats.ts`), which calls the channel API claude.ai's
 own app does. A Duet channel is found by its coordinator's session, which says the channel it is for. The page
 reads the open chat every 4 seconds. A message posted there is the person's own, so the routes are no actions:
