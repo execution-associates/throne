@@ -3,7 +3,7 @@ import { buildRevision } from "../src/jobs/build.ts"
 import { checkCodeCap } from "../src/jobs/hook-check.ts"
 import { RevisionChecks } from "../src/jobs/runner.ts"
 import { needsPortCheck } from "../src/jobs/services.ts"
-import { waitForWorker, workerBuild, workerCheck, workerText } from "../src/jobs/work.ts"
+import { waitForWorker, workerPid, workerBuild, workerCheck, workerText } from "../src/jobs/work.ts"
 
 test("a revision shares a pending read, its answer and a miss until rebuilt", async () => {
   let reads = 0
@@ -163,4 +163,26 @@ test("a stopped worker cannot hold a turn even when the launcher cannot signal i
     proc.kill("SIGKILL")
     await proc.exited
   }
+})
+
+test("a late worker is named by the process id it said first, and nothing else it says", async () => {
+  expect(workerPid("4242\n{}")).toBe("4242")
+  for (const said of ["", "4242", "-1\n", "0\n", "1 2\n", "$(id)\n", "x\n4242\n"])
+    expect(workerPid(said)).toBeUndefined()
+  let said = ""
+  const proc = Bun.spawn(["/bin/sh", "-c", "echo $$; exec sleep 30"], {
+    stdout: "pipe",
+    stderr: "ignore",
+  })
+  await expect(
+    waitForWorker(
+      proc,
+      300,
+      1024,
+      async () => {},
+      (text) => (said = text),
+    ),
+  ).rejects.toThrow("timed out")
+  expect(workerPid(said)).toBe(String(proc.pid))
+  await proc.exited
 })

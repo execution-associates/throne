@@ -138,6 +138,8 @@ if (process.argv.includes("--after-reboot")) {
   assert.equal(marker(), "f")
   for (const role of ["local", "bots", "models", "access"])
     run("systemctl", "is-active", `throne-${role}-proxy.socket`)
+  assert.equal(run("ss", "-Hlnt", "sport = :5432"), "", "Postgres listens on TCP")
+  assert.equal(run("stat", "-L", "-c", "%U %G %a", "/var/run/postgresql"), "postgres postgres 2775")
   console.log("a reboot in the middle of an update put", before.version, "back whole")
   process.exit(0)
 }

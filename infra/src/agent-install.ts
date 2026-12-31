@@ -1,6 +1,6 @@
 // A root-only first boot on Ubuntu. There is no SSH deploy key or elevated
 // deploy account here. The bootstrap supplies pinned bun and herdr-core.
-import { createHash, randomBytes } from "node:crypto"
+import { createHash } from "node:crypto"
 import { chmodSync, existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs"
 import { attempt, fail, must, output, root } from "./checkout.ts"
 import { join } from "node:path"
@@ -9,6 +9,8 @@ import { platformOf } from "./published.ts"
 const bin = "/usr/local/bin"
 const updates = ["/usr/local/lib/throne-update", "/var/lib/throne-update"]
 const proxy = "/usr/lib/systemd/systemd-socket-proxyd"
+const socketFolder = "/var/run/postgresql"
+const databaseUrl = `postgresql://throne@localhost:5432/throne?host=${socketFolder}`
 const write = (path: string, text: string, mode = 0o644) => {
   writeFileSync(path, text, { mode, flag: "wx" })
   chmodSync(path, mode)
@@ -85,14 +87,41 @@ export async function installAgents() {
     }
     uid = await output(["id", "-u", "throne"])
     const agents = await output(["id", "-u", "agents"])
-    const password = randomBytes(32).toString("hex")
-    await must(["runuser", "-u", "postgres", "--", "psql", "-Xq", "-v", "ON_ERROR_STOP=1"], {
-      cwd: "/",
-      stdin: `CREATE ROLE throne LOGIN PASSWORD '${password}';\nCREATE DATABASE throne OWNER throne;\n`,
-    })
+    // throne signs in over Postgres's Unix socket, where the server knows the
+    // account that asks: there is no password, and no port for `agents` to take.
+    const postgres = async (sql: string) =>
+      output(["runuser", "-u", "postgres", "--", "psql", "-XAtq", "-v", "ON_ERROR_STOP=1"], {
+        cwd: "/",
+        stdin: sql,
+      })
+    await postgres("CREATE ROLE throne LOGIN;\nCREATE DATABASE throne OWNER throne;")
+    // Nothing may put its own socket in the server's place.
+    const [owner = "", mode = ""] = (
+      await output(["stat", "-L", "-c", "%U %a", socketFolder])
+    ).split(" ")
+    if (owner !== "postgres" || Number.parseInt(mode, 8) & 0o002)
+      return fail(`${socketFolder} must belong to postgres and not be writable by everybody.`)
+    if ((await output(["id", "-nG", "agents"])) !== "agents")
+      return fail("The agents account must be in no group but its own.")
+    await must(
+      ["runuser", "-u", "throne", "--", "psql", "-Xwq", "-d", databaseUrl, "-c", "SELECT 1"],
+      { cwd: "/", quiet: true },
+    )
+    // TCP is closed unless something else here has a database or a password.
+    const others = await postgres(`SELECT
+    (SELECT count(*) FROM pg_database WHERE datname NOT IN ('postgres', 'template0', 'template1', 'throne'))
+    + (SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL)`)
+    if (others === "0") {
+      await postgres("ALTER SYSTEM SET listen_addresses = '';")
+      await must(["systemctl", "restart", "postgresql"])
+      for (let i = 0; (await postgres("SHOW listen_addresses").catch(() => "-")) !== ""; i++) {
+        if (i > 60) return fail("PostgreSQL did not come back without TCP.")
+        await Bun.sleep(500)
+      }
+    }
     // Test the effective rules as the work account, including Unix sockets
     // which the loopback firewall cannot cover. Never send a password.
-    for (const host of ["/var/run/postgresql", "127.0.0.1", "::1"]) {
+    for (const host of [socketFolder, "127.0.0.1", "::1"]) {
       for (const role of ["throne", "postgres", "agents"]) {
         const login = Bun.spawnSync(
           [
@@ -133,7 +162,7 @@ export async function installAgents() {
     }
     write(
       "/etc/throne.env",
-      `THRONE_PORT=8290\nTHRONE_AGENT_MACHINE=home\nTHRONE_DATABASE_URL=postgresql://throne:${password}@127.0.0.1:5432/throne\n`,
+      `THRONE_PORT=8290\nTHRONE_AGENT_MACHINE=home\nTHRONE_DATABASE_URL=${databaseUrl}\n`,
       0o600,
     )
     await must(["install", "-d", "-m755", ...updates, `${updates[0]}/home`])

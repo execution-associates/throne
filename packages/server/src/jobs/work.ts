@@ -50,7 +50,10 @@ export async function jobWork<K extends keyof typeof operations>(
 ): Promise<Awaited<ReturnType<(typeof operations)[K]>>> {
   if (!agentMachine) return Reflect.apply(operations[key], undefined, args)
   const run = async () => {
-    const proc = Bun.spawn([...agentLauncher.split(" "), "exec /usr/local/bin/throne job-work"], {
+    // The shell says its process id, which the worker keeps, so that one that
+    // does not answer can be ended from its own account.
+    const launch = "echo $$; exec /usr/local/bin/throne job-work"
+    const proc = Bun.spawn([...agentLauncher.split(" "), launch], {
       cwd: "/",
       env: {},
       stdin: new Response(JSON.stringify({ key, args })),
@@ -60,7 +63,8 @@ export async function jobWork<K extends keyof typeof operations>(
     // A build has four steps of up to three minutes each (build.ts).
     const ms =
       key === "buildRevision" ? 780_000 : key === "checkOf" || key === "ports" ? 10_000 : 30_000
-    return waitForWorker(proc, ms, key === "buildRevision" ? 8 * MiB : MiB, async (code, text) => {
+    const decode = async (code: number, said: string) => {
+      const text = said.slice(said.indexOf("\n") + 1)
       if (code !== 0) throw new Error(`Could not ${key} as the work user`)
       const { result } = JSON.parse(text)
       if (key === "buildRevision")
@@ -76,9 +80,28 @@ export async function jobWork<K extends keyof typeof operations>(
       )
         throw new Error("Invalid service ports from the work user")
       return result
-    })
+    }
+    const limit = key === "buildRevision" ? 8 * MiB : MiB
+    return waitForWorker(proc, ms, limit, decode, endWorker)
   }
   return key === "buildRevision" ? buildRevision.inTurn(run) : run()
+}
+
+// A stopped worker takes no signal through sudo, but SIGKILL from its own
+// account ends it. What it said is untrusted: only a process id is read, and
+// whatever that names is signalled as `agents`.
+export const workerPid = (said: string) => /^([1-9][0-9]{0,9})\n/.exec(said)?.[1]
+function endWorker(said: string) {
+  const pid = workerPid(said)
+  if (!pid || pid === "1") return
+  Bun.spawn([...agentLauncher.split(" "), `kill -KILL ${pid}`], {
+    cwd: "/",
+    env: {},
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "ignore",
+    timeout: 10_000,
+  }).unref()
 }
 
 // The launcher may be unable to signal its child, or a descendant may keep
@@ -88,8 +111,11 @@ export async function waitForWorker<T>(
   ms: number,
   limit: number,
   decode: (code: number, text: string) => Promise<T>,
+  /** Called at the deadline with what it had said by then. */
+  late: (said: string) => void = () => {},
 ): Promise<T> {
   const reader = proc.stdout.getReader()
+  const chunks: Uint8Array[] = []
   let timer: ReturnType<typeof setTimeout> | undefined
   let expired = false
   try {
@@ -97,10 +123,11 @@ export async function waitForWorker<T>(
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           expired = true
+          late(Buffer.concat(chunks).toString("utf8"))
           reject(new Error("Job worker timed out"))
         }, ms)
       }),
-      Promise.all([proc.exited, readWorker(reader, limit)]).then(([code, text]) => {
+      Promise.all([proc.exited, readWorker(reader, limit, chunks)]).then(([code, text]) => {
         // Cancelling the pipe can resolve a pending read with partial output.
         if (expired) throw new Error("Job worker timed out")
         return decode(code, text)
@@ -129,8 +156,11 @@ const MiB = 1024 * 1024
 export async function workerText(stream: ReadableStream<Uint8Array>, limit: number) {
   return readWorker(stream.getReader(), limit)
 }
-async function readWorker(reader: ReadableStreamDefaultReader<Uint8Array>, limit: number) {
-  const chunks: Uint8Array[] = []
+async function readWorker(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  limit: number,
+  chunks: Uint8Array[] = [],
+) {
   let bytes = 0
   for (;;) {
     const { value, done } = await reader.read()

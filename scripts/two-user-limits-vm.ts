@@ -161,10 +161,7 @@ export default check(() => answer({body:{heard:true}}))`,
   assert(waited >= 780, `the fifth build started early, after ${waited}s`)
   await Promise.all(first)
   console.log("the fifth build ran after", waited, "s")
-  for (const pid of stopped) {
-    // One by one, and only what is still that stopped worker.
-    if (workers().includes(pid)) process.kill(Number(pid), "SIGKILL")
-  }
+  // At their deadline throne ends them from their own account.
   await wait("stopped workers gone", () => workers().every((pid) => !stopped.has(pid)))
 }
 // Without one of its sockets throne does not start, and says which. Its units
@@ -181,6 +178,48 @@ run("systemctl", "start", "throne-access-proxy.socket")
 run("systemctl", "start", "throne")
 await healthy()
 console.log("throne refused to start without its Access socket")
+// Postgres is reached through its socket alone: `agents` holding the TCP port
+// gets nothing, and it cannot take the socket's place while Postgres is away.
+const socketFolder = "/var/run/postgresql"
+const throneEnv = readFileSync("/etc/throne.env", "utf8")
+assert(throneEnv.includes(`postgresql://throne@localhost:5432/throne?host=${socketFolder}\n`))
+assert.equal(run("ss", "-Hlnt", "sport = :5432"), "", "Postgres listens on TCP")
+const squatter = Bun.spawn(
+  [
+    "runuser",
+    "-u",
+    "agents",
+    "--",
+    "bun",
+    "-e",
+    `let taken = 0
+Bun.listen({ hostname: "127.0.0.1", port: 5432, socket: { data() {}, open() { console.log("connected", ++taken) } } })
+console.log("listening")`,
+  ],
+  { cwd: "/", stdout: "pipe", stderr: "inherit" },
+)
+const heard = squatter.stdout.getReader()
+assert.equal(new TextDecoder().decode((await heard.read()).value), "listening\n")
+run("systemctl", "stop", "postgresql")
+await wait("Postgres stopped", () => !existsSync(`${socketFolder}/.s.PGSQL.5432`))
+assert.equal(run("stat", "-L", "-c", "%U %G %a", socketFolder), "postgres postgres 2775")
+assert(
+  !Bun.spawnSync(["runuser", "-u", "agents", "--", "touch", `${socketFolder}/.s.PGSQL.5432`], {
+    stderr: "ignore",
+  }).success,
+)
+run("systemctl", "restart", "throne")
+run("systemctl", "start", "postgresql")
+await healthy()
+squatter.kill()
+let taken = ""
+for (;;) {
+  const { value, done } = await heard.read()
+  if (done) break
+  taken += new TextDecoder().decode(value)
+}
+assert.equal(taken, "", "something connected to the TCP port")
+console.log("Postgres came back on its socket alone; agents' listener on 5432 heard nothing")
 // The agents account may ask root for nothing.
 for (const argv of [
   ["sudo", "-n", "/usr/local/sbin/throne-update-request", "99.0.0"],

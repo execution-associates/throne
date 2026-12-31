@@ -2529,6 +2529,11 @@ job builds and runs share the `agents` account. The bots listener on loopback
 (port 8390 by default) accepts bot tokens and per-run job SDK tokens. It does
 not serve the owner API. Administrators with access to the machine or its disk can still read it.
 
+Throne reaches Postgres through its Unix socket, where the server takes the account that asks
+(peer authentication), so there is no password. The installer closes Postgres's TCP listener
+when no other database or password on the machine could need it, and requires the socket's
+folder to belong to `postgres` and not be writable by everybody.
+
 systemd holds the four loopback ports (8290, 8390, 8381 and 8096) and passes each on to a
 socket only `throne` can reach, so `agents` can't listen there while Throne restarts. Access
 is on port 8096, whatever Settings asks. Throne does not start without the four sockets.
