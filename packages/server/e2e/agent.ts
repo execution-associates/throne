@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { mkdir, readdir, readFile, readlink, rm, writeFile } from "node:fs/promises"
+import { voice } from "./voice.ts"
 import { expect } from "bun:test"
 import { mcpHeaders, modernParams, type Parked } from "@throne/protocol"
 import type { AgentAskView } from "../src/agent-asks.ts"
@@ -72,6 +73,13 @@ export async function run(s: System) {
   await shown("Echo Survey the harbor")
   const address = new URL(page.url()).pathname.split("/")[2]!
   assert.match(address, /^t[0-9a-z]+$/)
+  const mic = `${base}/api/mic?t=${address}`
+  assert.equal((await fetch(mic)).status, 403)
+  assert.equal(
+    (await fetch(mic.replace(base, s.bots), { headers: { "x-throne-mic": "1" } })).status,
+    404,
+  )
+  await voice(s, address)
   await send("Report the weather")
   await shown("Echo Report the weather")
   // A wide column in an answer's table leaves the narrow one beside it its whole words.
@@ -746,6 +754,8 @@ export async function run(s: System) {
   await running("bash")
   await Bun.$`hc send ${address} ${"claude -c --model sonnet"}`.env(s.env).quiet()
   await running("claude")
+  // Leaving Claude for the shell can keep this page in Terminal after resume.
+  await press('.mode-toggle button[aria-label="Chat"]')
   await send("Which mod?")
   await shown("Mod --plugin-dir=")
 

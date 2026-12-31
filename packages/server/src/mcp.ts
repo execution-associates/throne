@@ -18,9 +18,9 @@ export interface Tool {
   /** For the client, not the model: an MCP App's view (`ui.resourceUri`) and who may call it. */
   readonly _meta?: Record<string, unknown>
   /** Answers the text the model reads. A thrown error becomes a tool error. */
-  readonly run: (args: Record<string, unknown>) => Promise<string>
+  readonly run: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<string>
   /** A whole answer, pictures and all, in place of run's text (a browser tool's). */
-  readonly answer?: (args: Record<string, unknown>) => Promise<ToolAnswer>
+  readonly answer?: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<ToolAnswer>
 }
 
 /** A tool call's answer as MCP carries it. */
@@ -65,30 +65,36 @@ const catalog = Effect.flatMap(RequestTools, (tools) =>
 )
 const descriptor = Schema.decodeUnknownSync(McpSchema.Tool)
 const answer = Schema.decodeUnknownSync(McpSchema.CallToolResult)
+// MCP decodes image data to bytes. Encode it again at the JSON boundary of the link.
+export const encodeToolAnswer = Schema.encodeSync(McpSchema.CallToolResult)
+export const encodeTool = Schema.encodeSync(McpSchema.Tool)
+/** Shared by local MCP and the machine end of the assistant link. */
+export const describeTool = ({ name, description, inputSchema, _meta }: Tool) =>
+  descriptor({ name, description, inputSchema, ...(_meta ? { _meta } : {}) })
+
+export const callTool = async (tool: Tool, args: Record<string, unknown>, signal?: AbortSignal) => {
+  try {
+    signal?.throwIfAborted()
+    if (tool.answer) return answer(await tool.answer(args, signal))
+    return new McpSchema.CallToolResult({
+      content: [{ type: "text", text: await tool.run(args, signal) }],
+    })
+  } catch (error) {
+    return new McpSchema.CallToolResult({
+      content: [{ type: "text", text: error instanceof Error ? error.message : "failed" }],
+      isError: true,
+    })
+  }
+}
+
 const registrations = McpServer.toolSource({
-  list: Effect.map(catalog, (tools) =>
-    tools.map(({ name, description, inputSchema, _meta }) =>
-      descriptor({ name, description, inputSchema, ...(_meta ? { _meta } : {}) }),
-    ),
-  ),
+  list: Effect.map(catalog, (tools) => tools.map(describeTool)),
   call: (name, args) =>
     Effect.gen(function* () {
       // A call can arrive without a list, or after the caller's grants changed.
       const tool = (yield* catalog).find((item) => item.name === name)
       if (!tool) return yield* new Cause.NoSuchElementError()
-      return yield* Effect.promise(async () => {
-        try {
-          if (tool.answer) return answer(await tool.answer(args))
-          return new McpSchema.CallToolResult({
-            content: [{ type: "text", text: await tool.run(args) }],
-          })
-        } catch (error) {
-          return new McpSchema.CallToolResult({
-            content: [{ type: "text", text: error instanceof Error ? error.message : "failed" }],
-            isError: true,
-          })
-        }
-      })
+      return yield* Effect.promise(() => callTool(tool, args))
     }),
 })
 

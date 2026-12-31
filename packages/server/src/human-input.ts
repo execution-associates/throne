@@ -6,15 +6,16 @@ const control = (byte: number) => byte < 32 || byte === 127
 const uint = (field: string) =>
   /^\d+$/.test(field) && Number(field) <= 0xffff_ffff ? Number(field) : NaN
 
-type Snapshot = { count: number; lastKeyAt: number | null; slash: boolean }
+type KeyTime = { at: number }
+type Snapshot = { count: number; lastKeyAt: KeyTime | null; slash: boolean }
 type Reply = Snapshot & { kind: "start" | "code" | "body" | "st" }
 
 class Gate {
   count = 0
-  lastKeyAt: number | null = null
+  lastKeyAt: KeyTime | null = null
   private slash = false
   private sequence = ""
-  private before: number | null = null
+  private before: KeyTime | null = null
   private pasting = false
   private reply: Reply | undefined
   private viewer: number | undefined
@@ -108,7 +109,7 @@ class Gate {
     return false
   }
 
-  track(bytes: Uint8Array, now: number, viewer?: number) {
+  track(bytes: Uint8Array, now: KeyTime, viewer?: number) {
     const same = this.viewer === viewer
     if (!same) {
       this.reply = undefined
@@ -160,6 +161,8 @@ class Gate {
         this.slash = false
       }
     }
+    // A completed terminal reply restores the previous key, even in the same millisecond.
+    return this.lastKeyAt === now && !this.sequence && !this.reply
   }
 }
 
@@ -169,22 +172,23 @@ export class HumanInput {
 
   read(address: string) {
     const gate = this.activity.get(address)
-    return { lastKeyAt: gate?.lastKeyAt ?? null, typing: (gate?.count ?? 0) > 0 }
+    return { lastKeyAt: gate?.lastKeyAt?.at ?? null, typing: (gate?.count ?? 0) > 0 }
   }
 
-  keys(address: string, bytes: Uint8Array, viewer?: number, blocked = false): void {
+  keys(address: string, bytes: Uint8Array, viewer?: number, blocked = false): boolean {
     const gate = this.activity.get(address) ?? new Gate()
     // A dialog consumes the key. Keep the draft under it intact.
     const count = gate.count
-    gate.track(bytes, this.now(), viewer)
+    const typed = gate.track(bytes, { at: this.now() }, viewer)
     if (blocked) gate.count = count
     this.activity.set(address, gate)
+    return typed
   }
 
   composer(address: string, typing: boolean): void {
     const gate = new Gate()
     gate.count = Number(typing)
-    gate.lastKeyAt = this.now()
+    gate.lastKeyAt = { at: this.now() }
     this.activity.set(address, gate)
   }
 

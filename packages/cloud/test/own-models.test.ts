@@ -59,7 +59,10 @@ const chain = async (of: string, ...by: string[]) =>
   })
 
 test("an account of the person's own is used by who is on it, isn't counted, and its key is nowhere", async () => {
-  expect((await put(ann, one())).status).toBe(200)
+  await tool(program, "update_providers", {
+    providers: [one()],
+    was: (await tool(program, "list_providers", {})).providers,
+  })
   // What the provider lists is read by itself, without the key that it repeats.
   const listed = await until(async () => {
     const had = await mine()
@@ -118,7 +121,7 @@ test("an account of the person's own is used by who is on it, isn't counted, and
   expect(JSON.stringify((await ann.ask("GET", "/api/providers")).body)).not.toContain(key)
 }, 90_000)
 
-test("a key is of the address that it was given for, and only the person sets one", async () => {
+test("a provider key stays with its origin and program HTTP requests cannot change it", async () => {
   await put(ann, one())
   const elsewhere: Request[] = []
   hosts.set("taker.example", (request) => {

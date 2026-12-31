@@ -144,7 +144,7 @@ declare namespace chrome {
   }
   namespace tabs {
     const onActivated: Event<(tab: { tabId: number; windowId: number }) => void>
-    const onUpdated: Event<(id: number, changes: { groupId?: number }) => void>
+    const onUpdated: Event<(id: number, changes: { groupId?: number; status?: string }) => void>
   }
   namespace action {
     function setPopup(opts: { tabId: number; popup: string }): Promise<void>

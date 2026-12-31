@@ -8,7 +8,8 @@ chrome.runtime.onConnectExternal.addListener((port) => {
   if (from?.frameId !== 0 || !from.origin || !origins().includes(from.origin) || !from.tab?.id)
     return
   pages.add(port)
-  const changed = () => void chrome.runtime.sendMessage({ refresh: true }).catch(() => {})
+  const changed = (forget = false) =>
+    void chrome.runtime.sendMessage({ refresh: true, forget }).catch(() => {})
   changed()
   port.onDisconnect.addListener(() => {
     pages.delete(port)
@@ -18,7 +19,7 @@ chrome.runtime.onConnectExternal.addListener((port) => {
   })
   port.onMessage.addListener(({ id, result }) => {
     if (id === "reach") {
-      changed()
+      changed(result === "locked" || result === "signedOut")
       return
     }
     const request = pending.get(id)
@@ -62,7 +63,12 @@ export function bridge(
     }
   })
   chrome.tabs.onUpdated.addListener((id, change) => {
+    // Chrome resets tab-specific action values on a cross-document navigation.
     if (change.groupId !== undefined) void popup(id)
+    else if (change.status)
+      void tabs().then((all) => {
+        if (Object.values(all).includes(id)) void popup(id)
+      })
   })
   chrome.action.onClicked.addListener(
     (tab) => void chrome.sidePanel.open({ windowId: tab.windowId }),
@@ -107,7 +113,7 @@ export function bridge(
       const last = await forNow<{ id: number } | undefined>("thronePage", undefined)
       return {
         state:
-          last && (await chrome.tabs.get(last.id).catch(() => undefined)) ? "locked" : "closed",
+          last && (await chrome.tabs.get(last.id).catch(() => undefined)) ? "offline" : "closed",
       }
     }
     const result = await request(port, found.agent, action)
@@ -121,6 +127,8 @@ export function bridge(
       !pages.has(port)
     )
       return { state: "empty" }
+    if (result && typeof result === "object" && "state" in result && result.state === "chat")
+      return { ...result, machine: now.machine }
     return result
   }
   chrome.runtime.onMessage.addListener((what, from, reply) => {

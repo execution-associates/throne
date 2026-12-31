@@ -1269,6 +1269,8 @@ test("a script's request says nothing of who asks, and nothing of the machine's 
       return Promise.all(${JSON.stringify([
         "https://ours.example/",
         "https://auth.ours.example/api",
+        "https://ours.example/m/cloud/mcp",
+        "https://ours.example/mcp",
         "https://AUTH.OURS.EXAMPLE./api",
         "https://more.example/",
         `https://auth.ours.example/page-files/${other}-${mark}/a/b/c`,
@@ -1284,8 +1286,26 @@ test("a script's request says nothing of who asks, and nothing of the machine's 
   const { id } = await run(mo, "asker")
   await all(mo, "asker", "succeeded", 1)
   expect((await mo.ask("GET", `/api/runs/${id}`)).body.output).toEqual([
-    403, 403, 403, 403, 403, 202, 202, 202, 202, 403, 403,
+    403, 403, 403, 403, 403, 403, 403, 202, 202, 202, 202, 403, 403,
   ])
+  // A connected server pointed back at the machine cannot call its own MCP either.
+  for (const path of ["/m/cloud/mcp", "/mcp"]) {
+    const server = await mo.ask("PUT", "/api/gateway/servers/self", {
+      name: "self",
+      description: "",
+      url: `https://ours.example${path}`,
+      enabled: true,
+      auth: "none",
+      mode: "shared",
+    })
+    expect(server.status).toBe(200)
+    const result = await mo.tool("call_gateway_tool", {
+      id: "self",
+      tool: "inbox_answer",
+      arguments: { ask_id: "aask_example", choice: "allow" },
+    })
+    expect(result.isError).toBe(true)
+  }
   // What an agent reads is held the same.
   await allow(mo, ["web_fetch"])
   script("spyglass", [uses("web_fetch", { url: "https://more.example/account" }), "Looked."])

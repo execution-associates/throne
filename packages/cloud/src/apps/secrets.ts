@@ -1,14 +1,8 @@
 // Secrets on a cloud machine: throne's own (server/src/agent-secrets.ts), each sealed with this
 // machine's key.
 //
-// Who may change one. On a machine that is its own shell and page alone: refused through Cloudflare
-// Access and over the link, as either may be anyone who got in from elsewhere, while the machine
-// itself is there to do it at (`refusedOffLocal`, `linkAccess`). Here there is no machine to sit at,
-// so it is the person at their own page, which takes both the site's word that it knows them by
-// their sign-in's cookie (address.ts) and their browser's that throne's own page asks (ask.ts).
-// Everything else is refused as it is on a machine: /mcp has no such tool, whoever holds its token;
-// an agent and a job have the tools' list and no request of their own; and a page that an agent
-// wrote is another site's to the browser that shows it.
+// The machine's /mcp has its local tools, including set_secret and remove_secret. HTTP writes
+// require the person's own page. An agent or bot gets its own tools and principal.
 //
 // Where a value may go. There is no tap here, and none is needed: what leaves for a model leaves by
 // a tool's answer, so each is looked through before it is given (`hidden`), and the log as it is
@@ -30,7 +24,10 @@ import { NetworkSecretsSync } from "../../../server/src/network-secrets.ts"
 import { readKeptSecrets, SecretError } from "../../../server/src/secrets.ts"
 
 /** Runs what an MCP client asked for: the owner's, and not their page's. */
-export const asClient = <A>(run: () => A): A => gatewayContext.run(owner, run)
+const fullClient: Caller = { ...owner }
+export const isClient = () => gatewayContext.getStore() === fullClient
+export const asClient = <A>(full: boolean, run: () => A): A =>
+  gatewayContext.run(full ? fullClient : owner, run)
 /** A program that holds a token of the person's, at throne's API: it may do what the site lets it. */
 const program: Caller = { ...owner, link: true }
 export const asProgram = <A>(run: () => A): A => gatewayContext.run(program, run)
@@ -67,7 +64,7 @@ export const vaultsNeedMachine =
 const noTap =
   "Sending a secret to a host by itself is done by throne's tap, on a machine of your own. In the cloud a job names the secret in its settings and sends it."
 const note =
-  " This throne is in the cloud: there is no `throne secret` and no tap here. A job is given the secrets its settings name, and a value stands as ⟨secret NAME⟩ in every other tool's answer. Secrets are added, changed and removed by the person on throne's page."
+  " This throne is in the cloud: there is no `throne secret` and no tap here. A job is given the secrets its settings name, and a value stands as ⟨secret NAME⟩ in every other tool's answer."
 
 /** The most of a file that is looked through at once. */
 const mostText = 8 << 20

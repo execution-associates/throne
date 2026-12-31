@@ -97,21 +97,22 @@ export interface SessionProve {
   readonly t: "prove"
   readonly challenge: string
   readonly passkey: string
+  /** This machine accepts a grant for all of the person's MCP tools. */
+  readonly fullAssistant?: boolean
+  readonly guest?: boolean
 }
-/**
- * What an assistant may do on a machine: see how things stand, or start and message agents too,
- * which is to run code there. The machine holds it to that (server/src/managed/assistant.ts).
- */
-export type AssistantLevel = "read" | "act"
+/** Read and Act remain valid for connections made by earlier clients. */
+export type AssistantLevel = "read" | "act" | "full"
 
-/** Once the passkey signed for exactly that one. The machine then ends the channel. */
+/** For Full, only tool discovery is available until this browser confirms site consent. */
 export interface AssistantIn {
-  readonly t: "assistant-in"
+  readonly t: "assistant-in" | "assistant-kept"
   readonly id: string
 }
 
 /** What the browser answers. */
 export type SessionShown =
+  | { readonly t: "assistant-keep"; readonly id: string }
   /**
    * Instead of opening the machine: lets an assistant in, whose key somebody else holds. The
    * machine asks for the passkey anew, over a challenge that names all of this.

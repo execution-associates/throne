@@ -30,7 +30,7 @@ import {
 import type { AskViews } from "./ask-views.ts"
 import type { Tool } from "./mcp.ts"
 import { pageOf, titleOf } from "./push.ts"
-import { headerOf } from "@throne/protocol"
+import { askOptionLabels, headerOf } from "@throne/protocol"
 
 export interface AgentAskDeps {
   readonly asks: AgentAsks
@@ -738,7 +738,7 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
  * answer, drop and reopen. ask_user's tools only reach the caller's own asks.
  */
 export function inboxAskTools(deps: Pick<AgentAskDeps, "asks">): ReadonlyArray<Tool> {
-  const text = (out: unknown) => JSON.stringify(out, null, 2)
+  const text = (out: unknown) => JSON.stringify(out, askOptionLabels, 2)
   const idOnly = {
     type: "object",
     properties: { ask_id: { type: "string" } },

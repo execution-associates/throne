@@ -164,12 +164,15 @@ test("a pattern that would take for ever is not tried, and the event with it is 
   expect(events).not.toContain("slow_stuck")
 }, 60_000)
 
-test("nobody in the cloud says where events are sent out to", async () => {
-  expect((await ann.rpc("tools/list", {})).result.tools.map((one: any) => one.name)).not.toContain(
+test("a client can set event policy through MCP", async () => {
+  expect((await ann.rpc("tools/list", {})).result.tools.map((one: any) => one.name)).toContain(
     "set_mcp_event_policy",
   )
+  expect((await ann.tool("set_mcp_event_policy", { allowedUrls: [], grants: [] })).isError).toBe(
+    false,
+  )
   const set = await ann.ask("PUT", "/api/mcp-events/policy", { allowedUrls: [], grants: [] })
-  expect(set.status).toBe(404)
+  expect(set.status).toBe(403)
 })
 
 test("answers and catalogues without end, and pages too large, are not taken into memory", async () => {

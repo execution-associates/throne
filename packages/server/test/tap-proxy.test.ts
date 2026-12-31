@@ -161,3 +161,131 @@ test("a login goes to Anthropic with its request and nowhere else, and a secret 
     await rm(dir, { recursive: true })
   }
 })
+
+test.if(hasOpenssl)(
+  "only voice upgrades through CONNECT, with the session's headers and masks",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "throne-voice-"))
+    const path = "/api/ws/speech_to_text/voice_stream"
+    const seen: Request[] = []
+    const closed = Promise.withResolvers<[number, string]>()
+    const upstream = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request, server) {
+        seen.push(request)
+        if (!request.headers.has("upgrade")) return new Response("ordinary")
+        if (!request.headers.has("authorization")) return new Response(null, { status: 401 })
+        if (
+          server.upgrade(
+            request,
+            request.headers.has("sec-websocket-protocol")
+              ? { headers: { "sec-websocket-protocol": "speech" } }
+              : {},
+          )
+        )
+          return
+        return new Response(null, { status: 400 })
+      },
+      websocket: {
+        open(ws) {
+          ws.send("ready")
+        },
+        message(ws, data) {
+          if (data === "finish") ws.close(4001, "finished")
+          else ws.send(data)
+        },
+        close(_, code, reason) {
+          if (code !== 4001) closed.resolve([code, reason])
+        },
+      },
+    })
+    const free = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } })
+    const port = free.port
+    free.stop(true)
+    const book = new MaskBook()
+    const tap = startTap({
+      dir,
+      port,
+      tap: new Tap(`http://127.0.0.1:${upstream.port}`, undefined, book),
+    })
+    const options = {
+      proxy: `http://127.0.0.1:${port}`,
+      tls: { ca: readFileSync(join(dir, "ca.crt"), "utf8") },
+    }
+    const status = async (route: string) => {
+      const response = await fetch(`https://api.anthropic.com${route}`, {
+        ...options,
+        headers: {
+          connection: "Upgrade, X-Hop",
+          "x-hop": "local",
+          "sec-websocket-extensions": "permessage-deflate",
+          upgrade: "websocket",
+          "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+          "sec-websocket-version": "13",
+        },
+      })
+      await response.text()
+      return response.status
+    }
+    const connect = (protocols?: string[]) =>
+      new WebSocket(`wss://api.anthropic.com${path}?language=en&hint=hide%20me`, {
+        ...options,
+        protocols,
+        headers: {
+          authorization: "Bearer test",
+          "user-agent": "test-agent",
+          "anthropic-beta": "voice",
+          "x-claude-code-session-id": "s1",
+        },
+      } as unknown as string[])
+    try {
+      expect(await status(path + "/other")).toBe(403)
+      expect(await status(path)).toBe(503)
+      expect(seen).toHaveLength(0)
+      book.set([{ name: "KEY", value: "hide me" }], {})
+      expect(await status(path)).toBe(401)
+      expect(seen[0]!.headers.get("x-hop")).toBeNull()
+      expect(seen[0]!.headers.get("sec-websocket-extensions")).toBeNull()
+      expect(seen[0]!.headers.get("sec-websocket-key")).not.toBe("dGhlIHNhbXBsZSBub25jZQ==")
+      const client = connect(["speech"])
+      client.binaryType = "arraybuffer"
+      const messages: unknown[] = []
+      const done = Promise.withResolvers<CloseEvent>()
+      client.onmessage = ({ data }) =>
+        messages.push(typeof data === "string" ? data : Buffer.from(data))
+      client.onclose = done.resolve
+      client.onopen = () => {
+        client.send("hide me")
+        client.send(Buffer.from("hide me"))
+        client.send("last")
+        client.send("finish")
+      }
+      const end = await done.promise
+      expect([end.code, end.reason]).toEqual([4001, "finished"])
+      expect(messages).toEqual(["ready", "⟨secret KEY⟩", Buffer.from("hide me"), "last"])
+      expect(client.protocol).toBe("speech")
+      const sent = seen[1]!
+      expect(new URL(sent.url).pathname).toBe(path)
+      expect([...new URL(sent.url).searchParams]).toEqual([
+        ["language", "en"],
+        ["hint", "⟨secret KEY⟩"],
+      ])
+      expect(sent.headers.get("authorization")).toBe("Bearer test")
+      expect(sent.headers.get("user-agent")).toBe("test-agent")
+      expect(sent.headers.get("anthropic-beta")).toBe("voice")
+      expect(sent.headers.get("x-claude-code-session-id")).toBe("s1")
+      expect(sent.headers.get("sec-websocket-protocol")).toBe("speech")
+      const second = connect()
+      second.onopen = () => second.close(4002, "cancelled")
+      expect(await closed.promise).toEqual([4002, "cancelled"])
+      expect(await (await fetch(`https://api.anthropic.com${path}`, options)).text()).toBe(
+        "ordinary",
+      )
+    } finally {
+      tap.stop()
+      upstream.stop(true)
+      await rm(dir, { recursive: true })
+    }
+  },
+)

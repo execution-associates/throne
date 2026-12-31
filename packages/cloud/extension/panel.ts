@@ -1,3 +1,4 @@
+import type { Settings } from "./rules.ts"
 import { change } from "./kept.ts"
 interface Question {
   id: string
@@ -10,6 +11,7 @@ interface Question {
 }
 interface Chat {
   state: "chat"
+  machine: string
   agent: string
   title: string
   working: boolean
@@ -41,7 +43,19 @@ let generation = 0,
   signature = "",
   sending = false
 let timer: ReturnType<typeof setTimeout> | undefined
+// Only this panel holds drafts. The worker supplies the account after rechecking
+// the tab assignment. Never restore from the tab id or the agent name alone.
+const drafts = new Map<number, { machine: string; agent: string; text: string }>()
+let machine: string | undefined
+box.addEventListener("input", () => {
+  if (!tabId || !agent || !machine) return
+  if (box.value) drafts.set(tabId, { machine, agent, text: box.value })
+  else drafts.delete(tabId)
+})
+chrome.tabs.onRemoved.addListener((id) => drafts.delete(id))
 function clear(state?: keyof typeof messages) {
+  if (state === "locked" || state === "signedOut") drafts.clear()
+  machine = undefined
   agent = undefined
   signature = ""
   sending = false
@@ -102,9 +116,14 @@ function question(one: Question, others: boolean) {
   return card
 }
 function draw(data: Chat) {
-  const fresh = agent !== data.agent
+  const fresh = agent !== data.agent || machine !== data.machine
   if (fresh) clear()
   agent = data.agent
+  machine = data.machine
+  if (fresh && tabId) {
+    const draft = drafts.get(tabId)
+    if (draft && draft.machine === machine && draft.agent === agent) box.value = draft.text
+  }
   el("#blank").hidden = true
   el("main").hidden = false
   const status = data.asks.length ? "Waiting for you" : data.working ? "Working" : "Ready"
@@ -152,7 +171,10 @@ async function send(action?: { do: string; [key: string]: unknown }) {
       ? ""
       : "That didn’t go through. Check Throne before trying again."
     if (result.ok && action?.do === "send") {
-      if (box.value === action.text) box.value = ""
+      if (box.value === action.text) {
+        drafts.delete(tabId)
+        box.value = ""
+      }
       allow.checked = always.checked
     }
   } else if (result.state === "chat") draw(result)
@@ -198,7 +220,10 @@ async function follow() {
   void send()
 }
 chrome.runtime.onMessage.addListener((message, from) => {
-  if (from.id === chrome.runtime.id && (message as { refresh?: boolean }).refresh) void follow()
+  if (from.id !== chrome.runtime.id) return
+  const update = message as { refresh?: boolean; forget?: boolean }
+  if (update.forget) drafts.clear()
+  if (update.refresh) void follow()
 })
 chrome.tabs.onActivated.addListener((tab) => {
   if (tab.windowId === windowId || windowId === undefined) void follow()
@@ -207,10 +232,22 @@ chrome.tabs.onUpdated.addListener((id, change) => {
   if (id === tabId && change.groupId !== undefined) void follow()
 })
 chrome.storage.onChanged.addListener((change) => {
-  if (change.settings || change.tabs || change.groups) void follow()
+  if (change.settings) {
+    const previous = change.settings.oldValue as Settings | undefined,
+      next = change.settings.newValue as Settings | undefined
+    if (!next?.on || previous?.machine !== next.machine || previous?.account !== next.account)
+      drafts.clear()
+  }
+  // A new tab in another agent's name must not even blur the composer.
+  const assignment = (value: unknown) =>
+    Object.entries((value ?? {}) as Record<string, number>).find(([, id]) => id === tabId)?.[0]
+  const reassigned =
+    change.tabs && assignment(change.tabs.oldValue) !== assignment(change.tabs.newValue)
+  if (change.settings || reassigned || change.groups) void follow()
 })
 window.addEventListener("pagehide", () => {
   generation++
+  drafts.clear()
   clearTimeout(timer)
   clear()
 })

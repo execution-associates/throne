@@ -21,7 +21,10 @@ function destination(value: string, origin = false) {
   return url.origin
 }
 
-export function policyActions(rt: Runtime): ThroneAction[] {
+export function policyActions(
+  rt: Runtime,
+  hosted?: { callbackOrigin: string; pollFloorMs: number },
+): ThroneAction[] {
   return [
     action({
       name: "set_mcp_event_policy",
@@ -60,13 +63,15 @@ export function policyActions(rt: Runtime): ThroneAction[] {
         const next = {
           allowedUrls,
           grants,
-          pollFloorMs,
+          pollFloorMs: Math.max(pollFloorMs, hosted?.pollFloorMs ?? 0),
           ...(agentsDefault === undefined ? {} : { agentsDefault }),
           ...(botsDefault === undefined ? {} : { botsDefault }),
           ...(serversOff === undefined ? {} : { serversOff }),
-          ...(callbackOrigin === undefined
-            ? {}
-            : { callbackOrigin: destination(callbackOrigin, true) }),
+          ...(hosted
+            ? { callbackOrigin: hosted.callbackOrigin }
+            : callbackOrigin === undefined
+              ? {}
+              : { callbackOrigin: destination(callbackOrigin, true) }),
         }
         const row = await rt.db.get<{ revision: number }>(
           "UPDATE mcp_event_policy SET policy=?, revision=revision+1 WHERE id=1 RETURNING revision",

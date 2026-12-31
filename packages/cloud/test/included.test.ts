@@ -1,6 +1,6 @@
 // Change the catalogue under a real machine, keeping its disk, and carry on at the same addresses.
 import { expect, test } from "bun:test"
-import { fleet, said, send, stands, start, until, uses } from "./agent.ts"
+import { fleet, ownAccount, said, send, stands, start, tool, until, uses } from "./agent.ts"
 import { meter, release, requests, script, textOf, vars } from "./outside.ts"
 import { as, change, cut, deploy, start as restart, useMachines } from "./running.ts"
 
@@ -135,3 +135,78 @@ test("a model change keeps conversations, settings and usage, with effort set be
   )
   expect(child.body.model).toBe("current")
 }, 120_000)
+
+test("a disabled default falls back on direct and scheduled starts, while explicit choices stay strict", async () => {
+  const user = as("account-defaults", true)
+  const set = (args: object) => user.ask("POST", "/api/agents/defaults", args)
+  // Install an account, choose it, and disable just the model while the account remains connected.
+  expect((await ownAccount(user, "sk-the-account-11111111")).status).toBe(200)
+  expect((await set({ claudeModel: "mine/big" })).status).toBe(200)
+  expect(
+    (await user.ask("POST", "/api/providers/available", { model: "mine/big", available: false }))
+      .status,
+  ).toBe(200)
+  expect((await set({ claudeEffort: "high" })).body).toMatchObject({
+    claudeModel: "mine/big",
+    claudeEffort: "high",
+  })
+  expect((await set({ claudeModel: "absent" })).status).toBe(400)
+  expect(
+    (await user.ask("POST", "/api/agents", { prompt: "explicit", model: "mine/big" })).status,
+  ).toBe(400)
+  const first = (await user.ask("GET", "/api/harnesses")).body.harnesses[0].models[0]
+  const direct = await start(user, "direct on the default")
+  expect((await stands(user, direct, "done")).labels).toMatchObject({
+    "throne.model": first,
+    "throne.effort": "high",
+  })
+  await tool(user, "create_job", {
+    name: "look",
+    code: `import {Effect} from "effect"
+import {Script, agent} from "throne"
+export default Script.make("look",{run:Effect.fn(function* () {
+  const started = yield* agent({repo:"scratch",prompt:"scheduled on the default"})
+  return {address: started.address}
+})})`,
+  })
+  await tool(user, "add_trigger", {
+    job: "look",
+    kind: "schedule",
+    config: { once_at: new Date(Date.now() + 1500).toISOString() },
+  })
+  const scheduled = await until(
+    async () => (await user.ask("GET", "/api/runs?job=look")).body.runs[0],
+  )
+  expect(scheduled.trigger_kind).toBe("schedule")
+  const result = await until(async () => {
+    const { body } = await user.ask("GET", `/api/runs/${scheduled.id}`)
+    return body.run.ended_at && body
+  })
+  expect(result.run.status).toBe("succeeded")
+  expect((await stands(user, result.output.address, "done")).labels).toMatchObject({
+    "throne.model": first,
+    "throne.effort": "high",
+  })
+}, 60000)
+
+test("a bot can turn off autostart after its account is removed, including from the whole setup form", async () => {
+  const user = as("account-bot-model", true)
+  expect((await ownAccount(user, "sk-the-account-22222222")).status).toBe(200)
+  const model = "mine/big"
+  expect(
+    (await user.ask("POST", "/api/bots", { name: "scout", model, autostart: true })).status,
+  ).toBe(200)
+  expect((await ownAccount(user)).status).toBe(200)
+  const patch = (args: object) => user.ask("PATCH", "/api/bots/scout", args)
+  expect((await patch({ autostart: false })).body.bot).toMatchObject({ model, autostart: false })
+  expect(
+    (await user.ask("POST", "/api/bots", { name: "scout", model, args: [], autostart: false })).body
+      .bot,
+  ).toMatchObject({
+    model,
+    autostart: false,
+  })
+  expect((await patch({ args: ["--effort", "high"] })).status).toBe(400)
+  expect((await patch({ model: "unknown" })).status).toBe(400)
+  expect((await patch({ model: null })).status).toBe(200)
+}, 60000)

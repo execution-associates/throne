@@ -846,10 +846,12 @@ test("only the chosen agent can act in my Chrome, until I take it back", async (
     await write("what did you find")
     await visible("Still at the start.")
     await shot("light")
-    const stored = await side.evaluate(async () => {
-      const { local, session } = (globalThis as any).chrome.storage
-      return JSON.stringify([await local.get(), await session.get()])
-    })
+    const storage = () =>
+      side.evaluate(async () => {
+        const { local, session } = (globalThis as any).chrome.storage
+        return JSON.stringify([await local.get(), await session.get()])
+      })
+    const stored = await storage()
     expect(stored).not.toContain("Still at the start.")
     expect(stored).not.toContain("what did you find")
     await askFirst(ann, true)
@@ -877,6 +879,16 @@ test("only the chosen agent can act in my Chrome, until I take it back", async (
     const score = (await own.pages()).find((tab) => tab.url().includes("score.example.org"))!
     await score.bringToFront()
     await visible("Score shown.")
+    const toolbar = () =>
+      side.evaluate(async () => {
+        const api = (globalThis as any).chrome
+        const [active] = await api.tabs.query({ active: true, currentWindow: true })
+        return api.action.getPopup({ tabId: active.id })
+      })
+    expect(await toolbar()).toBe("")
+    await score.goto("http://score.example.org/round")
+    await until(async () => (await toolbar()) === "", 5000)
+    expect(await toolbar()).toBe("")
     const hostile = await score.evaluate(async (id) => {
       const runtime = (globalThis as any).chrome?.runtime
       if (!runtime?.sendMessage) return "blocked"
@@ -897,25 +909,39 @@ test("only the chosen agent can act in my Chrome, until I take it back", async (
     await visible("Which round?")
     await side.click("article button")
     await visible("Round confirmed.")
+    expect(await side.$eval("#compose textarea", (one) => (one as HTMLTextAreaElement).value)).toBe(
+      "",
+    )
+    const draft = () => side.$eval("#compose textarea", (one) => (one as HTMLTextAreaElement).value)
+    await side.type("#compose textarea", "draft for this agent")
     script("another scoreboard", [open, "Second scoreboard ready."])
     const second = await startAgent(ann, "another scoreboard")
     await stands(ann, second, "done")
+    await visible("Score shown.")
+    expect(await draft()).toBe("draft for this agent")
     const next = (await own.pages()).find(
       (tab) => tab !== score && tab.url().includes("score.example.org"),
     )!
     await next.bringToFront()
     await visible("Second scoreboard ready.")
+    expect(await draft()).toBe("")
     await side.type("#compose textarea", "draft for another agent")
+    expect(await storage()).not.toContain("draft for")
     expect(await side.evaluate(() => document.body.innerText)).not.toContain("Score shown.")
     await score.bringToFront()
     await visible("Score shown.")
-    expect(await side.$eval("#compose textarea", (one) => (one as HTMLTextAreaElement).value)).toBe(
-      "",
-    )
+    expect(await draft()).toBe("draft for this agent")
     const count = connected
     await page.reload()
     await until(async () => connected > count, 12000)
     await visible("Score shown.")
+    expect(await draft()).toBe("draft for this agent")
+    holds = (path) =>
+      path === "/api/own-chrome" ? Promise.resolve(new Response(null, { status: 503 })) : undefined
+    await visible("Throne is unavailable.")
+    holds = undefined
+    await visible("Score shown.")
+    expect(await draft()).toBe("draft for this agent")
     for (const [status, words] of [
       [403, "Throne is locked."],
       [401, "signed out"],
@@ -926,8 +952,24 @@ test("only the chosen agent can act in my Chrome, until I take it back", async (
       expect(await side.evaluate(() => document.body.textContent)).not.toContain("Score shown.")
       holds = undefined
       await visible("Score shown.")
+      expect(await draft()).toBe("")
+      await side.type("#compose textarea", "another draft")
     }
 
+    await next.bringToFront()
+    await visible("Second scoreboard ready.")
+    expect(await draft()).toBe("")
+    await score.bringToFront()
+    await visible("Score shown.")
+    expect(await draft()).toBe("another draft")
+    holds = (path) =>
+      path === "/api/own-chrome"
+        ? Promise.resolve(Response.json({ id: extensionId, machine: "different-account" }))
+        : undefined
+    await visible("signed out")
+    holds = undefined
+    await visible("Score shown.")
+    expect(await draft()).toBe("")
     await page.setViewport({ width: 1300, height: 850 })
     script("a note from elsewhere", ["Note taken."])
     const other = await startAgent(ann, "a note from elsewhere")

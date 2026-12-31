@@ -6,7 +6,7 @@
 // the same thing. Descriptions are short and plain: they are read to choose
 // a tool while someone is talking.
 import { Schema } from "effect"
-import type { Fleet } from "@throne/protocol"
+import { askOptionLabel, type Fleet } from "@throne/protocol"
 import { action, ActionError, type ThroneAction, runAction } from "./actions.ts"
 import { agentEntry, findAgent, machineArg } from "./agents-find.ts"
 import type { Notice, PushKind } from "./push.ts"
@@ -333,7 +333,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<ThroneAction> {
           }),
         ),
       }),
-      run: async ({ message_id, include_read, list_uncollected, timeout_seconds }) => {
+      run: async ({ message_id, include_read, list_uncollected, timeout_seconds }, signal) => {
         const caller = gatewayContext.getStore()
         const owner = callerOwner(caller, deps.fleet().terminals)
         // An assistant collects what it asked for and hears of nothing else.
@@ -365,6 +365,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<ThroneAction> {
         }
         const seconds = Math.min(Math.max(Math.trunc(timeout_seconds ?? 0) || 0, 0), 50)
         const replies = await deps.replies.wait(scope, {
+          ...(signal ? { signal } : {}),
           ...(include_read ? { includeRead: true } : {}),
           seconds,
         })
@@ -483,7 +484,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<ThroneAction> {
             id: one.id,
             question: one.question,
             ...(one.why ? { why: one.why } : {}),
-            options: one.options.map((option) => option.label),
+            options: one.options.map(askOptionLabel),
             ...(one.allow_other ? { answer_in_words: true } : {}),
           })),
         }
@@ -513,7 +514,12 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<ThroneAction> {
         if (cancelled) return { dropped: await chat("POST", `${path}/drop`) }
         const said = (value ?? "").trim().toLowerCase()
         const option =
-          ask.options.find((one) => one.label.toLowerCase() === said || one.id === said) ??
+          ask.options.find(
+            (one) =>
+              askOptionLabel(one).toLowerCase() === said ||
+              one.label.toLowerCase() === said ||
+              one.id === said,
+          ) ??
           (said === ""
             ? undefined
             : ask.options.find((one) => one.label.toLowerCase().startsWith(said))) ??

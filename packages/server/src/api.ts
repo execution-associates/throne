@@ -2905,7 +2905,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         ),
       }),
       aliases: { ...agentAliases, text: "message" },
-      run: async ({ agent, message, machine, expect_reply, from, wait_seconds = 0 }) => {
+      run: async ({ agent, message, machine, expect_reply, from, wait_seconds = 0 }, signal) => {
         if (message.trim() === "") throw new ActionError("message is required")
         if (wait_seconds > 0 && (expect_reply === false || !deps.replies))
           throw new ActionError("wait_seconds requires an enabled reply inbox and expect_reply")
@@ -2924,6 +2924,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
                 owner: callerOwner(gatewayContext.getStore(), fleet().terminals),
               })
             : undefined
+        signal?.throwIfAborted()
         const sent = await call<{ status?: string }>("terminal.send", {
           terminal: found.address,
           text: `${header}${said}${opened ? `\n${replyFooter(opened.token, deps.here === undefined)}` : ""}`,
@@ -2947,7 +2948,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         if (wait_seconds > 0 && opened && deps.replies) {
           const replies = await deps.replies.wait(
             { messageId: opened.id },
-            { includeRead: true, seconds: wait_seconds },
+            { includeRead: true, seconds: wait_seconds, ...(signal ? { signal } : {}) },
           )
           return {
             ...result,

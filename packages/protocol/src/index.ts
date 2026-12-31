@@ -218,12 +218,22 @@ export type Fleet = typeof Fleet.Type
 export type TerminalControl =
   | { readonly type: "resize"; readonly cols: number; readonly rows: number }
   | { readonly type: "focus"; readonly focused: boolean }
+  | {
+      readonly type: "mic"
+      /** The recording this answers, from the notice that asked for it. */
+      readonly id: string
+      /** `asking` while the browser asks the person; `live` before the first sound. */
+      readonly state: "asking" | "live" | "refused" | "ended"
+      readonly reason?: string
+    }
+  /** Sound for that recording: base64 of raw signed 16-bit little-endian mono at 16 kHz. */
+  | { readonly type: "audio"; readonly id: string; readonly pcm: string }
 
 /** Text frames on a terminal websocket, server to viewer. */
-export type TerminalNotice = {
-  readonly type: "closed"
-  readonly reason: string
-}
+export type TerminalNotice =
+  | { readonly type: "closed"; readonly reason: string }
+  /** A program in the terminal records (`on`), or has stopped: Claude Code's /voice. */
+  | { readonly type: "mic"; readonly id: string; readonly on: boolean }
 
 /**
  * The body of `POST /api/agents`: start Claude Code on a repository with a

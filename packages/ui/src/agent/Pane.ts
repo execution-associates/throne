@@ -26,8 +26,10 @@ import type { ChatEvent } from "../domain/transcript.ts"
 import { leadsTo } from "../domain/turns.ts"
 import { ShowBrowser } from "./Browser.ts"
 import { FilesFace } from "../files/FilesFace.ts"
+import { touchKeyboard } from "../domain/sendKey.ts"
 import { Icon, type IconName } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
+import { agentsRoute, botsRoute, href } from "../routes.ts"
 import { type AppModel, shownWorld } from "../model.ts"
 import { AskCard } from "../now/Cards.ts"
 import { Badge } from "../ui/Badge.ts"
@@ -66,6 +68,8 @@ export interface PaneOptions<R = never> {
   readonly host: Terminal | undefined
   /** What the agent's side is called on a phone's switch. */
   readonly mainLabel: string
+  /** Which it shows of its Chat and its Terminal, where it has both: a phone's switch then has the two. */
+  readonly view?: "chat" | "terminal"
   /** The agent's side: its chat or its terminal. */
   readonly main: Drawn.Input<AppMessage, R>
   /** Where its Files are rooted, on which machine; null while throne does not know the folder. */
@@ -319,6 +323,13 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
   const size = Math.round((pane?.size ?? paneShare.initial) * 1000) / 10
   const dragging = model.drag?.id === page
   const kidOf = (tab: string) => kids.find((kid) => kid.address === addressOf(tab))
+  // A phone's terminal, the agent's own or a tab's, has no header or footer around it (app.css hides them).
+  const terminalShown =
+    phone &&
+    touchKeyboard() &&
+    (sideShown
+      ? selected !== null && selected !== undefined && kidOf(selected) !== undefined
+      : (o.view ?? (o.mainLabel === "Terminal" ? "terminal" : "chat")) === "terminal")
   const labelOf = (tab: string) => {
     const kid = kidOf(tab)
     const id = pageIdOf(tab)
@@ -326,7 +337,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
   }
   return h.div
     .key(`pane-${page}`)
-    .class("work relative flex min-h-0 min-w-0 flex-1 flex-col")
+    .class("work relative flex min-h-0 min-w-0 flex-1 flex-col", terminalShown && "terminal-shown")
     .children(
       ShareHost(h, { key: page, props: { page } }),
       phone &&
@@ -336,18 +347,39 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
           )
           .attr("aria-label", "Agent and its tabs")
           .children(
+            // The header is away while a terminal shows, so its way back is here.
+            terminalShown &&
+              h.a
+                .key("back")
+                .class(
+                  "pane-switch-back grid size-control flex-none place-items-center rounded-control text-muted hover:bg-hover hover:text-strong",
+                )
+                .attr("href", href(page.startsWith("bot:") ? botsRoute : agentsRoute))
+                .attr("aria-label", page.startsWith("bot:") ? "Bots" : "Agents")
+                .children(Icon(h, "left")),
             // The tabs scroll on their own; + stays put at the right.
             h.div
               .class(
                 "pane-switch-tabs -m-1 flex min-w-0 flex-1 gap-1 overflow-x-auto p-1 scrollbar-none",
               )
               .children(
-                SwitchItem(h, {
-                  key: "main",
-                  label: o.mainLabel,
-                  on: !sideShown,
-                  pick: AppMessage.PickedPaneTab({ page, tab: null }),
-                }),
+                ...(o.view === undefined
+                  ? [
+                      SwitchItem(h, {
+                        key: "main",
+                        label: o.mainLabel,
+                        on: !sideShown,
+                        pick: AppMessage.PickedPaneTab({ page, tab: null }),
+                      }),
+                    ]
+                  : (["chat", "terminal"] as const).map((view) =>
+                      SwitchItem(h, {
+                        key: view,
+                        label: view === "chat" ? "Chat" : "Terminal",
+                        on: !sideShown && o.view === view,
+                        pick: AppMessage.PickedPaneView({ page, view }),
+                      }),
+                    )),
                 ...tabs.map((tab) => {
                   const label = labelOf(tab)
                   return SwitchItem(h, {

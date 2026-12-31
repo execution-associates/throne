@@ -454,9 +454,17 @@ const paired: Host["paired"] = async (tap) => {
  * An assistant's way in: a key made here, which the machine is asked to let in with one tap, and
  * the site then holds sealed, so that only the assistant's own token opens it.
  */
-const letIn = async (machine: Machine, key: KeyPair, name: string, level: AssistantLevel) => {
+const letIn = async (
+  machine: Machine,
+  key: KeyPair,
+  name: string,
+  level: AssistantLevel,
+  approve: () => Promise<string>,
+) => {
   let session: Session | undefined
   const end = Promise.withResolvers<string>()
+  let grant: string | undefined
+  let next: string | undefined
   let first = true
   const early: Uint8Array[] = []
   let mux: Mux | undefined
@@ -466,11 +474,33 @@ const letIn = async (machine: Machine, key: KeyPair, name: string, level: Assist
   })
   mux = new Mux((plain) => session!.send(plain), {
     control: (message) => {
-      if (message.t === "assistant-in") return end.resolve(String(message.id))
+      // A new key stays pending until the site has accepted this connection. Closing the
+      // channel on refusal or interruption discards the pending key on the machine.
+      if (message.t === "assistant-in" && grant === undefined) {
+        grant = String(message.id)
+        void approve()
+          .then((url) => {
+            next = url
+            mux!.control({ t: "assistant-keep", id: grant! })
+          })
+          .catch(() =>
+            end.reject(
+              new Error("The site could not connect this assistant. Try connecting again."),
+            ),
+          )
+        return
+      }
+      if (message.t === "assistant-kept" && message.id === grant && next) return end.resolve(next)
       if (message.t === "ended")
         return end.reject(new Error(message.why === "unproved" ? "passkey" : String(message.why)))
       if (message.t !== "prove") return
       if (first) {
+        if (message.guest === true)
+          return end.reject(new Error("Only the owner can connect an assistant to this machine."))
+        if (level === "full" && message.fullAssistant !== true)
+          return end.reject(
+            new Error("Update Throne on this machine before connecting an assistant."),
+          )
         first = false
         return mux!.control({ t: "assistant", key: toBase64url(key.public), name, level })
       }
@@ -510,22 +540,23 @@ const assistants: Assistants = {
     const kept = (await machinesOf(here())).find((one) => one.id === machine.id)
     if (!kept) throw new Error("signed-out")
     const key = newKeyPair()
-    await letIn(machine, key, name, level)
-    const { url } = await json<{ url: string }>(
-      "/api/assistant/allow",
-      post({
-        request,
-        level,
-        machine: machine.id,
-        machineName: machine.name,
-        machineKey: toBase64url(kept.key),
-        key: toBase64url(key.secret),
-      }),
-    )
-    return url
+    return letIn(machine, key, name, level, async () => {
+      const { url } = await json<{ url: string }>(
+        "/api/assistant/allow",
+        post({
+          request,
+          level,
+          machine: machine.id,
+          machineName: machine.name,
+          machineKey: toBase64url(kept.key),
+          key: toBase64url(key.secret),
+        }),
+      )
+      return url
+    })
   },
   allowCloud: async (request) => {
-    const answer = await ask("/api/assistant/allow-cloud", post({ request }))
+    const answer = await ask("/api/assistant/allow-cloud", post({ request, level: "full" }))
     if (answer.ok) {
       sessionStorage.removeItem(passkeyKey)
       return ((await answer.json()) as { url: string }).url

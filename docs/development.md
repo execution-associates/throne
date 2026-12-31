@@ -106,8 +106,14 @@ granted to each caller.
     Every word that becomes a line of a conversation passes there (`say`, `turns.ts`), and what only looks
     like a mark loses its bracket, in whatever letters or behind whatever kind of line end.
     `test/doors.test.ts` lists what each action does with words: a new action fails there until it is decided.
-    What answers for the person, or allows something, is offered to no assistant, agent or bot (`personal`,
-    `agents.ts`), which the same list holds.
+    A connected MCP client with full access can use everything in this Throne, secrets included.
+    The site sets `x-throne-mcp-level` on the private binding from the stored consent. A missing
+    or unknown level keeps the limited tools until the person reconnects the client. Its `/mcp` serves
+    the local tools for the features the cloud machine runs. The link browser journey compares the
+    catalogues (`cloud/test/compare-mcp.ts`). The machine's own agents and bots have their own tool
+    lists (`agents/tools.ts`) and cannot answer requests for permission. A connected client's
+    answer counts as the person's own. An option that lets the agent act in their Chrome says
+    so in its label. The extension still decides which sites the agent can use.
     It connects itself to a service without an app by throne's own tools: a push source to hear by, and a
     job's script with `fetch` and a secret to send by (`test/integration.test.ts`).
   - `box/`: a job's `Command` runs in a container of its run's own (Cloudflare Containers, scheduling
@@ -216,7 +222,7 @@ granted to each caller.
     where a part says when it is next due.
   - The site gives `Door` the address of `machineUrl` for whoever it signed in,
     with `person: true` only for a person known by their own sign-in's cookie:
-    that alone may change a secret. Of a caller it does not know it hands on
+    the HTTP API requires that for a secret change. Of a caller it does not know it hands on
     what `openUrl` answers: webhooks, connected servers' events and the files
     of a page's frame, whose addresses name the machine and carry its mark, so
     that one no machine gave out wakes none. The Worker needs `SITE`, the
@@ -336,7 +342,7 @@ granted to each caller.
     The guard hands what it asks to the page of Throne in that Chrome (`/ws/own-chrome`,
     `src/browser/own.ts`), the page to the extension (`ui/src/browser/own.ts`), and neither decides
     anything. What holds is the extension's own (`rules.ts`), looked at before each step:
-    - On a tab the agent opened, the toolbar button opens Chrome’s side panel. The signed-in Throne tab connects to `extension/bridge.ts` through a private extension port. `ui/src/browser/panel.ts` uses the chat’s transcript and streaming helpers there. Only display text and choices for that tab’s agent cross the port. Switching tabs clears drafts and chat. Locking or closing Throne leaves a way back. The extension stores no conversation and takes no pictures.
+    - On a tab the agent opened, the toolbar button opens Chrome’s side panel. The signed-in Throne tab connects to `extension/bridge.ts` through a private extension port. `ui/src/browser/panel.ts` uses the chat’s transcript and streaming helpers there. Only display text and choices for that tab’s agent cross the port. Switching tabs hides the conversation. Unsent text stays in the open panel’s memory for that account, agent and tab alone. A lock, sign-out or account change clears all drafts. Locking or closing Throne leaves a way back. The extension stores no conversation and takes no pictures.
     - Only tabs of the group Throne, with a frame around the page while an agent is at it. Only sites of
       the person's list, each Read only or May act. Chrome itself lets it have no other: each site is
       asked for with Chrome's own question as it comes on the list, and given back as it goes. Chrome
@@ -1248,7 +1254,7 @@ Throne keeps the keys agents, bots, jobs and scripts need, one kind of secret (`
 - A secret has a name (`RUNPOD_API_KEY`), an optional note, its value, and optionally `send`: one host and the header the tap sets it in (`Bearer {secret}`). The value is kept in the `secrets` table as `agent-secret:<NAME>`, sealed (`sealed:v1:…`, AES-256-GCM with the key file alerts use, `alert-secrets.key`), so a database dump holds none in the clear; the names, notes and send rules live in kv `agent_secrets`. A value from before sealing is sealed at throne's start (`reseal()`) or when next read. Network secrets from before secrets were one kind are folded in once at start (`foldNetworkSecrets`): each becomes a secret named for its host and header, sent where it was.
 - Optionally, the value can be an `op://vault/item/field` reference instead, and throne reads it from 1Password (shown as written, as `onePassword`). That read is cached for an hour and shared in flight; when it fails, the last good value is served and the failure is named in `list_secrets`. `--fresh` asks 1Password again. References to two or more fields of one item are read together, with one `op item get` of the item (`readTogether`, agent-secrets.ts), since every agent shares the account's quota; a field that read does not hold, or an item it cannot read, is read on its own with `op read`. Nothing else is a reference: `env:` and the like are kept as typed.
 - `import_secrets` (`item: op://vault/item`, optional `prefix`) adds a reference for each field of one item in one change, named for its label, by the vault's and item's ids so a rename leaves them; names throne keeps already, labels that are no variable's name, empty fields and the item's notes are skipped and listed. On titan the service keys are the item `titan/global` in vault `titan`.
-- Linked vaults (`secret-links.ts`, `secret-providers/`, Connections › Secrets): optionally, throne serves what a vault outside it holds and keeps in step with it both ways, instead of a one-time import. A provider (`SecretProvider`: list vaults and items, read an item, set or delete a field) reaches the vault; 1Password, over `op`, is the only one so far, and every call it makes bypasses titan's `op` wrapper cache (`OP_NO_CACHE=1`), since throne caches for itself. A link (`link_vault`: provider, vault, optional item, `mode`, optional `prefix`) is to a whole vault or one item. Mode `keys`: every field is a secret named for its label (an environment variable's), served as any secret is, listed with `linked`; a field whose name another field already has is listed with why it is not served, and a name throne keeps itself wins over a linked one. Mode `logins`: every Login item is a website login (`read_login`), read only when first asked for. The throne that runs the loops syncs every 5 minutes (`sync_secret_links` asks now): one `op item list` of each vault, then an `op item get` only of a keys item whose `version` changed; a login's fields are dropped when its version changes, for the next read. What was read is kept in memory and sealed in `secrets` (`linked-item:<link>:<item>`), so a restart reads nothing again; the links, item versions and field ids (never a value), and the notes and send rules given to linked secrets, are in kv `secret_links`. `set_secret` with a new value for a linked secret writes it into the vault (the item edited whole through `op item edit --template`, a 0600 file, never a command line) and reads the item back; `remove_secret` deletes the field in the vault. A new name is always kept in throne. Linking a keys item drops the references throne kept to the same fields under the same names (`adoptLinked`), so an earlier `import_secrets` becomes the link. Writes to one item are serialized in each throne, and an edit that does not land exactly one version on (someone edited the item in between) is refused by name; the vault write runs outside any database transaction, so a retried transaction never writes twice. A sync that read an item before throne's own write never puts the older version back. `unlink_vault` keeps a keys link's secrets served, as references throne keeps (`AgentSecrets.unlink`). `link_vault` and `unlink_vault` are the local listener's only.
+- Linked vaults (`secret-links.ts`, `secret-providers/`, Connections › Secrets): optionally, throne serves what a vault outside it holds and keeps in step with it both ways, instead of a one-time import. A provider (`SecretProvider`: list vaults and items, read an item, set or delete a field) reaches the vault; 1Password, over `op`, is the only one so far, and every call it makes bypasses titan's `op` wrapper cache (`OP_NO_CACHE=1`), since throne caches for itself. A link (`link_vault`: provider, vault, optional item, `mode`, optional `prefix`) is to a whole vault or one item. Mode `keys`: every field is a secret named for its label (an environment variable's), served as any secret is, listed with `linked`; a field whose name another field already has is listed with why it is not served, and a name throne keeps itself wins over a linked one. Mode `logins`: every Login item is a website login (`read_login`), read only when first asked for. The throne that runs the loops syncs every 5 minutes (`sync_secret_links` asks now): one `op item list` of each vault, then an `op item get` only of a keys item whose `version` changed; a login's fields are dropped when its version changes, for the next read. What was read is kept in memory and sealed in `secrets` (`linked-item:<link>:<item>`), so a restart reads nothing again; the links, item versions and field ids (never a value), and the notes and send rules given to linked secrets, are in kv `secret_links`. `set_secret` with a new value for a linked secret writes it into the vault (the item edited whole through `op item edit --template`, a 0600 file, never a command line) and reads the item back; `remove_secret` deletes the field in the vault. A new name is always kept in throne. Linking a keys item drops the references throne kept to the same fields under the same names (`adoptLinked`), so an earlier `import_secrets` becomes the link. Writes to one item are serialized in each throne, and an edit that does not land exactly one version on (someone edited the item in between) is refused by name; the vault write runs outside any database transaction, so a retried transaction never writes twice. A sync that read an item before throne's own write never puts the older version back. `unlink_vault` keeps a keys link's secrets served, as references throne keeps (`AgentSecrets.unlink`). `link_vault` and `unlink_vault` are available locally and to the owner’s full MCP connections.
 - `read_login` (`login`: an id or words of the title or url, `reveal`, `otp`, `terminal`) answers a linked login's username and urls; with `reveal` its password, from then on masked by the tap in every throne and after restarts (the login is kept as revealed in kv `secret_links`, never its value; `extraMasks`), the tap handed it before the answer; with `otp` its current one-time code, which throne computes from the item's `otpauth://` seed (`totp.ts`, RFC 6238), so a code costs no call. `search_secrets` lists the logins that match too (`logins`, `loginsTotal`). `throne secret otp LOGIN` and `throne secret login LOGIN [--password]` print them.
 - `search_secrets` (`query`, `limit` 20, at most 100) finds secrets whose name, note, reference or send host hold every word (case ignored, `_` and `-` as spaces), a name equal to the query first, then one starting with it, then names holding every word; Connections › Secrets has the same search above its list, which shows the first 100.
 - Who may read one: everything that reaches throne is trusted (its own agents and bots on any machine, the person's shell, claude.ai), so there is no gate by caller. `throne secret get NAME` and `throne secret exec [NAME | VAR=NAME]... -- cmd` read through `POST /api/secrets/values` on the local listener, saying who reads (`x-throne-reader`: the session's terminal, its bot, else your shell). `read_secret` is the tool any session may call, a bot's too.
@@ -1256,7 +1262,7 @@ Throne keeps the keys agents, bots, jobs and scripts need, one kind of secret (`
 - Neither sends a request while it does not know the secrets. Throne tells the tap (`tap.sock`) and `throne llm` (`llm.sock`) at each change and within 5 s of their start (`network-secrets.ts`). While throne is down, as in a deploy, they keep what they were last told, and one that starts then reads `<state>/masks.sealed`, which throne seals with the key it seals the database's secrets with. With neither, a request waits 10 s after the start and is then refused with a 503 that says to start throne, which Claude Code tries again by itself.
 - Every session that nothing masks says so in a toast on its page, once per page load, with why (`unmaskedLabel`, `throne.unmasked`): the tap was down as it started, omp on a login or provider of its own, a profile's endpoint that is not throne's, another machine, the Agent SDK, or an environment of its own that goes around the tap. Bots too. `THRONE_TAP=0` is the person's own choice and is not said. Also not masked: a value re-encoded (base64, URL encoding) or cut by line breaks.
 - Each value served is a row in `secret_reads` (name, reader, when; 90 days), so `list_secrets` and Settings say how often each was served and to whom last; the tap's own reads are not counted. `list_secrets` also names the jobs that read each.
-- `list_secrets`, `search_secrets`, `read_secret`, `unmask_secret`, `set_secret`, `remove_secret` and `import_secrets` are actions. Setting, removing and importing are the local listener's only, like the other settings that change secrets.
+- `list_secrets`, `search_secrets`, `read_secret`, `unmask_secret`, `set_secret`, `remove_secret` and `import_secrets` are actions. The local listener and an owner’s full MCP connection can set, remove and import secrets. The cloud machine can set and remove them. Import requires the vault CLI.
 - `throne secret set NAME` takes the value on stdin and refuses a terminal, so it never lands in shell history. The value can be `op://…` there too.
 
 ## Jobs
@@ -2026,6 +2032,47 @@ for inherited defaults under the archive id, independent of address reuse.
 Resuming restores that selection to the new terminal. Deleting an agent, bot
 or archive clears its own saved access.
 
+## Claude Code voice input
+
+What throne starts in a local terminal has `~/.throne/mic/bin` first on `PATH`. A shell
+keeps its own `PATH`: a `claude` typed there is a function that adds the folder for it alone.
+Claude Code probes `arecord` there. When it records, the shim streams `GET /api/mic`
+from this server's local listener using `THRONE_MIC_URL` and `HC_TERMINAL_ID`.
+Other invocations fall through to the system recorder. Restart an existing agent to pick up the shim.
+
+The last interactive viewer to type in that terminal gets a `mic` notice over
+`/ws/term`. Only that viewer can answer for the recording ID. While the browser
+asks permission, the server feeds silence for up to a minute. Live `audio` frames
+carry base64 mono 16 kHz signed 16-bit little-endian PCM. Throne forwards the bytes
+without saving them. Closing either end stops the stream.
+
+The browser records only within 3 seconds of a key pressed in that pane. Anything on the
+machine may ask, so once a machine can have several people, one's agent could ask for the
+microphone of another who just typed: the page has to ask that person first then.
+
+It does not work for agents on other machines, or for agents with an account of
+their own (`THRONE_AGENT_MACHINE`): neither reaches the local listener.
+
+Claude Code takes Spaces that come late for the key let go. The button goes on holding, so it
+records again, and the server hands that recording the sound that came too late for the one
+before (`late`, `mic.ts`).
+
+A Chat and a phone's dock have a microphone button for it, held while speaking or tapped to
+start and stop (`ui/src/terminal/talk.ts`). It types Space into the terminal as a held key
+does, or once where `voice.mode` is `tap`, so Claude Code records and transcribes. The dock
+has it beside its Enter key and does it on the terminal on screen: the words stay at Claude
+Code's prompt until Enter sends them (pressed as it listens, it ends the talk and waits for the
+last words), or the person goes to the Chat, which takes them in after
+what its field holds, or sends from the dock's field, which puts them first in the same message. The Chat's button
+(`agent/ChatVoice.ts`) opens a stream of its own at the size the terminal has. It reads the
+prompt as Claude Code writes there and shows the words in its field, which takes no typing
+meanwhile, then moves them in through the draft exchange (`drafts.ts`). Send stops the
+recording and sends all of it.
+The button shows for a terminal labelled `throne.voice`, which it gets when it starts with the
+shim, while `voice` is on in Claude Code's user settings: the fleet a page hears has the mode on that
+label (`shownFleet`). Nothing says when Claude Code has finished writing down what it heard, so
+the words are taken 1.5 seconds after the recording ends, once two reads agree.
+
 ## Working on it
 
 Installs, checks, tests and builds run in this directory's isb sandbox
@@ -2064,6 +2111,7 @@ bun run build      # the UI, then one binary with the UI inside: dist/throne, an
 bun run dev        # the UI with hot reload at https://<tailnet name>:<port>/, talking to the throne on 127.0.0.1:8390
 bun run dev --server       # the same, plus this checkout's server with hot reload (bun --watch)
 bun run dev --own-data     # --server on a database of this checkout's own, with samples in it
+bun run dev --server --tap # --server with this checkout's tap, which agents started there use until the run ends
 bun run plan       # what a deploy would change
 bun run deploy     # install what dist/ holds; the host restarts what changed
 bun run deploy:script  # build in the sandbox (checks first unless verified), then deploy
@@ -2094,7 +2142,8 @@ listeners as a normal session. `bun run setup` supplies Chrome and copies
 not this).
 `bun run verify` adds the static checks. CI and an unstamped deploy call the
 same job list, `infra/verify/jobs.ts` (`bun infra/verify/jobs.ts all`), CI in parts, each on a runner
-of its own (`all test-cloud`, `all but test-cloud …`). It is run in
+of its own (`all test-cloud`, `all but test-cloud …`); the cloud's tests and the journeys are each shared over
+several runners (`THRONE_TEST_SHARD`, such as `1/3`). It is run in
 the background as soon as a change is finished, beside `bun run dev`, whose sandbox
 is another. A pass stamps the files it ran on (`content`, `infra/src/checkout.ts`),
 committed or not, so the wrap's own `bun run verify` takes seconds: it runs only the
@@ -2329,25 +2378,31 @@ on` leaves only that one.
   that the tap opened, since one of the two who had it stole it. "Lock now" ends
   it too. Pairing ends with a ticket, so the tap that lets a browser in also
   opens it the first time.
-- **Assistants** (`managed/assistant.ts`) such as claude.ai or Claude Code reach
-  a machine through the site's own `/mcp`, which speaks the sealed channel for
-  them with a key of the assistant's own. A browser that is paired lets one in:
-  the machine asks for the passkey over a challenge that names the key, the
-  assistant and what it may do, `read` or `act`. It has throne's MCP tools that
-  are on a short list for that level and nothing else: no route, no stream, no
-  secret, nothing about who gets in, no setup, no update. Arguments that name
-  something are trimmed once, before anything is checked, and the tool gets those.
-  While one of its calls runs, `gatewayContext` says which assistant asked
-  (`overAssistant`): the fleet then holds agents and bots alone
-  (`fleetForCaller`, `agents-find.ts`), so a new tool that takes an agent finds no
-  shell either, and replies are those to its own messages (`callerOwner`,
-  `replies.ts`). `act` answers questions and permission requests. The site can read
-  what an assistant says and is told while it passes. `throne devices` lists
+- **Assistants** (`managed/assistant.ts`) reach a machine through the site's `/mcp`.
+  A paired browser asks the machine to admit the client's key. The passkey confirms
+  the key, name and access level. The machine advertises `fullAssistant` when it
+  supports full access. A client the owner connects has the local MCP tools,
+  including files, terminals and secrets. Only an owner can connect a client. A new key
+  can list tools while the site checks it. The browser confirms the grant after the site
+  accepts it. If that fails, closing the channel discards the key.
+  Existing `read` and `act` connections keep their limits until reconnected.
+  The machine uses the level stored with the key on each call. The site can read
+  requests and replies as they pass through and neither stores nor logs them.
+  An assistant request or reply can carry up to 4 MiB of JSON, including encoded images.
+  A machine runs up to 16 calls and can receive or queue up to 16 more. It shares a 24 MiB
+  buffer budget across connections. It charges three times each request fragment for joining
+  and decoding, and twice the encoded reply size until acknowledgement or disconnect. A
+  waiting call with a small request leaves room for other tools. Before dispatch, a busy
+  machine waits briefly and then returns 429 with a one-second retry delay. Once the tool
+  has run, its reply can wait up to 15 seconds for room. If that fails, check the result
+  before repeating the call. Disconnecting stops pending calls. Work already started, such as
+  an agent launch, can still take effect.
+  `throne devices` lists
   assistants beside the browsers and removes them, and `throne devices apps-only
   on` keeps them out. One that was disconnected at the site leaves the list by
   itself: the machine asks the site, as it connects and every ten minutes, which are
   gone (`GET /api/link/machine/gone`), a word that can take only assistants away.
-- **What crosses** (`managed/routes.ts`) is a list: each action of throne's is
+- **Browser routes** (`managed/routes.ts`) have a list. Each action of throne's is
   `open` or refused with a reason, an action in no list is refused, and the
   journey fails on it. Secrets' values, who reaches throne, new machines and
   apps, and updates are refused whoever asks, and so is a yes to an ask of throne's own
@@ -2416,9 +2471,10 @@ on` leaves only that one.
     `throne-site` with why (`locked`, `signed_out`, `another_machine`, `not_found`, `away`, `slow_down`, `too_much_open`,
     `too_large`), and nothing else may have it.
 
-  - `/api/assistant/ask` says `cloud: true` of an assistant that asks for the cloud machine, and
-    `/api/assistant/allow-cloud` lets it in, by the site's word alone: 403 or 423 when the passkey is
-    wanted first.
+  - `/api/assistant/ask` returns `cloud: true` for the cloud machine. For a machine of the person's
+    own it returns the IDs they own in `machines`. The page offers only paired machines in that list.
+    `/api/assistant/allow-cloud` records full access when the consent page sends `level: "full"`.
+    Without that field the connection stays limited. A 403 or 423 asks for the passkey first.
 
   A page that an agent made there is framed only from the address its machine gives in `throne-page-frame`, and only when that
   is another origin than the site's (`documentApart`, `agent/page-bridge.ts`); the site names that origin in the `frame-src` of
@@ -2588,7 +2644,9 @@ be closed at any point.
   (code.claude.com/docs/en/setup), `https://chatgpt.com/codex/install.sh`
   (learn.chatgpt.com/docs/codex/cli) and `https://omp.sh/install` (its README).
   Each is downloaded whole before it runs. It is done when a login shell, which
-  is how agents start, finds the program.
+  is how agents start, finds the program. Claude Code installed here gets
+  `"voice": {"enabled": true, "mode": "hold"}` in its user settings, unless they
+  have `voice` or `voiceEnabled` already.
 - **Sign-ins** are the program's own command in a terminal on the page:
   `claude auth login`, `codex login --device-auth`, `omp login
   openai-codex-device`. Throne takes the address and the one-time code to show
@@ -3129,6 +3187,7 @@ What it covers and what it does not:
 | `THRONE_THEMES_DIR`     | the person's own themes (default `$XDG_CONFIG_HOME/throne/themes`, i.e. `~/.config/throne/themes`)                                                                                                              |
 | `THRONE_TAP`            | `0`: Claude Code agents and bots start without the tap, even while it runs (their Chats then show each reply once it is whole, and network secrets are not added)                                               |
 | `THRONE_TAP_PORT`       | `throne tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                          |
+| `THRONE_TAP_DIR`        | where the tap keeps its socket and certificates (default `tap` in the state folder). Only `bun run dev --tap` sets it, and that server then hands its tap the secrets                                           |
 | `THRONE_RUNNER`         | `0` for a throne beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                                  |
 | `THRONE_OWN_DATA_SINCE` | when the data of a dev server with its own was made (ms): it writes docs and leaves the home folder's themes alone. Only `bun run dev --own-data` sets it                                                       |
 | `THRONE_UI_DIR`         | serve the UI from a folder; a release binary carries it inside                                                                                                                                                  |
@@ -3191,8 +3250,8 @@ throne's email and Telegram channels are not here.
 
 An agent's or a bot's page is one pane: the agent (its chat or its terminal:
 the one last switched to, kept in throne's UI state, else what Settings ›
-Agents › New agents says, the Chat unless set; a phone always shows the
-chat) and, once anything is open beside it, one side area of tabs with a divider
+Agents › New agents says, the Chat unless set; a phone opens on the Chat and
+keeps its own pick, under `phone:<id>`) and, once anything is open beside it, one side area of tabs with a divider
 between them (`ui/src/agent/Pane.ts`, `ui/src/domain/pane.ts`). The side area
 sits beside the agent from 1024px wide, below it under that, until the person
 turns it (its tab bar's turn button or ⌘⇧D). Its tabs are its Files, always
@@ -3209,11 +3268,31 @@ tabs kept and its terminals running, or shows it, and that choice is kept. While
 it is away the button carries a number only for open asks. ⌘⇧Enter from a
 tab's terminal expands the tabs over the agent, and the divider drags or takes
 the arrow keys (the agent keeps 30% to 80%). On a phone the page shows the
-agent or one tab at a time, picked from a bar over them. Each page's
+agent's Chat, its Terminal or one tab at a time, picked from a bar over them. Each page's
 orientation, divider, tabs and their order, tab shown, whether it is shown,
 what its Files show and its pages are kept in the UI state (`panes`, by an
 agent's id or `bot:<name>`), read once as a page loads, so another tab or
 device never moves a pane live.
+
+On a phone a terminal has a dock under it (`ui/src/terminal/TouchDock.ts`):
+Esc, Tab, Ctrl, the arrows, ^C and Enter, more keys behind the ⋯ button, and a
+text field that is sent whole, so dictation and autocorrect work. Beside a Chat
+the field holds the Chat's draft. A modifier is held for one key, locked by a
+second tap and let go by a third; the arrows, Backspace and paging repeat while
+held. The keyboard button types straight into the program instead. While the
+program waits for an answer the field does not send, and the keys still work: an
+agent's text goes through `send_terminal`, which refuses it then, with the files
+attached in its Chat; a shell's goes on its stream, its Enter with it.
+A key is dispatched as a keyboard event on xterm's own field (`touchKeys.ts`),
+so xterm writes it for the mode the program is in, and it never takes the focus.
+The header, the usage strip and the tab bar are hidden while a terminal shows; the bar
+over it has the way back.
+
+A terminal has one size, and the screen in use sets it: opening a terminal on a
+screen, or a press, scroll, key or focus there, gives it that screen's size
+(`claim` in `TerminalPane.ts`). A stream that is only rejoined is attached as
+`resumed`, which herdr-core gives its size only once it is used, so a phone left open does not take it back, and a phone that leaves puts back
+the size it found.
 
 Files is the folder of the agent or of its focused terminal tab (a bot's own
 folder), on its machine through herdr-core (`list_files`, `find_path`,

@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test"
 import type { Questions } from "../../server/src/decisions/model.ts"
 import { answersIn, judge, judging } from "../src/agents/decisions.ts"
-import { until } from "./agent.ts"
+import { ownAccount, until } from "./agent.ts"
 import { requests, script, textOf, vars } from "./outside.ts"
 import { as, hosts, onDisk, useMachines } from "./running.ts"
 
@@ -106,6 +106,12 @@ export default Pipeline.make("post-sorted", [
 ])`
   const job = await make("post-sorted", wired(), { pipeline: true })
   expect(job.build).toMatchObject({ ok: true })
+  // A saved agent default is unrelated to a pipeline's configured decision models.
+  expect((await ownAccount(ann, "sk-the-account-33333333")).status).toBe(200)
+  expect((await ann.ask("POST", "/api/agents/defaults", { claudeModel: "mine/big" })).status).toBe(
+    200,
+  )
+  expect((await ownAccount(ann)).status).toBe(200)
   const push = (text: string) =>
     fetch(source.url, {
       method: "POST",
@@ -243,4 +249,13 @@ test("a judgement that takes long holds up nothing else that is pushed", async (
   await send({ name: "quick", from: { webhook: "bearer" }, to: { bot: "harbor" } }, "quick one")
   // Sooner than the slow one is given up.
   await until(async () => requests.some((one) => textOf(one).includes("[chat external")), 15_000)
+}, 60_000)
+
+test("a connected client can ask the cloud decision model", async () => {
+  script("yellow buoy", ['{"wants":{"yes":0.2}}'])
+  const answer = await as("account-decide-1").tool("decide", {
+    state: "yellow buoy",
+    questions: { wants: asks.wants },
+  })
+  expect(JSON.parse(answer.text).answers.wants.noul).toBe(0.2)
 }, 60_000)

@@ -12,8 +12,15 @@ export interface ClaudeEfforts {
   readonly models: Readonly<Record<string, string>>
 }
 
-const none: ClaudeEfforts = { default: null, models: {} }
-let held: { path: string; mtime: number; efforts: ClaudeEfforts } | undefined
+/** How `/voice` is worked, or that it is off. */
+export type ClaudeVoice = "hold" | "tap" | "off"
+
+interface Read {
+  readonly efforts: ClaudeEfforts
+  readonly voice: ClaudeVoice
+}
+const none: Read = { efforts: { default: null, models: {} }, voice: "off" }
+let held: (Read & { path: string; mtime: number }) | undefined
 
 const settingsPath = () =>
   join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "settings.json")
@@ -22,29 +29,41 @@ const level = (value: unknown): string | null =>
   typeof value === "string" && /^[a-z]{1,20}$/.test(value) ? value : null
 
 /** Read again only when the file has changed. */
-export function claudeEfforts(path: string = settingsPath()): ClaudeEfforts {
+function settings(path: string): Read {
   let mtime: number
   try {
     mtime = statSync(path).mtimeMs
   } catch {
     return none
   }
-  if (held?.path === path && held.mtime === mtime) return held.efforts
-  let efforts = none
+  if (held?.path === path && held.mtime === mtime) return held
+  let read = none
   try {
-    const settings = JSON.parse(readFileSync(path, "utf8")) as {
+    const kept = JSON.parse(readFileSync(path, "utf8")) as {
       effortLevel?: unknown
       modelSettings?: Record<string, { effortLevel?: unknown } | null>
+      voice?: { enabled?: unknown; mode?: unknown } | null
+      voiceEnabled?: unknown
     }
     const models: Record<string, string> = {}
-    for (const [model, one] of Object.entries(settings.modelSettings ?? {})) {
+    for (const [model, one] of Object.entries(kept.modelSettings ?? {})) {
       const set = level(one?.effortLevel)
       if (set) models[model] = set
     }
-    efforts = { default: level(settings.effortLevel), models }
+    // `voiceEnabled` is its older form.
+    const on = (kept.voice?.enabled ?? kept.voiceEnabled) === true
+    read = {
+      efforts: { default: level(kept.effortLevel), models },
+      voice: on ? (kept.voice?.mode === "tap" ? "tap" : "hold") : "off",
+    }
   } catch {
     // Unreadable or mid-write: nothing to say this time.
   }
-  held = { path, mtime, efforts }
-  return efforts
+  held = { path, mtime, ...read }
+  return read
 }
+
+export const claudeEfforts = (path: string = settingsPath()): ClaudeEfforts =>
+  settings(path).efforts
+/** Whether Claude Code here listens (`voice`, code.claude.com/docs/en/voice-dictation), and how. */
+export const claudeVoice = (path: string = settingsPath()): ClaudeVoice => settings(path).voice

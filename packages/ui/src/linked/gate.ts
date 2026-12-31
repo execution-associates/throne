@@ -2,7 +2,7 @@
 // what stands over a machine's page while it cannot be reached. Plain elements: they are there
 // before the UI is, and when nothing of the machine's can be asked for. They wear throne's default
 // look, as the site's own pages do, so that nothing changes on the way from there into throne.
-import type { AssistantLevel, InviteTold, PasskeyProof, SessionProve } from "@throne/link/talk"
+import type { InviteTold, PasskeyProof, SessionProve } from "@throne/link/talk"
 import { inFours } from "@throne/link"
 import {
   type Asking,
@@ -887,20 +887,6 @@ export const letAnotherIn = (link: Link, prove: (asked: SessionProve) => Promise
   link.invite(heard)
 }
 
-/** What an assistant may do, in the person's words. The machine holds it to that. */
-const levels = [
-  {
-    level: "read",
-    title: "Read",
-    text: "See your agents and what is on their screens, and your asks and docs. Answer nothing.",
-  },
-  {
-    level: "act",
-    title: "Act",
-    text: "Start and message agents, and answer their questions and permission requests. That means running code on this machine. Change docs too, and see all that Read does.",
-  },
-] as const
-
 /** A host, "this computer", or the scheme of a link that an app of the person's opens. */
 export const goesTo = (host: string) =>
   /^[a-z][a-z0-9+.-]*:$/i.test(host) ? `the app here that opens ${host} links` : host
@@ -948,9 +934,7 @@ export const letAssistantIn = async (host: Host, request: string) => {
       "page",
       title(`Let ${asking.name} into your cloud machine?`),
       words(back),
-      words(
-        "It can use what is there: your docs, files, agents, jobs, connected apps and secrets. It can't answer what waits for you, or allow what an agent asks you for. You may be asked for your passkey first.",
-      ),
+      words("It can use everything in this Throne, your secrets included."),
       wrong,
       // Whoever went to the passkey is back at the very same page, or gave it up there: which of the
       // two it can't tell.
@@ -970,28 +954,18 @@ export const letAssistantIn = async (host: Host, request: string) => {
   if (!told.signed_in || told.machines.length === 0) {
     await choose(host)
     told = await host.state()
+    try {
+      asking = await assistants!.ask(request)
+    } catch {
+      return stop("This request has expired. Start connecting again from the assistant.")
+    }
   }
-  let level: AssistantLevel = "read"
-  const choices = levels.map((one) => {
-    const box = element("input", {
-      type: "radio",
-      name: "level",
-      value: one.level,
-      checked: one.level === level,
-    })
-    box.addEventListener("change", () => (level = one.level))
-    return element(
-      "label",
-      { className: "choice" },
-      box,
-      element(
-        "span",
-        {},
-        element("strong", { textContent: one.title }),
-        element("span", { textContent: one.text }),
-      ),
-    )
-  })
+  if (asking.machines) {
+    const owned = new Set(asking.machines)
+    told = { ...told, machines: told.machines.filter((one) => owned.has(one.id)) }
+    if (!told.machines.length)
+      return stop("Only the owner can connect an assistant to this machine.")
+  }
   const which = element("select", { id: "machine", className: fieldClass() })
   which.append(
     ...told.machines.map((one) => element("option", { value: one.id, textContent: one.name })),
@@ -1002,7 +976,7 @@ export const letAssistantIn = async (host: Host, request: string) => {
       const machine = told.machines.find((one) => one.id === which.value)!
       allow.disabled = refuse.disabled = true
       wrong.textContent = ""
-      void assistants!.allow(request, machine, asking.name, level).then(go, (error: unknown) => {
+      void assistants!.allow(request, machine, asking.name, "full").then(go, (error: unknown) => {
         allow.disabled = refuse.disabled = false
         wrong.textContent = said(error)
       })
@@ -1013,12 +987,12 @@ export const letAssistantIn = async (host: Host, request: string) => {
     "page",
     title(`Let ${asking.name} into your machine?`),
     words(back),
-    element("fieldset", {}, element("legend", { textContent: "What it may do" }), ...choices),
+    words("It can use everything in this Throne, your secrets included."),
     ...(told.machines.length > 1
       ? [element("div", {}, element("label", { htmlFor: "machine", textContent: "On" }), which)]
       : [words(`On ${told.machines[0]?.name ?? ""}.`)]),
     words(
-      "What it asks and what it is told pass through this site, which can read them on the way and keeps none of it. Your secrets, who gets in and updates are out of its reach.",
+      "Our server can read what it asks and what your machine answers as they pass through, and neither keeps nor logs them.",
     ),
     wrong,
     element("div", { className: "row" }, allow, refuse),

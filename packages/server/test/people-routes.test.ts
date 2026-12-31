@@ -4,7 +4,7 @@ import { expect, test } from "bun:test"
 import { join } from "node:path"
 import { action, runAction } from "../src/actions.ts"
 import { httpHandler, route } from "../src/http.ts"
-import { assistantTools } from "../src/managed/assistant.ts"
+import { legacyAssistantTools } from "../src/managed/assistant.ts"
 import { asWorker, fromDoor } from "../src/people.ts"
 import {
   actionsHere,
@@ -127,9 +127,9 @@ test("a tool that is no action is decided on too, and one in no list is the owne
   expect(await tool("brand_new").run()).toBe("done")
 })
 
-test("a guest's assistant is offered no tool that would refuse them", () => {
+test("a guest's Read or Act assistant is offered no tool that would refuse them", () => {
   // Its list is closed (managed/assistant.ts): chat's own tools, all refused to a guest, are not on it.
-  const offered = Object.keys(assistantTools)
+  const offered = Object.keys(legacyAssistantTools)
   expect(offered.length).toBeGreaterThan(15)
   expect(
     offered.filter((name) => (actionsHere.get(name) ?? toolsHere.get(name)) === "later"),

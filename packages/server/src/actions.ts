@@ -9,6 +9,7 @@
 // as one object; a tool's are that object. Streams and file bytes are not
 // actions (they are not one answer to one call) and stay routes of their own,
 // each named in `notActions` with the reason.
+import { askOptionLabels } from "@throne/protocol"
 import { personActions } from "@throne/chat-server"
 import { Schema } from "effect"
 import type { Tool, ToolAnswer } from "./mcp.ts"
@@ -48,7 +49,7 @@ export interface ThroneAction {
   readonly toolArgs?: Readonly<Record<string, unknown>>
   /** Its result is already an MCP tool answer (an upstream's), passed on whole over MCP. */
   readonly answer?: boolean
-  readonly run: (args: never) => unknown
+  readonly run: (args: never, signal?: AbortSignal) => unknown
 }
 
 /** One action, with its arguments typed by its schema. */
@@ -63,7 +64,7 @@ export function action<S extends Schema.Top>(spec: {
   toolArgs?: Record<string, unknown>
   status?: number
   answer?: boolean
-  run: (args: S["Type"]) => unknown
+  run: (args: S["Type"], signal?: AbortSignal) => unknown
 }): ThroneAction
 export function action(spec: {
   name: string
@@ -128,6 +129,7 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
     path: "secrets/values",
     why: "secrets' values, for agents and scripts on this machine through `throne secret`: the local listener only, never a tool, whose answer a transcript keeps (agent-secrets.ts)",
   },
+  { path: "mic", why: "live microphone bytes for a recorder on the local listener only" },
   { path: "paste-file", why: "a pasted or dropped file's bytes in, its path out" },
   {
     path: "pages",
@@ -208,7 +210,11 @@ export function decodeArgs(one: ThroneAction, raw: Record<string, unknown>): unk
   }
 }
 
-export async function runAction(one: ThroneAction, raw: Record<string, unknown>): Promise<unknown> {
+export async function runAction(
+  one: ThroneAction,
+  raw: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<unknown> {
   const no = refusedHere(actionsHere, one.name)
   if (no) throw new ActionError(no, 403)
   if (changesAccess.has(one.name) && !mayChangeAccess())
@@ -216,7 +222,8 @@ export async function runAction(one: ThroneAction, raw: Record<string, unknown>)
       "Others use this machine too, so only its owner changes who has access, signed in through Cloudflare Access: not an agent, a bot or a page that no sign-in proves.",
       403,
     )
-  return (one.run as (args: unknown) => unknown)(decodeArgs(one, raw))
+  signal?.throwIfAborted()
+  return (one.run as (args: unknown, signal?: AbortSignal) => unknown)(decodeArgs(one, raw), signal)
 }
 
 const statusOf = (error: unknown): number => {
@@ -320,11 +327,11 @@ export function actionTools(actions: ReadonlyArray<ThroneAction>): ReadonlyArray
     name: one.name,
     description: one.description,
     inputSchema: inputSchema(one.input, one.aliases),
-    run: async (args) => {
+    run: async (args, signal) => {
       const raw = { ...one.toolArgs, ...args }
       applyAliases(one, raw)
       try {
-        return textOf(await runAction(one, raw))
+        return textOf(await runAction(one, raw, signal))
       } catch (error) {
         if (error instanceof ActionError && error.current !== undefined) {
           throw new Error(
@@ -337,10 +344,10 @@ export function actionTools(actions: ReadonlyArray<ThroneAction>): ReadonlyArray
     },
     ...(one.answer
       ? {
-          answer: async (args: Record<string, unknown>) => {
+          answer: async (args: Record<string, unknown>, signal?: AbortSignal) => {
             const raw = { ...one.toolArgs, ...args }
             applyAliases(one, raw)
-            return (await runAction(one, raw)) as ToolAnswer
+            return (await runAction(one, raw, signal)) as ToolAnswer
           },
         }
       : {}),
@@ -376,7 +383,7 @@ export function chatTools(door: ChatDoor): ReadonlyArray<Tool> {
       name: chatToolName(one.name),
       description: `Chat, as throne's administrator: ${one.description}`,
       inputSchema: inputSchema(input),
-      run: async (args) => {
+      run: async (args, signal) => {
         const path = one.path
           .split("/")
           .map((part) =>
@@ -396,6 +403,7 @@ export function chatTools(door: ChatDoor): ReadonlyArray<Tool> {
         const answer = await door(
           new Request(url, {
             method: one.method,
+            ...(signal ? { signal } : {}),
             ...(one.input
               ? {
                   body: JSON.stringify(payload ?? {}),
@@ -414,7 +422,7 @@ export function chatTools(door: ChatDoor): ReadonlyArray<Tool> {
             typeof error === "string" ? error : (error?.message ?? `failed (${answer.status})`),
           )
         }
-        return JSON.stringify(parsed, null, 2)
+        return JSON.stringify(parsed, one.name.startsWith("ask_") ? askOptionLabels : undefined, 2)
       },
     }
   })

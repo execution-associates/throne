@@ -96,3 +96,27 @@ test("the page's streams over one socket: throne's own page alone, on the listen
   for (const path of ["/ws/live/", "/ws/live/x", "/ws/lives"])
     expect(await status("local", {}, path)).toEqual({ caller: undefined })
 })
+
+test("a recorder GET is local only, and no page can start one", async () => {
+  const url = new URL("http://localhost:8290/api/mic?t=t1")
+  const recorder = { "x-throne-mic": "1" }
+  const get = (role: "local" | "bots" | "access", headers: Record<string, string>) =>
+    listenerEntry(new Request(url, { headers: { host: url.host, ...headers } }), url, role, {
+      health,
+      verify: async () => identity,
+    })
+  expect(await get("local", recorder)).toEqual({ caller: undefined })
+  for (const role of ["access", "bots"] as const)
+    expect(await get(role, recorder)).toMatchObject({ status: 404 })
+  for (const headers of [
+    {},
+    { origin: "https://elsewhere.example" },
+    { origin: url.origin },
+    { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" },
+    { "sec-fetch-site": "same-site" },
+  ]) {
+    expect(
+      await get("local", Object.keys(headers).length ? { ...recorder, ...headers } : {}),
+    ).toMatchObject({ status: 403 })
+  }
+})

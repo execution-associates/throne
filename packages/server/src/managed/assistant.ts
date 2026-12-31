@@ -1,16 +1,15 @@
-// What an assistant that was let in may do: claude.ai, Claude Code, Codex and the like, which reach
-// this machine through the site's /mcp. The site reads what they say while it passes it on, so the
-// list is short and closed: one of throne's own MCP tools that is not here does not exist for them.
-// Never here: a secret's value, who and what reaches throne, letting anybody in, updates, and raw
-// terminals and files. What is no agent's or bot's terminal is not even known to them
-// (agents-find.ts, fleetForCaller).
+// A passkey grants an assistant the person's MCP tools. The machine remembers the level
+// with the device key. The site cannot select it on a request.
 import type { AssistantLevel } from "@throne/link"
-import type { Tool } from "../mcp.ts"
+import { callTool, describeTool, encodeTool, encodeToolAnswer, type Tool } from "../mcp.ts"
 import type { Person } from "../people.ts"
 import type { AskAct } from "./asks.ts"
-import { withoutLaunchFlags } from "./masks.ts"
+import { maskFor } from "./masks.ts"
+import { actionsHere, toolsHere } from "../people-routes.ts"
+import { linkAccess } from "./routes.ts"
 
-export const assistantTools: Readonly<Record<string, AssistantLevel>> = {
+/** Frozen for existing Read and Act grants. Full uses the live MCP catalog. */
+export const legacyAssistantTools: Readonly<Record<string, "read" | "act">> = {
   // How things stand, and what agents answer, their screens included.
   list_agents: "read",
   get_agent: "read",
@@ -40,14 +39,30 @@ export const assistantTools: Readonly<Record<string, AssistantLevel>> = {
 }
 
 export interface AssistantDeps {
-  /** Throne's MCP tools, as somebody who is not at this machine has them. */
-  readonly tools: () => Promise<ReadonlyArray<Tool>>
+  /** Throne's MCP tools, local only for an owner with Full. */
+  readonly tools: (local: boolean) => Promise<ReadonlyArray<Tool>>
   /** Runs one as the owner's assistant, over the link: which one, by its device's id. */
-  readonly run: <A>(assistant: string, work: () => Promise<A>, who: Person) => Promise<A>
+  readonly run: <A>(
+    assistant: string,
+    work: () => Promise<A>,
+    who: Person,
+    full: boolean,
+    signal: AbortSignal,
+  ) => Promise<A>
 }
 
-const allows = (level: AssistantLevel, name: string) => {
-  const needs = Object.hasOwn(assistantTools, name) ? assistantTools[name] : undefined
+const allows = (level: AssistantLevel, name: string, who: Person) => {
+  if (level === "full") {
+    if (who.owner) return true
+    // A guest gets the same actions and redactions as their page over the link.
+    if (actionsHere.has(name))
+      return (
+        actionsHere.get(name) === "everybody" &&
+        (linkAccess[name] === "open" || linkAccess[name] === "guests" || name === "get_replies")
+      )
+    return toolsHere.get(name) === "everybody"
+  }
+  const needs = Object.hasOwn(legacyAssistantTools, name) ? legacyAssistantTools[name] : undefined
   return needs === "read" || (needs === "act" && level === "act")
 }
 
@@ -72,17 +87,19 @@ const names = new Set([
   "doc",
 ])
 /** A call's arguments, put right once: what is looked at is what the tool then gets. */
-const argumentsOf = (given: unknown): Record<string, unknown> | undefined =>
+const argumentsOf = (given: unknown, local: boolean): Record<string, unknown> | undefined =>
   given === undefined || given === null
     ? {}
     : typeof given !== "object" || Array.isArray(given)
       ? undefined
-      : Object.fromEntries(
-          Object.entries(given).map(([name, value]) => [
-            name,
-            names.has(name) && typeof value === "string" ? value.trim() : value,
-          ]),
-        )
+      : local
+        ? (given as Record<string, unknown>)
+        : Object.fromEntries(
+            Object.entries(given).map(([name, value]) => [
+              name,
+              names.has(name) && typeof value === "string" ? value.trim() : value,
+            ]),
+          )
 
 /** A call as it was sent, or undefined for what is none. */
 const callOf = (body: Uint8Array | undefined): AssistantCall | undefined => {
@@ -106,7 +123,11 @@ export const serveAssistant = async (
     acts,
     device,
     who,
+    signal,
+    admitted,
   }: {
+    readonly signal: AbortSignal
+    readonly admitted: () => boolean
     readonly assistant: AssistantDeps
     readonly acts: ReadonlyArray<AskAct>
     /** Which assistant it is, and whose. */
@@ -114,17 +135,23 @@ export const serveAssistant = async (
     readonly who: Person
   },
 ): Promise<{ readonly status: number; readonly answer: unknown }> => {
-  const own = async () => (await assistant.tools()).filter((one) => allows(level, one.name))
+  const full = level === "full"
+  const local = full && who.owner
+  const own = async () =>
+    (await assistant.tools(local)).filter((one) => allows(level, one.name, who))
   if (asked === "GET /tools")
     return {
       status: 200,
       answer: {
-        tools: (await own()).map(({ name, description, inputSchema }) => ({
-          name,
-          description,
-          inputSchema,
-          annotations: { readOnlyHint: assistantTools[name] === "read" },
-        })),
+        level,
+        tools: full
+          ? (await own()).map((tool) => encodeTool(describeTool(tool)))
+          : (await own()).map(({ name, description, inputSchema }) => ({
+              name,
+              description,
+              inputSchema,
+              annotations: { readOnlyHint: legacyAssistantTools[name] === "read" },
+            })),
       },
     }
   if (asked !== "POST /call") return { status: 404, answer: { error: "not found" } }
@@ -136,31 +163,55 @@ export const serveAssistant = async (
     return {
       status: 200,
       answer: failed(
-        assistantTools[name] === "act" && Object.hasOwn(assistantTools, name)
-          ? "This assistant may only read. To let it start and message agents, disconnect it and connect it again with Act."
+        level === "read" &&
+          legacyAssistantTools[name] === "act" &&
+          Object.hasOwn(legacyAssistantTools, name)
+          ? "This assistant may only read. Reconnect it for full access."
           : `There is no tool ${name.slice(0, 60)} here.`,
       ),
     }
-  const args = argumentsOf(call.arguments)
+  const args = argumentsOf(call.arguments, local)
   if (!args) return { status: 400, answer: { error: "not a call" } }
   const ask = args.ask_id
-  if (name === "inbox_answer" && typeof ask === "string")
+  if (!local && name === "inbox_answer" && typeof ask === "string")
     // A yes that would do something: share a page, say. That is given at the machine.
     for (const act of acts)
       if (args.choice !== act.no && (await act.holds(ask)))
-        return { status: 200, answer: failed("This can only be approved at the machine itself.") }
+        return { status: 200, answer: failed("This connection cannot approve that request.") }
+  // Discovery and approval checks can both outlive the connection.
+  const run = <A>(work: () => Promise<A>) =>
+    assistant.run(
+      device,
+      () => {
+        if (!admitted()) throw new Error("This assistant is no longer connected.")
+        signal.throwIfAborted()
+        return work()
+      },
+      who,
+      full,
+      signal,
+    )
   try {
-    const text = await assistant.run(device, () => tool.run(args), who)
-    return { status: 200, answer: { content: [{ type: "text", text: plain(text) }] } }
+    if (local)
+      return {
+        status: 200,
+        answer: encodeToolAnswer(await run(() => callTool(tool, args, signal))),
+      }
+    const text = await run(() => tool.run(args, signal))
+    return {
+      status: 200,
+      answer: { content: [{ type: "text", text: plain(text, full ? name : undefined) }] },
+    }
   } catch (error) {
-    return { status: 200, answer: failed(error instanceof Error ? error.message : "It failed.") }
+    const message = error instanceof Error ? error.message : "It failed."
+    return { status: 200, answer: failed(full && !who.owner ? plain(message, name) : message) }
   }
 }
 
 /** A tool's answer without the flags a session was launched with, which may hold a token. */
-const plain = (text: string): string => {
+const plain = (text: string, name?: string): string => {
   try {
-    return JSON.stringify(withoutLaunchFlags(JSON.parse(text)))
+    return JSON.stringify(maskFor(name, JSON.parse(text)))
   } catch {
     return text
   }
