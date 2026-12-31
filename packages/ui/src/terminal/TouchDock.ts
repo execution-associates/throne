@@ -5,7 +5,6 @@
 import { Command, Component, Mount, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
-import * as client from "../client.ts"
 import { Icon } from "../icons.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
@@ -39,7 +38,7 @@ export const TouchDockMessage = UiSchema.TaggedEnum({
   ChangedTyping: { on: Schema.Boolean },
   Typed: { value: Schema.String },
   Submitted: {},
-  TookText: { text: Schema.String },
+  TookText: {},
   MissedText: { reason: Schema.String },
   ClickedCopy: {},
   ReadText: { text: Schema.String },
@@ -52,7 +51,6 @@ const M = TouchDockMessage
 export const TouchDockEvents = UiSchema.TaggedEnum({
   Edited: { value: Schema.String },
   /** The terminal has the text: the field's is done with. */
-  Took: {},
   /** The caller sends what the field holds. */
   Sent: {},
 })
@@ -60,6 +58,7 @@ export const TouchDockEvents = UiSchema.TaggedEnum({
 type DockReport =
   | { readonly spent: true }
   | { readonly typing: boolean }
+  | { readonly unentered: true }
   | { readonly key: DockKeyId }
 
 /**
@@ -80,6 +79,7 @@ export const DockPresses = Mount.makeStream(
             const withdraw = offerDock(address, {
               spent: () => report({ spent: true }),
               typing: (on) => report({ typing: on }),
+              unentered: () => report({ unentered: true }),
             })
             let timer: ReturnType<typeof setTimeout> | undefined
             const stop = () => {
@@ -178,23 +178,16 @@ export const HoldModifiers = Command.make(
     }),
 )
 
-/**
- * Sends the text: through throne where a dialog may be open, which refuses it then, as the
- * Enter would answer it. A shell gets it on its stream, after what is typed there already.
- */
+/** Pastes a shell's text on its stream, after what is typed there already, and enters it. */
 export const SubmitText = Command.make(
   "dock/SubmitText",
-  { args: { address: Schema.String, text: Schema.String, checked: Schema.Boolean } },
-  ({ address, text, checked }) =>
-    Effect.promise(async () => {
-      if (checked) {
-        const done = await client.sendToTerminal(address, text, false)
-        return done.ok ? M.TookText({ text }) : M.MissedText({ reason: `Not sent: ${done.reason}` })
-      }
-      return (await terminalAt(address)?.submit(text))
-        ? M.TookText({ text })
-        : M.MissedText({ reason: "Not sent: reconnecting." })
-    }),
+  { args: { address: Schema.String, text: Schema.String } },
+  ({ address, text }) =>
+    Effect.sync(() =>
+      terminalAt(address)?.submit(text)
+        ? M.TookText()
+        : M.MissedText({ reason: "Not sent: reconnecting." }),
+    ),
 )
 
 export const ReadTerminal = Command.make(
@@ -221,7 +214,6 @@ const TouchDockModel = Schema.Struct({
   /** The terminal's stream was not there to take the text. */
   /** Why the last text did not go; empty when it did. */
   missed: Schema.String,
-  sending: Schema.Boolean,
   /** The terminal's text, while it is open to copy from. */
   text: Schema.NullOr(Schema.String),
   copied: Schema.Boolean,
@@ -266,9 +258,9 @@ export const TouchDock = Html.component({
     /** A dialog is open in it: text would answer that. */
     blocked: Schema.Boolean,
     /** Files attached in its Chat, which go along. */
-    files: Schema.Number,
-    /** Who sends: the caller, as its Chat does; throne, checked; or the terminal's own stream. */
-    by: Schema.Literals(["caller", "throne", "stream"]),
+    files: Schema.Union([Schema.Number, Schema.Literal("uploading")]),
+    /** The caller sends it (`Sent`), checked, as a dialog may be open; else it goes on the terminal's stream. */
+    ownSend: Schema.Boolean,
   }),
   model: TouchDockModel,
   message: TouchDockMessage,
@@ -281,7 +273,6 @@ export const TouchDock = Html.component({
     full: false,
     typing: false,
     missed: "",
-    sending: false,
     text: null,
     copied: false,
   }),
@@ -321,19 +312,14 @@ export const TouchDock = Html.component({
     ChangedTyping: ($, { on }) => $.evolve({ typing: on }),
     Typed: ($, { value }) => $.evolve({ missed: "" }).emit(TouchDockEvents.Edited({ value })),
     Submitted: ($) => {
-      const { address, text, blocked, by, files } = $.props
-      if (blocked || $.model.sending || (text.trim() === "" && files === 0)) return $.model
-      if (by === "caller") return $.emit(TouchDockEvents.Sent())
-      return $.evolve({ sending: true, missed: "" }).run(
-        SubmitText.make({ address, text, checked: by === "throne" }),
-      )
+      const { address, text, blocked, ownSend, files } = $.props
+      if (blocked || files === "uploading" || (text.trim() === "" && files === 0)) return $.model
+      return ownSend
+        ? $.emit(TouchDockEvents.Sent())
+        : $.evolve({ missed: "" }).run(SubmitText.make({ address, text }))
     },
-    // What was written since stays.
-    TookText: ($, { text }) =>
-      $.props.text === text
-        ? $.evolve({ sending: false }).emit(TouchDockEvents.Took())
-        : $.evolve({ sending: false }),
-    MissedText: ($, { reason }) => $.evolve({ sending: false, missed: reason }),
+    TookText: ($) => $.emit(TouchDockEvents.Edited({ value: "" })),
+    MissedText: ($, { reason }) => $.evolve({ missed: reason }),
     ClickedCopy: ($) => $.run(ReadTerminal.make({ address: $.props.address })),
     ReadText: ($, { text }) => $.evolve({ text, copied: false }),
     ClosedCopy: ($) => $.evolve({ text: null }),
@@ -388,9 +374,11 @@ export const TouchDock = Html.component({
         ? waitingLine
         : model.missed !== ""
           ? model.missed
-          : files > 0
-            ? `${files === 1 ? "1 file" : `${files} files`} attached in Chat will go too.`
-            : ""
+          : files === "uploading"
+            ? "A file attached in Chat is still uploading."
+            : files > 0
+              ? `${files === 1 ? "1 file" : `${files} files`} attached in Chat will go too.`
+              : ""
     return h.div
       .class("touch-dock relative flex flex-none flex-col gap-1 border-t border-line bg-plate p-2")
       .attr("role", "group")
@@ -403,7 +391,9 @@ export const TouchDock = Html.component({
               ? M.Pressed({ key: report.key })
               : "typing" in report
                 ? M.ChangedTyping({ on: report.typing })
-                : M.SpentModifiers(),
+                : "unentered" in report
+                  ? M.MissedText({ reason: "At the prompt, not entered yet." })
+                  : M.SpentModifiers(),
           ),
         ),
       )
@@ -458,7 +448,9 @@ export const TouchDock = Html.component({
               type: "submit",
               icon: "up",
               ariaLabel: "Send",
-            }).disabled(blocked || model.sending || (h.props.text.trim() === "" && files === 0)),
+            }).disabled(
+              blocked || files === "uploading" || (h.props.text.trim() === "" && files === 0),
+            ),
           ),
         Modal(h, {
           key: "dock-copy",

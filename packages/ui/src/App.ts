@@ -4914,12 +4914,6 @@ export const App = Html.component({
           ? $.set(next)
           : typedMention(next, message.key, message.value, message.caret)
       }
-      case "TookDraft":
-        return $.set({
-          ...model,
-          drafts: { ...model.drafts, [message.key]: "" },
-          draftMentions: { ...model.draftMentions, [message.key]: {} },
-        })
       case "MovedCaret":
         return typedMention(model, message.key, draftOf(model, message.key), message.caret)
       case "LoadedMentionModels":

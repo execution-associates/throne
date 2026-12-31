@@ -546,8 +546,6 @@ export const AppMessage = UiSchema.TaggedEnum({
     /** Where the edit left the caret, in a composer that takes @ mentions. */
     caret: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   },
-  /** A phone's terminal took what its field held. */
-  TookDraft: { key: Schema.String },
   MovedCaret: { key: Schema.String, caret: Schema.NullOr(Schema.Number) },
   LoadedMentionModels: { source: Schema.String, models: Schema.Array(Mention) },
   /** The @ list: its highlight moved to a row, a row picked, the list put away. */

@@ -608,12 +608,15 @@ export const AttachTerminal = Mount.makeStream(
             const reach: TerminalReach = {
               press: (key, modifiers) =>
                 asDock(() => term.textarea && pressOn(term.textarea, key, modifiers)),
-              submit: async (text) => {
+              submit: (text) => {
                 const to = socket
                 if (!asDock(() => term.paste(text))) return false
-                await new Promise((resolve) => setTimeout(resolve, submitMs))
-                // Not into another stream: what is at the prompt there may be something else.
-                return to === socket && reach.press("Enter", noModifiers)
+                setTimeout(() => {
+                  // Not into another stream: what is at the prompt there may be something else.
+                  if (to !== socket || !reach.press("Enter", noModifiers))
+                    dockAt(current?.address)?.unentered()
+                }, submitMs)
+                return true
               },
               typing: (on) => {
                 const field = term.textarea

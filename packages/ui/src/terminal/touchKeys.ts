@@ -143,8 +143,8 @@ export const pressOn = (field: HTMLElement, key: string, held: Modifiers): void 
 /** What a terminal on the page lets its dock do. The first two say whether its stream took it. */
 export interface TerminalReach {
   readonly press: (key: string, held: Modifiers) => boolean
-  /** Pastes the text, then presses Enter; false when either could not go. */
-  readonly submit: (text: string) => Promise<boolean>
+  /** Pastes the text, then presses Enter; false when it could not go. */
+  readonly submit: (text: string) => boolean
   /** The on-screen keyboard types into it, or goes. Only inside a tap does a phone show it. */
   readonly typing: (on: boolean) => void
   /** Held for what the keyboard types into it next. */
@@ -160,6 +160,8 @@ export interface DockEars {
   /** A typed character took what was held. */
   readonly spent: () => void
   readonly typing: (on: boolean) => void
+  /** What was submitted is at the prompt, its Enter not pressed. */
+  readonly unentered: () => void
 }
 
 const terminals = new Map<string, TerminalReach>()

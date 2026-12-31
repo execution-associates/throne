@@ -5,14 +5,7 @@ import { toSent } from "../domain/mentions.ts"
 import { xtermTheme } from "../domain/themes.ts"
 import { botOf, idOf } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
-import {
-  activeTheme,
-  type AppModel,
-  chatOnly,
-  draftOf,
-  hasClaudeSession,
-  mentionsOf,
-} from "../model.ts"
+import { activeTheme, type AppModel, draftOf, hasClaudeSession, mentionsOf } from "../model.ts"
 import { TerminalPane } from "../terminal/TerminalPane.ts"
 import { TouchDock } from "../terminal/TouchDock.ts"
 
@@ -39,9 +32,11 @@ export const Screen = (h: Html.H<AppMessage>, model: AppModel, terminal: Termina
   )
 
 const Dock = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
-  // Where it has a Chat, both fields hold the one draft.
-  const chats = !chatOnly() && (botOf(terminal) !== null || hasClaudeSession(terminal))
-  const key = chats ? `chat:${idOf(terminal)}` : `term:${terminal.address}`
+  // What has a status may have a dialog open, so its text goes as its Chat's does, checked
+  // by throne, and where there is a Chat both fields hold the one draft. A shell has neither.
+  const ownSend = terminal.status !== null || botOf(terminal) !== null || hasClaudeSession(terminal)
+  const files = (model.chatFiles[idOf(terminal)] ?? []).filter((one) => one.state !== "failed")
+  const key = ownSend ? `chat:${idOf(terminal)}` : `term:${terminal.address}`
   const draft = draftOf(model, key)
   return TouchDock(h, {
     key: `dock-${terminal.address}`,
@@ -51,16 +46,12 @@ const Dock = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
       draft,
       text: toSent(draft, mentionsOf(model, key)),
       blocked: terminal.status?.state === "blocked",
-      files: chats
-        ? (model.chatFiles[idOf(terminal)] ?? []).filter((one) => one.state !== "failed").length
-        : 0,
-      // A shell has no status of its own, and no dialog.
-      by: chats ? "caller" : terminal.status === null ? "stream" : "throne",
+      files: files.some((one) => one.state === "sending") ? "uploading" : files.length,
+      ownSend,
     },
     onEmit: {
       Edited: ({ value }) => AppMessage.UpdatedDraft({ key, value }),
       Sent: () => AppMessage.SentChat({ id: idOf(terminal), typed: true }),
-      Took: () => AppMessage.TookDraft({ key }),
     },
   })
 }
