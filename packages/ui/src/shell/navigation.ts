@@ -22,6 +22,7 @@ const position = {
   jobNew: 8,
   run: 9,
   log: 10,
+  claude: 10,
   connections: 11,
   settings: 12,
   setup: 0,

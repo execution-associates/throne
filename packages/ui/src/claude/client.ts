@@ -1,0 +1,40 @@
+// Duet channels and Claude projects as the server answers them (claude-chats.ts).
+import { Schema } from "effect"
+import { send } from "../settings/client.ts"
+
+export const Chat = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  kind: Schema.Literals(["duet", "project"]),
+  unread: Schema.Boolean,
+  at: Schema.String,
+})
+export type Chat = typeof Chat.Type
+
+export const Said = Schema.Struct({
+  id: Schema.String,
+  at: Schema.String,
+  mine: Schema.Boolean,
+  text: Schema.String,
+  note: Schema.String,
+  replies: Schema.Number,
+  working: Schema.Boolean,
+  ask: Schema.String,
+})
+export type Said = typeof Said.Type
+
+const Chats = Schema.Struct({ chats: Schema.Array(Chat) })
+const Page = Schema.Struct({ messages: Schema.Array(Said), before: Schema.String })
+
+const at = (...parts: ReadonlyArray<string>) =>
+  ["/api/claude-chats", ...parts.filter(Boolean).map(encodeURIComponent)].join("/")
+
+export const readChats = () => send(Schema.decodeUnknownSync(Chats))("GET", at())
+/** A chat's messages, or one thread's; `before` asks for the ones before those read. */
+export const readMessages = (chat: string, thread: string, before = "") =>
+  send(Schema.decodeUnknownSync(Page))(
+    "GET",
+    `${at(chat, thread)}${before ? `?before=${encodeURIComponent(before)}` : ""}`,
+  )
+export const postMessage = (chat: string, thread: string, text: string) =>
+  send(() => undefined)("POST", at(chat, thread), { text })

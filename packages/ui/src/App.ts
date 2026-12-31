@@ -330,6 +330,7 @@ import { DocsIndex, type LibraryOwner } from "./docs/DocsIndex.ts"
 import { JobNew } from "./jobs/JobNew.ts"
 import { JobPage } from "./jobs/JobPage.ts"
 import { JobsIndex, JobsTabs } from "./jobs/JobsIndex.ts"
+import { ClaudePage } from "./claude/ClaudePage.ts"
 import { LogPage } from "./log/LogPage.ts"
 import { SetupPage } from "./setup/SetupPage.ts"
 import { bodyClass, pageClass } from "./jobs/parts.ts"
@@ -6443,6 +6444,11 @@ export const App = Html.component({
           })
         case "file":
           return FilePage(h)
+        case "claude":
+          return ClaudePage(h, {
+            key: `claude:${place.chat}:${place.thread}`,
+            props: { chat: place.chat, thread: place.thread, now: model.now },
+          })
         case "log":
           return LogPage(h, { key: "log", props: { now: model.now } })
         case "webhooks":

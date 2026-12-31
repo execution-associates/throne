@@ -1,0 +1,232 @@
+// Stephan's Duet channels and Claude projects as chats in throne's UI: their
+// timelines, their threads, and posting in them as him. claude.ai's own app
+// calls these; the API is not a published one.
+//
+// Routes of their own and no actions, so no agent has them as a tool: what is
+// posted here arrives as the person's own word, which a coordinator takes as his
+// go-ahead. send_to_duet is how an agent writes, and arrives as a peer's.
+import { randomUUID } from "node:crypto"
+import { ActionError } from "./actions.ts"
+import type { ClaudeProjects } from "./claude-projects.ts"
+import type { ClaudeSessions } from "./claude-sessions.ts"
+import type { Duet } from "./duet.ts"
+
+export interface ClaudeChat {
+  readonly id: string
+  readonly name: string
+  readonly kind: "duet" | "project"
+  readonly unread: boolean
+  readonly at: string
+}
+
+export interface ClaudeMessage {
+  readonly id: string
+  readonly at: string
+  /** The person's own; else Claude's. */
+  readonly mine: boolean
+  /** Markdown; empty for a note. */
+  readonly text: string
+  /** A line about something Claude did, in place of text. */
+  readonly note: string
+  readonly replies: number
+  readonly working: boolean
+  /** Where to answer what only claude.ai can: a card or a question; empty when nothing waits. */
+  readonly ask: string
+}
+
+export interface ClaudePage {
+  /** Oldest first. */
+  readonly messages: ReadonlyArray<ClaudeMessage>
+  /** Where the ones before these start; empty when these are the first. */
+  readonly before: string
+}
+
+type Row = Readonly<Record<string, unknown>>
+const text = (value: unknown) => (typeof value === "string" ? value : "")
+const rows = (value: unknown) => (Array.isArray(value) ? (value as ReadonlyArray<Row>) : [])
+
+/** What a body says: words, or for the app's own JSON records a short line, or nothing to show. */
+function said(body: string): { text: string; note: string } {
+  if (!body.startsWith("{")) return { text: body, note: "" }
+  try {
+    const record = JSON.parse(body) as Row
+    if (typeof record.kind !== "string") return { text: body, note: "" }
+    const line = text(record.text) || (record.kind === "session_card" ? "Sent to a thread" : "")
+    return { text: "", note: line }
+  } catch {
+    return { text: body, note: "" }
+  }
+}
+
+/** One message as the page draws it; undefined for a record that shows nothing. */
+export function claudeMessage(row: Row): ClaudeMessage | undefined {
+  const words = said(text(row.body))
+  const waits =
+    rows(row.open_decisions).length > 0 ||
+    rows(row.thread_waiting_connector_card_ids).length > 0 ||
+    row.thread_status === "needs_input"
+  if (!words.text && !words.note && !waits) return undefined
+  return {
+    id: text(row.id),
+    at: text(row.created_at),
+    mine: text(row.author_account_id) !== "",
+    ...words,
+    replies: Number(row.reply_count ?? 0) || 0,
+    working: row.thread_any_session_working === true,
+    ask: waits ? text(row.thread_url) : "",
+  }
+}
+
+const channelId = (id: string) => {
+  if (!/^chan_[A-Za-z0-9]+$/.test(id)) throw new ActionError("not a chat", 404)
+  return id
+}
+const messageId = (id: string) => {
+  if (!/^cmsg_[A-Za-z0-9]+$/.test(id)) throw new ActionError("not a message", 404)
+  return id
+}
+
+/** How long the list of chats is answered from what was last read. */
+const listMs = 30_000
+
+export function claudeChats(deps: {
+  readonly sessions: ClaudeSessions
+  readonly duet: Duet
+  readonly projects: ClaudeProjects
+}) {
+  const { call, apiError } = deps.sessions
+  const read = async (what: string, path: string): Promise<Row> => {
+    const answer = await call(path)
+    if (!answer.ok) throw await apiError(`${what} could not be read`, answer)
+    return (await answer.json()) as Row
+  }
+
+  /** A Duet channel by its coordinator's session, which says the channel it is for. */
+  const channelOf = new Map<string, string>()
+  const duetChat = async (name: string, session: string): Promise<ClaudeChat | undefined> => {
+    let id = channelOf.get(session)
+    if (id === undefined) {
+      const code = session.replace(/^session_/, "cse_")
+      const got = await read(`#${name}`, `/v1/code/sessions/${encodeURIComponent(code)}`)
+      const one = (got.response_shape ?? got.session ?? got) as Row
+      id = text(one.created_for_hearth_channel_id)
+      if (id === "") return undefined
+      channelOf.set(session, id)
+    }
+    const got = await read(`#${name}`, `/v1/code/channels/${channelId(id)}`)
+    const channel = (got.channel ?? {}) as Row
+    return {
+      id,
+      name,
+      kind: "duet",
+      unread: channel.has_unread === true,
+      at: text(channel.last_activity_at),
+    }
+  }
+
+  const projects = async (): Promise<ReadonlyArray<ClaudeChat>> => {
+    const got = await read("Claude's projects", "/v1/code/channels?scope=all")
+    return rows(got.data)
+      .filter((one) => one.caller_own_project === true && one.archived_at == null)
+      .map((one) => ({
+        id: text(one.id),
+        name: text(one.name),
+        kind: "project" as const,
+        unread: one.has_unread === true,
+        at: text(one.last_activity_at),
+      }))
+  }
+
+  const fresh = async () => {
+    const [channels, mine] = await Promise.all([deps.duet.channels(), projects()])
+    const duets = await Promise.all(
+      channels.map(({ channel, session }) => duetChat(channel, session.id)),
+    )
+    return [
+      ...duets.filter((one) => one !== undefined),
+      ...mine.toSorted((a, b) => a.name.localeCompare(b.name)),
+    ]
+  }
+  let kept: { readonly at: number; readonly chats: Promise<ReadonlyArray<ClaudeChat>> } | undefined
+
+  const list = () => {
+    if (!kept || Date.now() - kept.at > listMs) {
+      const chats = fresh()
+      kept = { at: Date.now(), chats }
+      chats.catch(() => (kept = undefined))
+    }
+    return kept.chats
+  }
+
+  const page = (got: Row, before: string): ClaudePage => ({
+    messages: rows(got.data)
+      .flatMap((row) => claudeMessage(row) ?? [])
+      .toSorted((a, b) => a.at.localeCompare(b.at)),
+    before,
+  })
+
+  return {
+    list,
+    async timeline(chat: string, cursor: string): Promise<ClaudePage> {
+      const query = new URLSearchParams({ limit: "50", ...(cursor ? { cursor } : {}) })
+      const got = await read("The chat", `/v1/code/channels/${channelId(chat)}/timeline?${query}`)
+      return page(got, text(got.next_cursor))
+    },
+    async thread(chat: string, root: string): Promise<ClaudePage> {
+      const path = `/v1/code/channels/${channelId(chat)}/threads/${messageId(root)}?limit=200`
+      return page(await read("The thread", path), "")
+    },
+    async send(chat: string, body: string, root: string): Promise<void> {
+      if (body.trim() === "") throw new ActionError("there is nothing to send")
+      if (body.length > 20_000) throw new ActionError("a message is at most 20000 characters")
+      const answer = await call(`/v1/code/channels/${channelId(chat)}/messages`, {
+        method: "POST",
+        body: JSON.stringify({
+          body,
+          client_message_id: randomUUID(),
+          ...(root ? { reply_to_message_id: messageId(root) } : {}),
+        }),
+      })
+      if (!answer.ok) throw await apiError("the message was not sent", answer)
+      kept = undefined
+    },
+  }
+}
+
+export type ClaudeChats = ReturnType<typeof claudeChats>
+
+/**
+ * `/api/claude-chats`: the list; `/:chat` its timeline, posted to; `/:chat/:root`
+ * a thread of it, posted to.
+ */
+export async function claudeChatRoute(
+  chats: ClaudeChats,
+  request: Request,
+  url: URL,
+): Promise<Response> {
+  const [chat, root = "", more] = url.pathname.split("/").slice(3).filter(Boolean)
+  const json = (body: unknown, status = 200) =>
+    Response.json(body, { status, headers: { "cache-control": "no-store" } })
+  try {
+    if (more !== undefined) return json({ error: "no such route" }, 404)
+    if (request.method === "GET") {
+      if (chat === undefined) return json({ chats: await chats.list() })
+      return json(
+        root
+          ? await chats.thread(chat, root)
+          : await chats.timeline(chat, url.searchParams.get("before") ?? ""),
+      )
+    }
+    if (request.method !== "POST" || chat === undefined)
+      return json({ error: "no such route" }, 404)
+    // A form on another site cannot send this type without asking first.
+    const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()
+    if (type !== "application/json") return json({ error: "send the message as JSON" }, 415)
+    const body = (await request.json().catch(() => null)) as { text?: unknown } | null
+    await chats.send(chat, text(body?.text), root)
+    return json({ sent: true })
+  } catch (error) {
+    if (error instanceof ActionError) return json({ error: error.message }, error.status)
+    throw error
+  }
+}

@@ -104,7 +104,7 @@ export const routesHere = table({
   /bot-mcp /bot/v1/* /hooks/bots/*
 `),
   later: words(
-    `/api/draft /api/draft/* /api/shell /api/own-chrome /api/own-chrome/waits/:id /api/mic`,
+    `/api/claude-chats /api/claude-chats/* /api/draft /api/draft/* /api/shell /api/own-chrome /api/own-chrome/waits/:id /api/mic`,
   ),
 })
 

@@ -43,6 +43,7 @@ import {
   botsRoute,
   href,
   nowRoute,
+  claudeRoute,
   docsRoute,
   inJobs,
   jobsRoute,
@@ -971,6 +972,15 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         place.kind === "docs" || place.kind === "doc" || place.kind === "page",
         "Library · g l",
       ),
+      offers("GET claude-chats") &&
+        link(
+          "rail-claude",
+          "chat",
+          "Claude",
+          href(claudeRoute()),
+          place.kind === "claude",
+          "Claude",
+        ),
       hasConnections() &&
         link(
           "rail-connections",
@@ -1416,6 +1426,17 @@ const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
       icon: "library" as const,
       here: library,
     },
+    ...(offers("GET claude-chats")
+      ? [
+          {
+            id: "claude",
+            href: href(claudeRoute()),
+            label: "Claude",
+            icon: "chat" as const,
+            here: place.kind === "claude",
+          },
+        ]
+      : []),
     ...(hasConnections()
       ? [
           {
@@ -1568,6 +1589,8 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
             place.kind === "doc" || place.kind === "docs" || place.kind === "page",
             0,
           ),
+          offers("GET claude-chats") &&
+            tab(href(claudeRoute()), "Claude", "chat", place.kind === "claude", 0),
           tab(href(jobsRoute()), "Jobs", "jobs", inJobs(place), jobsMark(together(model)).count),
           tab(
             href(settingsRoute()),

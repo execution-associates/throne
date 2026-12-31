@@ -65,6 +65,7 @@ import {
 } from "./agent-asks-http.ts"
 import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
 import { ReplyInbox } from "./replies.ts"
+import { claudeChatRoute, claudeChats } from "./claude-chats.ts"
 import { duetActions } from "./duet.ts"
 import { voiceActions } from "./voice.ts"
 import { throneActions, trustFolder, trustMessage, type ApiDeps, type OmpCatalogs } from "./api.ts"
@@ -1543,6 +1544,7 @@ if (runsLoops)
 const sessions = claudeSessions({ base: process.env.THRONE_CLAUDE_SESSIONS_URL })
 const toDuet = duet(sessions)
 const toProjects = claudeProjects(sessions)
+const toChats = claudeChats({ sessions, duet: toDuet, projects: toProjects })
 // Settled asks of claude.ai sessions, told to them (ask-cloud-delivery.ts).
 if (askPush) {
   const cloud = new AskCloudDelivery({
@@ -2964,6 +2966,17 @@ function routesFor(role: Role) {
         ? serveAvatar(request, inFolder(folderOf(bot)))
         : new Response("no such bot", { status: 404 })
     }),
+    // The person's own: an agent's local call is refused, since a post is in his name.
+    ...(["/api/claude-chats", "/api/claude-chats/*"] as const).map((path) =>
+      route(path, ({ request, url, who, bridge }) =>
+        who?.owner !== true ||
+        bridge ||
+        request.headers.has("authorization") ||
+        request.headers.has("x-throne-terminal")
+          ? json({ error: "Claude chats are the machine owner's own." }, 403)
+          : claudeChatRoute(toChats, request, url),
+      ),
+    ),
     route("/api/draft", api),
     route("/api/draft/*", ({ request, url }) =>
       drafts.serve(request, url.pathname, local, (address) =>

@@ -1,0 +1,317 @@
+import { Command, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { Effect, Schema, Stream } from "effect"
+import { sends } from "../domain/sendKey.ts"
+import { ago } from "../domain/time.ts"
+import { pageClass, Problem } from "../jobs/parts.ts"
+import { claudeRoute, href } from "../routes.ts"
+import { Bar } from "../ui.ts"
+import { Button } from "../ui/Button.ts"
+import { fieldClass } from "../ui/Field.ts"
+import { Loading } from "../ui/Loading.ts"
+import { Prose } from "../ui/Prose.ts"
+import { Chat, postMessage, readChats, readMessages, Said } from "./client.ts"
+
+export const ClaudePageMessage = UiSchema.TaggedEnum({
+  Ticked: {},
+  ListTicked: {},
+  Listed: { chats: Schema.Array(Chat) },
+  ListFailed: { reason: Schema.String },
+  Read: { messages: Schema.Array(Said), before: Schema.String, older: Schema.Boolean },
+  Failed: { reason: Schema.String },
+  ClickedOlder: {},
+  Typed: { text: Schema.String },
+  ClickedSend: {},
+  Sent: {},
+  SendFailed: { reason: Schema.String },
+})
+const M = ClaudePageMessage
+
+export const ListClaudeChats = Command.make("claude/ListChats", {}, () =>
+  Effect.promise(async () => {
+    const got = await readChats()
+    return got.ok ? M.Listed({ chats: got.value.chats }) : M.ListFailed({ reason: got.reason })
+  }),
+)
+
+export const ReadClaudeChat = Command.make(
+  "claude/ReadChat",
+  { args: { chat: Schema.String, thread: Schema.String, before: Schema.String } },
+  ({ chat, thread, before }) =>
+    Effect.promise(async () => {
+      const got = await readMessages(chat, thread, before)
+      return got.ok
+        ? M.Read({ ...got.value, older: before !== "" })
+        : M.Failed({ reason: got.reason })
+    }),
+)
+
+export const PostClaudeMessage = Command.make(
+  "claude/Post",
+  { args: { chat: Schema.String, thread: Schema.String, text: Schema.String } },
+  ({ chat, thread, text }) =>
+    Effect.promise(async () => {
+      const got = await postMessage(chat, thread, text)
+      return got.ok ? M.Sent() : M.SendFailed({ reason: got.reason })
+    }),
+)
+
+/** Duet's links to its own tasks lead nowhere outside its app: their words stay. */
+const readable = (text: string) => text.replace(/\[([^\]]+)\]\(aibo:[^)]*\)/g, "$1")
+
+/**
+ * Stephan's Duet channels and Claude projects as chats: the list beside the one
+ * open, which is read again every few seconds. On a narrow window one at a time.
+ */
+export const ClaudePage = Html.component({
+  name: "ClaudePage",
+  props: Schema.Struct({ chat: Schema.String, thread: Schema.String, now: Schema.Number }),
+  model: Schema.Struct({
+    chats: Schema.NullOr(Schema.Array(Chat)),
+    messages: Schema.NullOr(Schema.Array(Said)),
+    before: Schema.String,
+    older: Schema.Boolean,
+    busy: Schema.Boolean,
+    draft: Schema.String,
+    sending: Schema.Boolean,
+    listError: Schema.String,
+    error: Schema.String,
+    unsent: Schema.String,
+  }),
+  message: ClaudePageMessage,
+  restore: false,
+}).make({
+  init: ($) => {
+    const { chat, thread } = $.props
+    const set = $.set({
+      chats: null,
+      messages: null,
+      before: "",
+      older: false,
+      busy: chat !== "",
+      draft: "",
+      sending: false,
+      listError: "",
+      error: "",
+      unsent: "",
+    }).run(ListClaudeChats.make())
+    return chat === "" ? set : set.run(ReadClaudeChat.make({ chat, thread, before: "" }))
+  },
+  update: {
+    Ticked: ($) => {
+      const { chat, thread } = $.props
+      return chat === "" || $.model.busy
+        ? $.model
+        : $.evolve({ busy: true }).run(ReadClaudeChat.make({ chat, thread, before: "" }))
+    },
+    ListTicked: ($) => $.evolve({ listError: $.model.listError }).run(ListClaudeChats.make()),
+    Listed: ($, { chats }) => $.evolve({ chats, listError: "" }),
+    ListFailed: ($, { reason }) => $.evolve({ listError: reason }),
+    Read: ($, { messages, before, older }) => {
+      // The newest page is read again and again, over the older ones already read.
+      const held = $.model.messages ?? []
+      const read = new Set(messages.map((one) => one.id))
+      const first = messages[0]?.at ?? ""
+      const kept = held.filter((one) => !read.has(one.id) && (older || one.at < first))
+      return $.evolve({
+        messages: older ? [...messages, ...kept] : [...kept, ...messages],
+        before: older || kept.length === 0 ? before : $.model.before,
+        busy: false,
+        older: false,
+        error: "",
+      })
+    },
+    Failed: ($, { reason }) => $.evolve({ error: reason, busy: false, older: false }),
+    ClickedOlder: ($) =>
+      $.model.older
+        ? $.model
+        : $.evolve({ older: true }).run(
+            ReadClaudeChat.make({
+              chat: $.props.chat,
+              thread: $.props.thread,
+              before: $.model.before,
+            }),
+          ),
+    Typed: ($, { text }) => $.evolve({ draft: text }),
+    ClickedSend: ($) =>
+      $.model.sending || $.model.draft.trim() === ""
+        ? $.model
+        : $.evolve({ sending: true, unsent: "" }).run(
+            PostClaudeMessage.make({
+              chat: $.props.chat,
+              thread: $.props.thread,
+              text: $.model.draft,
+            }),
+          ),
+    Sent: ($) =>
+      $.evolve({ sending: false, draft: "", busy: true }).run(
+        ReadClaudeChat.make({ chat: $.props.chat, thread: $.props.thread, before: "" }),
+      ),
+    SendFailed: ($, { reason }) => $.evolve({ sending: false, unsent: reason }),
+  },
+  subscriptions: () => [
+    Subscription.make("claude-chat", "4 seconds", (every) =>
+      Stream.tick(every).pipe(
+        Stream.drop(1),
+        Stream.map(() => M.Ticked()),
+      ),
+    ),
+    Subscription.make("claude-chats", "45 seconds", (every) =>
+      Stream.tick(every).pipe(
+        Stream.drop(1),
+        Stream.map(() => M.ListTicked()),
+      ),
+    ),
+  ],
+  view: (h, model) => {
+    const { chat, thread, now } = h.props
+    const open = model.chats?.find((one) => one.id === chat)
+
+    const entry = (one: Chat) =>
+      h.a
+        .key(one.id)
+        .class(
+          "claude-chat flex min-h-row items-center gap-2 rounded-control px-2 text-13 text-ink no-underline hover:bg-hover",
+          one.id === chat && "bg-hover",
+        )
+        .attr("href", href(claudeRoute(one.id)))
+        .attr("aria-current", one.id === chat ? "page" : undefined)
+        .children(
+          h.span
+            .class("truncate-1 min-w-0 flex-1", one.unread && "font-medium text-strong")
+            .children(one.kind === "duet" ? `# ${one.name}` : one.name),
+          one.at !== "" &&
+            h.span.class("flex-none text-12 text-muted").children(ago(now, Date.parse(one.at))),
+        )
+    const group = (title: string, kind: Chat["kind"]) =>
+      h.section
+        .key(kind)
+        .class("flex flex-col gap-1")
+        .children(
+          h.h2.class("px-2 pt-2 text-12 font-medium text-muted").children(title),
+          ...(model.chats ?? []).filter((one) => one.kind === kind).map(entry),
+        )
+
+    const message = (one: Said) => {
+      const under = [
+        one.working && "Working…",
+        one.ask !== "" &&
+          h.a
+            .key("ask")
+            .class("claude-ask text-accent")
+            .attr("href", one.ask)
+            .attr("target", "_blank")
+            .attr("rel", "noreferrer")
+            .children("Needs you: answer in claude.ai"),
+        thread === "" &&
+          h.a
+            .key("thread")
+            .class("claude-thread text-muted hover:text-ink")
+            .attr("href", href(claudeRoute(chat, one.id)))
+            .children(
+              one.replies === 0
+                ? "Reply"
+                : `${one.replies} ${one.replies === 1 ? "reply" : "replies"}`,
+            ),
+      ]
+      return h.div
+        .key(one.id)
+        .class("claude-message flex min-w-0 flex-col gap-1", one.mine && "items-end")
+        .children(
+          one.text === ""
+            ? h.p.class("text-12 text-muted").children(one.note || "Claude is waiting for you")
+            : h.div
+                .class(
+                  "max-w-full min-w-0 text-14 text-ink wrap-anywhere",
+                  one.mine && "rounded-control bg-plate px-3 py-2",
+                )
+                .attr("title", new Date(one.at).toLocaleString())
+                .children(Prose(h, readable(one.text), { noOutside: true })),
+          h.div.class("flex gap-3 text-12 text-muted").children(...under),
+        )
+    }
+
+    const conversation = () =>
+      h.div.class("claude-open flex min-h-0 min-w-0 flex-1 flex-col").children(
+        // Drawn from the bottom up, so it stays at the newest as more arrives.
+        h.div
+          .class("flex min-h-0 flex-1 flex-col-reverse overflow-auto px-page py-3 max-md:px-3")
+          .children(
+            h.div.class("mx-auto flex w-full max-w-3xl flex-col gap-4").children(
+              model.before !== "" &&
+                h.div.class("self-center").children(
+                  Button(h, {
+                    label: model.older ? "Loading…" : "Older",
+                    pending: model.older,
+                    hook: "claude-older",
+                  }).on("click", M.ClickedOlder()),
+                ),
+              model.messages === null
+                ? model.error === "" && Loading(h, "Loading the chat…")
+                : model.messages.length === 0
+                  ? h.p.class("text-13 text-muted").children("Nothing here yet.")
+                  : h.div.class("flex flex-col gap-4").children(...model.messages.map(message)),
+              model.error !== "" && Problem(h, model.error),
+            ),
+          ),
+        h.form
+          .class("claude-composer mx-auto flex w-full max-w-3xl flex-col gap-1 px-3 pb-3")
+          .on("submit", M.ClickedSend(), { preventDefault: true })
+          .children(
+            model.unsent !== "" && Problem(h, model.unsent),
+            h.div.class("flex items-end gap-2").children(
+              h.textarea
+                .class(fieldClass("claude-input min-h-row flex-1 resize-none py-2"))
+                .attr("rows", "2")
+                .attr("aria-label", thread === "" ? "Message" : "Reply")
+                .attr("placeholder", thread === "" ? `Message ${open?.name ?? ""}` : "Reply…")
+                .value(model.draft)
+                .on("input", ({ value }) => M.Typed({ text: value }))
+                .on(
+                  "keydown",
+                  ({ key, shift, meta, ctrl, composing }) =>
+                    sends({ key, shift, meta, ctrl, composing }) ? M.ClickedSend() : undefined,
+                  { preventDefault: true },
+                ),
+              Button(h, {
+                label: "Send",
+                type: "submit",
+                pending: model.sending,
+                hook: "claude-send",
+              }),
+            ),
+          ),
+      )
+
+    return h.div.class(pageClass, "claude-page h-full").children(
+      Bar(h, {
+        title: chat === "" ? "Claude" : thread === "" ? (open?.name ?? "Claude") : "Thread",
+        back:
+          thread !== ""
+            ? { href: href(claudeRoute(chat)), label: open?.name ?? "the chat" }
+            : chat !== ""
+              ? { href: href(claudeRoute()), label: "Claude" }
+              : null,
+      }),
+      h.div.class("flex min-h-0 flex-1").children(
+        h.nav
+          .class(
+            "claude-chats flex w-64 flex-none flex-col gap-2 overflow-auto border-r border-line p-2 max-md:w-full max-md:border-r-0",
+            chat !== "" && "max-md:hidden",
+          )
+          .attr("aria-label", "Claude chats")
+          .children(
+            model.listError !== "" && Problem(h, model.listError),
+            model.chats === null
+              ? model.listError === "" && Loading(h, "Loading…")
+              : [group("Duet", "duet"), group("Projects", "project")],
+          ),
+        chat === ""
+          ? h.p
+              .class("m-auto text-13 text-muted max-md:hidden")
+              .children("Pick a channel or a project.")
+          : conversation(),
+      ),
+    )
+  },
+})
