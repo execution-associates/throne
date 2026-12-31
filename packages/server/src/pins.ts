@@ -1,8 +1,9 @@
 // What the person pinned to the sidebar, in the order they put it in, shared
 // by every device of theirs: kv `pins` (`ownKey`), a list of keys. A terminal's key is its address
 // (t7, macmini/t2); a bot's is `bot:<name>`. A terminal's pin goes when its
-// terminal does (closed, or marked done: a resumed one is a new terminal); a
-// bot's when the bot is deleted. What is pinned in the Library is pinned there
+// terminal does (closed, or marked done). A finished agent's stays while it can
+// be resumed, and moves to the new terminal it is resumed or restarted in. A
+// bot's goes when the bot is deleted. What is pinned in the Library is pinned there
 // alone (docs.ts, library.ts): here it has only its place among the others, once
 // the person moved it or something past it, as `doc:<id>` or `page:<pane>/<id>`.
 import type { Db } from "@throne/chat-server/pg"
@@ -147,7 +148,7 @@ export const pinActions = (deps: {
     action({
       name: "pin_agent",
       description:
-        "Pin an agent or terminal to the sidebar (pinned: true), at the end of what is pinned, or unpin it (false). A pin goes when its terminal does.",
+        "Pin an agent or terminal to the sidebar (pinned: true), at the end of what is pinned, or unpin it (false). A pin goes when its terminal does, and moves with an agent resumed or restarted.",
       method: "POST",
       path: "pins",
       input: S.Struct({

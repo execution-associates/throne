@@ -1,3 +1,4 @@
+import { Pins } from "../src/pins.ts"
 import { fromDoor, People } from "../src/people.ts"
 import { afterAll, afterEach, expect, test } from "bun:test"
 import {
@@ -2266,8 +2267,14 @@ test("resume_agent brings a finished agent back in its folder, staying as a shel
     }),
   )
   expect((await w.http("POST", "agents/resume", { agent: "t1" })).status).toBe(409)
+  // As after a reboot: its pin outlasts a pin made before it is back, and moves with it.
+  await w.tool("pin_agent", { terminal: "t1", pinned: true })
+  await new Pins(w.deps.store).set("t3", true)
+  w.terminals.push(terminal("t5"))
+  await w.tool("pin_agent", { terminal: "t5", pinned: true })
   const done = await w.http("POST", "agents/resume", { agent: "t3" })
   expect(done.json).toEqual({ address: "t9" })
+  expect(await new Pins(w.deps.store).all()).toEqual(["t1", "t9", "t5"])
   expect(w.runs.at(-1)).toMatchObject({
     argv: ["claude", "--continue"],
     cwd: "/p/exa/throne/wt",

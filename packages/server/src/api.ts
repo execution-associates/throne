@@ -439,20 +439,30 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
   const gateway =
     deps.gateway ?? new Gateway(deps.store, { origins: () => ["http://127.0.0.1:8290"] })
   const pins = new Pins(deps.store)
+  /** Terminals just relaunched that the fleet has yet to list: their pins stay. */
+  const arriving = new Set<string>()
   /**
    * Which pins are of things gone: a bot deleted, or a terminal no longer
-   * live on a machine throne sees now (one out of reach keeps its pins).
+   * live on a machine throne sees now (one out of reach keeps its pins). A
+   * finished agent's terminal, as a reboot leaves them, keeps its pin while it
+   * can be resumed.
    */
   const unpinnable = (): ((key: string) => boolean) => {
     const now = fleet()
     const names = new Set(bots.names())
     const machine = (one: string) => one.slice(0, Math.max(0, one.lastIndexOf("/")))
     const seenMachines = new Set(now.terminals.map((one) => machine(one.address)))
-    const live = new Set(now.terminals.filter((one) => one.live).map((one) => one.address))
+    const kept = new Set(
+      now.terminals
+        .filter((one) => one.live || (one.labels["throne.kind"] === "agent" && one.cwd))
+        .map((one) => one.address),
+    )
+    for (const address of arriving)
+      if (now.terminals.some((one) => one.address === address)) arriving.delete(address)
     return (key) => {
       const bot = botOfPin(key)
       if (bot !== undefined) return !names.has(bot)
-      return now.connected && seenMachines.has(machine(key)) && !live.has(key)
+      return now.connected && seenMachines.has(machine(key)) && !kept.has(key) && !arriving.has(key)
     }
   }
   const terminal = (address: string) => fleet().terminals.find((one) => one.address === address)
@@ -1041,7 +1051,10 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
   deps.watchFleet?.((current) => {
     if (!current.connected) return
     const present = new Set(current.terminals.map((t) => t.address))
-    for (const address of present) awaitingFleet.delete(address)
+    for (const address of present) {
+      awaitingFleet.delete(address)
+      arriving.delete(address)
+    }
     // The fleet's listener does not wait: what fails is tried again on the next update.
     void projects
       .reconcile(new Set(current.terminals.filter((t) => t.live).map((t) => t.address)))
@@ -1680,6 +1693,9 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       confirmChannels(ran.address)
     if (ran.address !== found.address) {
       await bind(ran.address, selected)
+      // Everybody's, whoever brought it back.
+      arriving.add(ran.address)
+      await pins.replace(found.address, ran.address)
       await projects.release(found.address)
       // If removal fails, the finished terminal is still resumable.
       await call("terminal.rm", { terminal: found.address }).then(
@@ -3318,7 +3334,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "resume_agent",
       description:
-        "Bring back an agent whose terminal finished: its own conversation (--resume, else --continue) in its folder, on its machine, with its title and labels, in a new terminal that stays as a shell when the agent exits. The finished one is removed; its folder is kept. Returns the new terminal.",
+        "Bring back an agent whose terminal finished: its own conversation (--resume, else --continue) in its folder, on its machine, with its title and labels, in a new terminal that stays as a shell when the agent exits. Its pin moves to it. The finished one is removed; its folder is kept. Returns the new terminal.",
       method: "POST",
       path: "agents/resume",
       input: S.Struct(agentArg),
@@ -3394,8 +3410,6 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           }
           if (address !== found.address) {
             await deps.asks?.withdrawTerminal(found.address)
-            // Everybody's, whoever restarted it.
-            await pins.replace(found.address, address)
           }
           await adopt(under, address)
           await queue?.restore(address, queued)
