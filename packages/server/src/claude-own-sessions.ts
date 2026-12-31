@@ -151,7 +151,9 @@ export function saidIn(event: Row): Said | undefined {
   }
   const whole = texts.join("\n").trim()
   // Another session's message is kept in its envelope; what it says is read without it.
-  const inside = peer ? /^<cross-session-message[^>]*>\n?([\s\S]*?)\n?<\/cross-session-message>$/.exec(whole) : null
+  const inside = peer
+    ? /^<cross-session-message[^>]*>\n?([\s\S]*?)\n?<\/cross-session-message>$/.exec(whole)
+    : null
   const text = (peer && string(origin.body)) || (inside?.[1] ?? whole)
   if (text === "" && tools.length === 0) return undefined
   return {
@@ -315,7 +317,7 @@ export function claudeOwnSessions(
     let waiting: ReadonlyArray<Waiting> = []
     let reply: ReadonlyArray<Said> = []
     const until = Date.now() + waitSeconds * 1000
-    while (waitSeconds > 0) {
+    for (let more = waitSeconds > 0; more; more = Date.now() < until) {
       await pause(2_000)
       const now = await since(session.id, event)
       const state = await detail(session.id)
@@ -329,7 +331,7 @@ export function claudeOwnSessions(
             : now.seen
               ? "seen"
               : "accepted"
-      if (delivery === "answered" || delivery === "waiting" || Date.now() >= until) break
+      if (delivery === "answered" || delivery === "waiting") break
     }
 
     const notes = {

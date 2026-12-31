@@ -125,10 +125,10 @@ test("reading pages back through events, leaving out what nobody said", async ()
   const w = world(
     [row("cse_1", "One")],
     [
-      event(1, "user", "<cross-session-message from=\"a\">\nfirst\n</cross-session-message>", {
+      event(1, "user", '<cross-session-message from="a">\nfirst\n</cross-session-message>', {
         payload: {
           origin: { kind: "peer", name: "another" },
-          message: { content: "<cross-session-message from=\"a\">\nfirst\n</cross-session-message>" },
+          message: { content: '<cross-session-message from="a">\nfirst\n</cross-session-message>' },
         },
       }),
       event(2, "assistant", [{ type: "thinking", thinking: "hm" }]),
