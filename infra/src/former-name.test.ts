@@ -79,7 +79,7 @@ test("a unit stops the one it replaces before it starts, and turns it off", () =
   expect(unit).toContain(
     "[Unit]\nConflicts=lasso-tap.service\nAfter=lasso-tap.service\nDescription=x\n",
   )
-  expect(unit).toMatch(/ExecStartPre=-\+.*systemctl disable lasso-tap\.service.*\nExecStart=y\n$/)
+  expect(unit).toMatch(/ExecStartPre=-\+.*\/usr\/bin\/systemctl disable lasso-tap\.service.*\nExecStart=y\n$/)
   // Only the server sets the former binary aside.
   expect(unit).not.toContain("before-throne")
 })

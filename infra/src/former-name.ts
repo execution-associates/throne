@@ -74,7 +74,7 @@ export const inPlaceOfFormer = (name: string, content: string, home: string, thr
   const was = `${name.replace("throne", "lasso")}.service`
   // `-`: nothing here keeps throne from starting. `+`: as root.
   const before = [
-    `ExecStartPre=-+/bin/sh -c 'if [ -e /etc/systemd/system/${was} ]; then systemctl disable ${was}; fi'`,
+    `ExecStartPre=-+/bin/sh -c 'if [ -e /etc/systemd/system/${was} ]; then exec /usr/bin/env -i PATH=/usr/sbin:/usr/bin /usr/bin/systemctl disable ${was}; fi'`,
     ...(name === "throne" ? [`ExecStartPre=-/bin/sh -c '${setFormerAside(home, throne)}'`] : []),
   ]
   return content
