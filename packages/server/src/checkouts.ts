@@ -44,6 +44,10 @@ const spawn: Run = async (argv, cwd) => {
   return { code, stdout, stderr }
 }
 
+/** How long a fetch may take before work goes on with what was fetched last. */
+const FETCH_WAIT_MS = 10_000
+const within = (fetch: Promise<unknown>) => Promise.race([fetch, Bun.sleep(FETCH_WAIT_MS)])
+
 /** A branch-safe name from a prompt: its first words, then a short random tail. */
 export function checkoutName(prompt: string, random = Math.random): string {
   const words = prompt
@@ -96,14 +100,24 @@ export async function createCheckout(
   const parent = join(root, basename(toplevel))
   await mkdir(parent, { recursive: true })
   const path = join(parent, name.replaceAll("/", "-"))
+  // With no base given, a branch only behind its upstream is left as it is and the
+  // worktree starts from the upstream. One with commits of its own keeps them.
+  let untracked = false
+  if (base === undefined) {
+    const status = await branchStatus(toplevel, undefined, run)
+    if (status?.upstream && status.behind > 0 && status.ahead === 0) {
+      base = status.upstream
+      untracked = true
+    }
+  }
   // A base on a remote (origin/main) is fetched first, so the worktree starts
   // from what the remote has now. Offline, it starts from what was fetched last.
   const slash = base?.indexOf("/") ?? -1
-  if (base !== undefined && slash > 0) {
+  if (!untracked && base !== undefined && slash > 0) {
     const remotes = await run(["git", "remote"], toplevel)
     const remote = base.slice(0, slash)
     if (remotes.code === 0 && remotes.stdout.split("\n").includes(remote)) {
-      await run(["git", "fetch", "--quiet", remote, base.slice(slash + 1)], toplevel)
+      await within(run(["git", "fetch", "--quiet", remote, base.slice(slash + 1)], toplevel))
     }
   }
   const added = await run(
@@ -113,6 +127,8 @@ export async function createCheckout(
       "core.hooksPath=/dev/null",
       "worktree",
       "add",
+      // The agent's branch is its own: it must not track the branch it came from.
+      ...(untracked ? ["--no-track"] : []),
       "-b",
       name,
       path,
@@ -140,7 +156,13 @@ export async function checkoutState(path: string, run: Run = spawn): Promise<Che
   const dirty = status.stdout.split("\n").filter((line) => line.trim() !== "").length
   let ahead = 0
   for (const base of ["origin/HEAD", "main", "master"]) {
-    const count = await run(["git", "rev-list", "--count", `${base}..HEAD`], path)
+    // What the main line's own upstream has is on the main line too: a worktree
+    // started from it, ahead of a local main left behind, holds nothing of its own.
+    let count = await run(
+      ["git", "rev-list", "--count", "HEAD", `^${base}`, `^${base}@{upstream}`],
+      path,
+    )
+    if (count.code !== 0) count = await run(["git", "rev-list", "--count", `${base}..HEAD`], path)
     if (count.code === 0) {
       ahead = Number(count.stdout.trim()) || 0
       break
@@ -173,7 +195,19 @@ export async function removeCheckout(
   if (removed.code !== 0) {
     return { removed: false, reason: removed.stderr.trim().split("\n").at(-1) ?? "failed" }
   }
-  if (checkout.branch) await run(["git", "branch", "-d", checkout.branch], checkout.repo)
+  if (checkout.branch) {
+    const kept = await run(["git", "branch", "-d", checkout.branch], checkout.repo)
+    // -d judges against the repository's branch, which may be behind where this one started.
+    // Forced, what the main line lacks stays on the branch: a remote's copy may be stale.
+    if (kept.code !== 0 && !force) {
+      const onRemote = await run(
+        ["git", "branch", "-r", "--contains", checkout.branch],
+        checkout.repo,
+      )
+      if (onRemote.code === 0 && onRemote.stdout.trim() !== "")
+        await run(["git", "branch", "-D", checkout.branch], checkout.repo)
+    }
+  }
   return { removed: true, reason: null }
 }
 
@@ -252,9 +286,6 @@ export interface BranchStatus {
 
 const lastLine = (text: string, fallback: string) => text.trim().split("\n").at(-1) || fallback
 
-/** How long a fetch may take before the counts go on what was fetched last. */
-const FETCH_WAIT_MS = 10_000
-
 /**
  * Where the local branch an agent starts from stands against its upstream:
  * `base` when it names a local branch, else the branch the repository is on.
@@ -288,10 +319,7 @@ export async function branchStatus(
     const merge = (await run(["git", "config", `branch.${branch}.merge`], repo)).stdout.trim()
     // "." tracks a local branch: nothing to fetch.
     if (remote !== "" && remote !== "." && merge !== "") {
-      await Promise.race([
-        run(["git", "fetch", "--quiet", "--no-write-fetch-head", remote, merge], repo),
-        Bun.sleep(FETCH_WAIT_MS),
-      ])
+      await within(run(["git", "fetch", "--quiet", "--no-write-fetch-head", remote, merge], repo))
     }
   }
   const counts = await run(
