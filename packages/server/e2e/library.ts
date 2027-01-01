@@ -73,7 +73,8 @@ export async function run(s: System) {
       titles.join("|"),
     )
   const pinnedRow = (title: string) => `.rail [aria-label="Pinned"] a[title="${title}"]`
-  await sidebar("Winter plan", "Tide map")
+  // Newest first there: the page was pinned after the doc.
+  await sidebar("Tide map", "Winter plan")
   await page.click(pinnedRow("Tide map"))
   await page.waitForFunction(() => location.pathname.startsWith("/library/page/"))
   // Shared from its own page, as from its agent's pane; and so is a doc.
@@ -83,14 +84,14 @@ export async function run(s: System) {
   await page.waitForSelector(`.bar-controls button[id="doc-share-${doc.id}"]`)
   await page.goto(`${base}/library`)
   await ordered("Winter plan", "Tide map", "Summer plan")
-  await sidebar("Winter plan", "Tide map")
+  await sidebar("Tide map", "Winter plan")
   // Dragged below the other it stays there, for every device and after a reload.
   const middle = async (title: string) => {
     const box = (await (await page.waitForSelector(pinnedRow(title)))!.boundingBox())!
     return { x: box.x + box.width / 2, y: box.y + box.height / 2, height: box.height }
   }
-  const from = await middle(doc.title)
-  const to = await middle("Tide map")
+  const from = await middle("Tide map")
+  const to = await middle(doc.title)
   await page.mouse.move(from.x, from.y)
   await page.mouse.down()
   await page.mouse.move(from.x, from.y + 8, { steps: 3 })
@@ -101,14 +102,14 @@ export async function run(s: System) {
   assert.equal(await page.evaluate(() => getSelection()?.toString() ?? ""), "")
   assert.equal(await page.$(".rail .row:hover"), null)
   await page.mouse.up()
-  await sidebar("Tide map", "Winter plan")
+  await sidebar("Winter plan", "Tide map")
   await s.until(
-    async () => (await s.api<{ pins: string[] }>("pins")).pins.at(-1) === `doc:${doc.id}`,
+    async () => (await s.api<{ pins: string[] }>("pins")).pins.at(-2) === `doc:${doc.id}`,
     "the new order to be kept",
   )
   assert.equal(new URL(page.url()).pathname, "/library")
   await page.reload()
-  await sidebar("Tide map", "Winter plan")
+  await sidebar("Winter plan", "Tide map")
   // The Library keeps its own order.
   await ordered("Winter plan", "Tide map", "Summer plan")
   await chooseMenu(page, pinnedRow(doc.title), "Unpin", "right")

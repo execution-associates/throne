@@ -1,3 +1,4 @@
+import { Chat as ClaudeChat, Group as ClaudeGroup } from "./claude/client.ts"
 import { LibraryPin } from "./docs/client.ts"
 import { agentsInTerminals } from "./machines/machines.ts"
 import { Schema } from "effect"
@@ -300,6 +301,10 @@ export const AppModel = Schema.Struct({
   recordingShortcut: Schema.NullOr(Schema.String),
   /** The rail's and the Agents page's agents: most urgent first, or by project. Kept by throne. */
   agentOrder: Schema.Literals(["priority", "grouped"]),
+  /** The sidebar's sections in the person's order, as kept; sectionOrderOf fills it out. */
+  sectionOrder: Schema.Array(Schema.String),
+  /** The person's groups of Duet channels, as claude.ai keeps them. */
+  claudeGroups: Schema.Array(ClaudeGroup),
   /** Each bot's picture's revision, bumped when it is set or removed here. */
   pictureRev: Schema.Record(Schema.String, Schema.Number),
   /** A session's claude.ai page, by terminal address, when its remote control is on; null when off. */
@@ -457,6 +462,8 @@ export const AppModel = Schema.Struct({
   libraryPins: Schema.Array(LibraryPin),
   /** How many apps in Connections need the person: a sign-in, or a look at what failed. */
   appsWaiting: Schema.Number,
+  /** The Duet channels and Claude projects, for the sidebar. */
+  claudeChats: Schema.Array(ClaudeChat),
   /** Counts notices and held actions, so each gets a fresh id. */
   made: Schema.Number,
 })

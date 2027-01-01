@@ -78,7 +78,8 @@ export const together = (model: AppModel): AppModel => {
   const placed = (page?.pins ?? []).map((key) => known(model, key))
   const at = (key: string) => {
     const place = placed.indexOf(key)
-    return place < 0 ? placed.length : place
+    // One the page has not placed is newly pinned: it leads.
+    return place < 0 ? -1 : place
   }
   const main = mainOf(world)
   const terminals = each(world.terminals, (one) =>

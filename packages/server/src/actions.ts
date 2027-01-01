@@ -124,6 +124,10 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
     path: "chat-queue/mine/turn",
     why: "the mod's word that its own turn ended or began, for the queue's delivery: the caller is the calling session (the mod's x-throne-terminal header), never an argument (chat-queue.ts)",
   },
+  {
+    path: "claude-chats",
+    why: "posting here is the person's own word to Claude's coordinators, which an agent must not speak; agents write with send_to_duet (claude-chats.ts)",
+  },
   { path: "chat/attachments", why: "a file's bytes, up or down" },
   {
     path: "secrets/values",

@@ -238,6 +238,11 @@ export function libraryActions(
       path: "library/pages/:page/:id/pin",
       input: Schema.Struct({ page: Schema.String, id: Schema.String, pinned: Schema.Boolean }),
       run: async ({ page, id, pinned }) => {
+        const was = await store.get<{ pinned_at: number | null }>(
+          "SELECT pinned_at FROM library_pages WHERE page=? AND page_id=?",
+          page,
+          id,
+        )
         const { changes } = await store.run(
           `UPDATE library_pages SET pinned_at=${pinned ? "COALESCE(pinned_at,?)" : "NULL"} WHERE page=? AND page_id=?`,
           ...(pinned ? [Date.now()] : []),
@@ -245,8 +250,8 @@ export function libraryActions(
           id,
         )
         if (changes === 0) throw new ActionError("no such page in the Library", 404)
-        // Its place in the sidebar goes with the pin: pinned again, it comes last.
-        if (!pinned) await new Pins(store).set(pagePin(page, id), false)
+        // Newly pinned, it goes to the top of the sidebar's pins; its place goes with the pin.
+        if (!pinned || was?.pinned_at == null) await new Pins(store).set(pagePin(page, id), pinned)
         return { pinned }
       },
     }),

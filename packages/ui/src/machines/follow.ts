@@ -101,7 +101,7 @@ class Follow {
     this.pinning++
     this.pinned++
     const had = this.now.pins.filter((one) => one !== key)
-    this.set({ pins: on ? [...had, key] : had })
+    this.set({ pins: on ? [key, ...had] : had })
     try {
       return await save()
     } finally {

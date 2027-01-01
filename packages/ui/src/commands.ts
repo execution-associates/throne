@@ -1,6 +1,7 @@
 // The app's requests, each a Command whose answer is a message. Reads put
 // what the server holds into the world; changes answer with a line for the
 // notice. Every one goes through client.ts.
+import { pinChat } from "./claude/client.ts"
 import { shownName } from "./domain/machineId.ts"
 import { lookAgain } from "./machines/follow.ts"
 import { tellOutcome } from "./machines/known.ts"
@@ -63,6 +64,14 @@ export const SavePin = Command.make(
   { args: { key: Schema.String, pinned: Schema.Boolean, rev: Schema.Number } },
   ({ key, pinned, rev }) =>
     Effect.promise(async () => {
+      if (key.startsWith("chat:")) {
+        const done = await pinChat(key.slice(5), pinned)
+        // The pins as they are now, read back: the route answers only for its chat.
+        const after = done.ok ? await client.loadPins() : done
+        return after.ok
+          ? AppMessage.SavedPins({ rev, pins: after.value as ReadonlyArray<string> })
+          : AppMessage.FailedPin({ rev, reason: after.reason })
+      }
       const read = key.startsWith("bot:")
         ? await client.pinBot(key.slice(4), pinned)
         : await client.pinTerminal(key, pinned)
@@ -1181,6 +1190,7 @@ export const agentOrderKey = "throne.agent-order"
 const UiState = Schema.Struct({
   folded: Schema.Record(Schema.String, Schema.Boolean),
   agentOrder: Schema.optionalKey(Schema.Literals(["priority", "grouped"])),
+  sectionOrder: Schema.optionalKey(Schema.Array(Schema.String)),
   railFolded: Schema.optionalKey(Schema.Boolean),
   agentView: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
@@ -1201,6 +1211,7 @@ export const LoadUiState = Command.make("app/LoadUiState", {}, () =>
       return AppMessage.LoadedUiState({
         folded: state.folded,
         agentOrder: state.agentOrder ?? null,
+        sectionOrder: state.sectionOrder ?? [],
         railFolded: state.railFolded ?? false,
         agentView: state.agentView ?? {},
         ...(state.newAgentView ? { newAgentView: state.newAgentView } : {}),
@@ -1220,6 +1231,7 @@ export const SaveUiState = Command.make(
     args: {
       folded: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
       agentOrder: Schema.optionalKey(Schema.Literals(["priority", "grouped"])),
+      sectionOrder: Schema.optionalKey(Schema.Array(Schema.String)),
     },
   },
   (change) =>

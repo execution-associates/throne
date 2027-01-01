@@ -322,7 +322,7 @@ test("channel picks that channel's coordinator, and no channel is still the main
   // Each was found in the tagged listing: no fallback listing was asked for.
   expect(api.seen.every((one) => one.url.includes("tags=hearth-overview"))).toBe(true)
   await expect(get({ channel: "nope" })).rejects.toThrow(
-    'no live Duet coordinator: no running or idle session titled Project coordinator ("nope")',
+    'no live Duet coordinator: no live session titled Project coordinator ("nope")',
   )
 })
 

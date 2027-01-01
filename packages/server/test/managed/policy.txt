@@ -227,6 +227,18 @@
 /api/chat/stream PUT refused: unknown
 /api/claude-api GET refused: secret
 /api/claude-api PUT refused: secret
+/api/claude-chats DELETE refused: unknown
+/api/claude-chats GET open
+/api/claude-chats HEAD refused: unknown
+/api/claude-chats PATCH refused: unknown
+/api/claude-chats POST refused: unknown
+/api/claude-chats PUT refused: unknown
+/api/claude-chats/* DELETE refused: unknown
+/api/claude-chats/* GET open
+/api/claude-chats/* HEAD refused: unknown
+/api/claude-chats/* PATCH refused: unknown
+/api/claude-chats/* POST open
+/api/claude-chats/* PUT refused: unknown
 /api/claude-projects/send POST refused: setup
 /api/claude-sessions GET open
 /api/claude-sessions/read GET open

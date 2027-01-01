@@ -1,3 +1,4 @@
+import { Chat as ClaudeChat, Group as ClaudeGroup } from "./claude/client.ts"
 import { LibraryPin } from "./docs/client.ts"
 import { StoredPage } from "./docs/client.ts"
 import { UiSchema } from "effect/ui"
@@ -211,6 +212,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   LoadedUiState: {
     folded: Schema.Record(Schema.String, Schema.Boolean),
     agentOrder: Schema.NullOr(Schema.Literals(["priority", "grouped"])),
+    sectionOrder: Schema.optionalKey(Schema.Array(Schema.String)),
     railFolded: Schema.optionalKey(Schema.Boolean),
     /** Each agent's Chat or Terminal as throne keeps it, by agent id. */
     agentView: Schema.optionalKey(
@@ -482,6 +484,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   LostTranscript: { address: Schema.String, absent: Schema.Boolean },
   /** omp's roles, configured models and levels on a machine, for an omp Chat's switches. */
+  ListedClaudeChats: { chats: Schema.Array(ClaudeChat), groups: Schema.Array(ClaudeGroup) },
+  /** A change to the groups came back: the list is read again, or the reason it was not made. */
+  SavedClaudeGroups: { error: Schema.String },
   LoadedOmpCatalog: { machine: Schema.String, catalog: OmpCatalog },
   /** A chat scrolled away from its newest message (more than a screen), or back to it. */
   ScrolledChat: { address: Schema.String, away: Schema.Boolean },
