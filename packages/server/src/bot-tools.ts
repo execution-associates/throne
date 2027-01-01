@@ -113,6 +113,10 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   send_to_duet: "open",
   send_to_claude_project: "open",
   list_coordinators: "open",
+  // The person's own claude.ai sessions hold private things.
+  list_claude_sessions: "admin",
+  read_claude_session: "admin",
+  send_to_claude_session: "admin",
   get_settings: "admin",
   update_settings: "admin",
   send_bot: "admin",

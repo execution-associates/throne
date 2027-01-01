@@ -254,6 +254,34 @@ export async function run(s: System) {
     assert.equal(direct.session, "session_duet")
     assert.ok(to("session_duet").some((one) => one.text.includes("a curlew")))
 
+    // The person's own claude.ai session: found, written to, answered and read back.
+    const { sessions } = await s.tool<{ sessions: Array<{ id: string; kind: string }> }>(
+      "list_claude_sessions",
+      { query: "holiday" },
+    )
+    assert.deepEqual(
+      sessions.map((one) => [one.id, one.kind]),
+      [["session_own", "cloud"]],
+    )
+    const asking = await s.tool<{ delivery: string; answer: Array<{ text: string }> }>(
+      "send_to_claude_session",
+      { session: "Holiday plans", message: "where to?", terminal: address, wait_seconds: 20 },
+    )
+    assert.deepEqual([asking.delivery, asking.answer[0]!.text], ["answered", "Lisbon."])
+    const heard = await s.tool<{ messages: Array<{ from?: string; text: string }> }>(
+      "read_claude_session",
+      { session: "https://claude.ai/code/session_own" },
+    )
+    assert.deepEqual(
+      heard.messages.map((one) => one.text),
+      ["where to?", "Lisbon."],
+    )
+    assert.ok(heard.messages[0]!.from!.includes(`(throne ${address})`))
+    // The same over /api is the owner's; an agent, which says which it is, is refused.
+    const mine = `${s.base}/api/claude-sessions?limit=5&archived=false`
+    assert.equal((await fetch(mine)).status, 200)
+    assert.equal((await fetch(mine, { headers: { "x-throne-terminal": address } })).status, 403)
+
     // A session that stops taking throne's messages: what waits too long is told
     // as an alert, which says why, asks nothing and is only dismissed.
     claude.untrusted = true
@@ -670,11 +698,32 @@ export async function claudeStandIn(s: System) {
     created_at: "2026-12-24T00:00:00Z",
     tags: ["hearth-overview", ...tags],
   })
+  const own = {
+    id: "cse_own",
+    title: "Holiday plans",
+    status: "active",
+    worker_status: "idle",
+    connection_status: "connected",
+    environment_kind: "anthropic_cloud",
+    last_event_at: "2026-12-30T00:00:00Z",
+    tags: [],
+  }
+  /** Its events, oldest first; it answers what it is sent. */
+  const said: Array<Record<string, unknown>> = []
+  const note = (event_type: string, event_id: string, payload: object) =>
+    said.push({
+      event_type,
+      event_id,
+      source: event_type === "user" ? "client" : "worker",
+      sequence_num: String(said.length + 1),
+      created_at: "2026-12-30T00:00:00Z",
+      payload,
+    })
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
-      const { pathname } = new URL(request.url)
+      const { pathname, searchParams } = new URL(request.url)
       if (request.headers.get("authorization") !== "Bearer stand-in")
         return new Response("", { status: 401 })
       if (request.headers.get("x-trusted-device-token") !== "stand-in-device")
@@ -698,6 +747,22 @@ export async function claudeStandIn(s: System) {
             session("session_duet", "ticket-500", ["config:aibo"]),
           ],
         })
+      if (pathname === "/v1/code/sessions")
+        return Response.json({ data: searchParams.get("statuses") === "active" ? [own] : [] })
+      if (pathname === "/v1/code/sessions/cse_own") return Response.json({ response_shape: own })
+      if (pathname === "/v1/code/sessions/cse_own/events")
+        return Response.json({ data: said.toReversed() })
+      if (pathname === "/v1/sessions/session_own/events" && request.method === "POST") {
+        const [event] = (
+          (await request.json()) as {
+            events: Array<{ uuid: string; message: object; origin: object }>
+          }
+        ).events
+        note("user", event!.uuid, { message: event!.message, origin: event!.origin })
+        note("assistant", "reply", { message: { content: [{ type: "text", text: "Lisbon." }] } })
+        note("result", "done", {})
+        return Response.json({})
+      }
       if (pathname === "/v1/sessions/session_asker")
         return Response.json({ id: "session_asker", session_status: "idle" })
       const to = /^\/v1\/sessions\/(\w+)\/events$/.exec(pathname)?.[1]

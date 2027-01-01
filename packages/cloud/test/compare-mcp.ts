@@ -15,7 +15,7 @@ const absent = {
   "No external bot process, channels, bot users or local bot configuration": `check_bot_channels dismiss_bot_alert fix_bot_access fix_bot_people hold_bot invite_bot_person list_bot_connections list_bot_env list_bot_mcp_servers list_bot_people list_bot_skills release_bot remove_bot_env remove_bot_mcp_server remove_bot_person reveal_bot_env set_bot_alerts set_bot_env set_bot_mcp_server`,
   "No theme or skill directories on disk": `delete_theme get_theme get_theme_brief list_gateway_skills save_theme set_gateway_skill_roots`,
   "No host tap or vault CLI": `import_secrets link_vault list_link_vaults read_login sync_secret_links unlink_vault unmask_secret`,
-  "No desktop session or coordinator process": `get_duet_session list_coordinators send_to_claude_project send_to_duet`,
+  "No desktop session or coordinator process": `get_duet_session list_claude_sessions list_coordinators read_claude_session send_to_claude_project send_to_claude_session send_to_duet`,
   "Only web push is available": `add_push_iphone`,
 }
 const params = modernParams({}, { name: "throne-e2e", version: "1" })

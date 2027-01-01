@@ -185,6 +185,8 @@ export const linkAccess: Readonly<Record<string, LinkAccess>> = {
   list_machines: open,
   list_coordinators: open,
   get_duet_session: open,
+  list_claude_sessions: open,
+  read_claude_session: open,
   search_log: open,
   read_log: open,
   whoami: open,
@@ -332,6 +334,7 @@ export const linkAccess: Readonly<Record<string, LinkAccess>> = {
   set_push_kinds: "setup",
   send_to_duet: "setup",
   send_to_claude_project: "setup",
+  send_to_claude_session: "setup",
   // What software runs here.
   get_claude_updates: "updates",
   update_claude_updates: "updates",

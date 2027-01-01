@@ -159,6 +159,7 @@ import { managedActions } from "./gateway/events/management.ts"
 import { duet } from "./duet.ts"
 import { claudeProjects } from "./claude-projects.ts"
 import { claudeSessions, DuetAway } from "./claude-sessions.ts"
+import { claudeOwnSessions, claudeSessionActions } from "./claude-own-sessions.ts"
 import { decisionActions } from "./decisions/actions.ts"
 import { Decisions } from "./decisions/decide.ts"
 import { badQuestions } from "./decisions/model.ts"
@@ -2413,6 +2414,8 @@ const everyAction: ReadonlyArray<ThroneAction> = [
   }),
   // Stephan's Duet and Claude project coordinators, found fresh past their rotations.
   ...duetActions({ fleet: () => fleet.snapshot(), duet: toDuet, projects: toProjects }),
+  // The owner's own claude.ai sessions.
+  ...claudeSessionActions({ fleet: () => fleet.snapshot(), sessions: claudeOwnSessions(sessions) }),
 ]
 // What they send agents and Duet is kept in the log.
 const actions = logSends(everyAction, eventLog, () => fleet.snapshot())
