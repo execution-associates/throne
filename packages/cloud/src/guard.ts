@@ -725,6 +725,8 @@ export class Guard extends DurableObject<Env> {
     else await this.ctx.storage.setAlarm(soonest)
   }
 
+  /** Whether the last look of the machine at what is due failed. */
+  private missed = false
   override async alarm(): Promise<void> {
     if (this.gone()) return
     if (this.unshut()) await this.shutBrowser()
@@ -749,8 +751,16 @@ export class Guard extends DurableObject<Env> {
     this.ctx.waitUntil(this.askBoxes().then(() => this.tells()))
     try {
       await this.machine().tick()
+      this.missed = false
     } catch (error) {
       console.error("the machine did not look:", String(error))
+      // What passes by itself, such as a database that is still being mended, holds its jobs up for no
+      // more than a moment. One that fails again waits for the alarm above.
+      if (this.missed || this.no()) return
+      this.missed = true
+      const set = await this.ctx.storage.getAlarm()
+      const soon = Date.now() + retryMs
+      if (set === null || set > soon) await this.ctx.storage.setAlarm(soon)
     }
   }
 }

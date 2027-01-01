@@ -11,6 +11,8 @@
 // another host is a new CONNECT, which gets a credential only when that host
 // is allow-listed too. Nothing of a request is logged or kept.
 
+import { Full, heldBody, Room } from "./tap-split.ts"
+
 /** One header the tap sets on requests to an allow-listed host. */
 export interface TapRule {
   readonly host: string
@@ -82,6 +84,7 @@ export async function forwardInjected(
   host: string,
   rules: ReadonlyArray<TapRule>,
   origin = `https://${host}`,
+  room: Room = new Room(),
 ): Promise<Response> {
   const unread = rules.find((rule) => rule.value === undefined)
   if (unread) {
@@ -91,8 +94,18 @@ export async function forwardInjected(
     )
   }
   const url = new URL(request.url)
-  const body =
-    request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer()
+  let read: Awaited<ReturnType<typeof heldBody>> | undefined
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    try {
+      read = await heldBody(request, room)
+    } catch (error) {
+      if (!(error instanceof Full)) throw error
+      return new Response(`throne's tap is holding as much as it can at once; try again\n`, {
+        status: 503,
+      })
+    }
+  }
+  const body = read?.bytes
   let upstream: Response
   try {
     upstream = await fetch(origin + url.pathname + url.search, {
@@ -106,6 +119,8 @@ export async function forwardInjected(
       status: 502,
       headers: { "content-type": "text/plain; charset=utf-8" },
     })
+  } finally {
+    read?.done()
   }
   const answer = new Headers(upstream.headers)
   for (const name of spentHeaders) answer.delete(name)

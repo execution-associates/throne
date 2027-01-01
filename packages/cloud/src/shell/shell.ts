@@ -26,6 +26,8 @@ const asking = new AsyncLocalStorage<string>()
 /** It only says which of the person's own pages to take first, and lets nobody do anything. */
 export const askedFrom = <A>(browser: string | null, work: () => A): A =>
   browser === null ? work() : asking.run(browser, work)
+/** What an agent does from here is its own, and comes from no browser. */
+export const askedFromNone = <A>(work: () => A): A => asking.exit(work)
 
 export const closed =
   "The shell runs in the person's own browser, and needs Throne open there. No page has it open now."
@@ -168,8 +170,9 @@ export class Shell {
   }
   /** An agent's person says something to it: what it opens next, it opens before them. */
   async wrote(agent: string): Promise<void> {
-    const [at] = await this.deps.pages()
-    if (at) this.wroteFrom.set(agent, at.browser)
+    // Their page says which browser it is. Where it was at last may be told later than what they wrote.
+    const at = asking.getStore() ?? (await this.deps.pages())[0]?.browser
+    if (at) this.wroteFrom.set(agent, at)
   }
   /** A name for good: the device's, and a number where there are two of a kind. */
   private async nameOf({ browser, label }: Offer): Promise<string> {

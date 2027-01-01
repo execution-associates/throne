@@ -16,7 +16,9 @@ const write = (path: string, text: string, mode = 0o644) => {
   chmodSync(path, mode)
 }
 
-const sockets = ["local", "bots", "models", "access"].map((role) => `throne-${role}-proxy.socket`)
+const sockets = ["local", "bots", "models", "access", "tap"].map(
+  (role) => `throne-${role}-proxy.socket`,
+)
 
 export async function installAgents() {
   if (process.getuid?.() !== 0 || !process.argv.includes("--release"))
@@ -29,6 +31,7 @@ export async function installAgents() {
     proxy,
     "nft",
     "visudo",
+    "openssl",
     "psql",
     "pg_dump",
     "loginctl",
@@ -212,7 +215,7 @@ export async function installAgents() {
     ],
     { cwd: "/" },
   )
-  await must(["systemctl", "enable", "--now", "throne", "throne-llm"])
+  await must(["systemctl", "enable", "--now", "throne", "throne-llm", "throne-tap"])
   for (let i = 0; i < 360; i++) {
     if (
       await fetch("http://127.0.0.1:8290/api/machines", { signal: AbortSignal.timeout(2000) }).then(

@@ -35,6 +35,8 @@ export function labelOf(agent: string, touches = 0): string {
 export const couldRun = (): boolean =>
   "Suspending" in WebAssembly && typeof navigator.storage?.getDirectory === "function"
 
+/** Those of a browser that keeps nothing: the same for as long as the page is open. */
+const unkept = new Map<string, string>()
 /** Kept in this browser under this name, or made: for as long as it keeps anything. */
 export function idOf(name: string): string {
   try {
@@ -44,6 +46,8 @@ export function idOf(name: string): string {
     localStorage.setItem(name, made)
     return made
   } catch {
-    return crypto.randomUUID()
+    const made = unkept.get(name) ?? crypto.randomUUID()
+    unkept.set(name, made)
+    return made
   }
 }

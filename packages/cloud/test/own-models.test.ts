@@ -474,7 +474,8 @@ test("what a provider says that it reads and counted makes no request too big, a
     1e9,
   )
   await put(ann, one({ baseUrl: "https://boasts.example" }))
-  expect((await refreshed()).models[0].contextWindow).toBe(1e9)
+  // What was read of the one before by that name has its own mark, and may stand there still.
+  await until(async () => (await mine(ann, "mine"))?.models[0]?.contextWindow === 1e9)
   const address = await start(ann, "how long", { model: "mine/big" })
   await stands(ann, address, "done")
   // Its count is nobody's: the next one is sent as well.

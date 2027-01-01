@@ -42,9 +42,30 @@ const schemaInputs = [
   "packages/chat/server/src/pg.ts",
 ]
 
+// Changes to the tap that the one already running may go without: throne speaks to it as
+// before, after an update and after going back. Listed by their exact bytes, so that the next
+// edit of either file starts an epoch again. A service install then updates itself over them,
+// and runs them once throne-tap next starts (a reboot, or the installer or a deploy). These
+// bound what the tap holds, and are for a machine with two accounts, which takes its host
+// files from the release itself.
+export interface Waits {
+  /** The epoch of the installs that may update over them. */
+  readonly since: string
+  /** Each file's `git rev-parse HEAD:<path>`. */
+  readonly blobs: Readonly<Record<string, string>>
+}
+const tapMayWait: Waits = {
+  since: "0595915c6f9ea4eafc4be8e13d0f07beb8a7a295",
+  blobs: {
+    "packages/server/src/mask-book.ts": "6a8f9d99789e147ed179a09075663d7fa010eea9",
+    "packages/server/src/tap-proxy.ts": "1f920483b151e95cf50c0a6d86080569e81e5201",
+    "packages/server/src/tap.ts": "03c2a75c495134ff3f2a2172213d6189f5f0fc87",
+  },
+}
+
 // Follow the release branch through merges. A revert also starts an epoch:
 // two identical trees can have an intervening release that migrated a machine.
-export function releaseEpochs(cwd: string) {
+export function releaseEpochs(cwd: string, waits: Waits = tapMayWait) {
   function git(...args: string[]) {
     const result = Bun.spawnSync(["git", ...args], { cwd, stdin: "ignore" })
     if (!result.success) throw new Error(`Cannot read release history: ${result.stderr.toString()}`)
@@ -62,7 +83,19 @@ export function releaseEpochs(cwd: string) {
     "-1",
     "--format=%H",
   ]
-  const host = git(...log, "--", ...hostInputs)
+  let host = git(...log, "--", ...hostInputs)
+  // Whether all that the host files gained since `since` is what may wait.
+  const known = Bun.spawnSync(["git", "cat-file", "-e", `${waits.since}^{commit}`], { cwd })
+  if (known.success) {
+    const changed = git("diff", "--name-only", waits.since, "HEAD", "--", ...hostInputs)
+      .split("\n")
+      .filter(Boolean)
+    if (
+      changed.length > 0 &&
+      changed.every((path) => waits.blobs[path] === git("rev-parse", `HEAD:${path}`))
+    )
+      host = waits.since
+  }
   const migration = git(...log, "--", ...schemaInputs)
   if (!/^[a-f0-9]{40}$/.test(host) || !/^[a-f0-9]{40}$/.test(migration)) {
     throw new Error("Missing host or migration history for this release.")

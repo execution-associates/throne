@@ -2,7 +2,17 @@
 // script may not reach. All of it over HTTP and MCP, on Cloudflare's own runtime.
 import { expect, test } from "bun:test"
 import { createHmac } from "node:crypto"
-import { as, base, cut, onDisk, printed, start, useMachines } from "./running.ts"
+import {
+  as,
+  base,
+  complained,
+  cut,
+  locked,
+  onDisk,
+  printed,
+  start,
+  useMachines,
+} from "./running.ts"
 
 useMachines()
 const ann = as("account-ann-1", true)
@@ -402,6 +412,35 @@ test("cut off in the middle of a run, it goes on by itself and does no finished 
   await start()
   expect((await ended(ann, asleep)).output).toHaveLength(7)
 }, 120_000)
+
+test("a machine whose database is locked as it wakes looks again in a moment, not in a minute", async () => {
+  await make(
+    ann,
+    "waker",
+    script(
+      "waker",
+      `  for (const n of [1, 2, 3, 4, 5, 6]) yield* Step.run("step", Effect.sleep(250))
+  return 1`,
+    ),
+  )
+  const id = await run(ann, "waker")
+  await until(async () => (await seen(ann, id)).steps.length >= 2)
+  await cut()
+  const unlock = locked("job_runs")
+  try {
+    await start()
+    await until(async () => complained().includes("the machine did not look"))
+  } finally {
+    unlock()
+  }
+  const since = Date.now()
+  // Twenty seconds of them are those that a run under way is left alone for.
+  await until(
+    async () => onDisk("job_runs").some((one) => one.id === id && one.status === "succeeded"),
+    90_000,
+  )
+  expect(Date.now() - since).toBeLessThan(45_000)
+}, 150_000)
 
 const post = (path: string, headers: Record<string, string>, body = `{"n":1}`) =>
   fetch(`${base}${path}`, {

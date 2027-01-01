@@ -987,7 +987,8 @@ const bots = new Bots(store, {
   gatewayUrls: () => [gatewayUrl(), `${llmService.url}/llm`],
   tapWanted: () => process.env.THRONE_TAP !== "0",
   tap: async (bot: BotSpec) => {
-    if (bot.machine !== null || process.env.THRONE_TAP === "0") return undefined
+    if (process.env.THRONE_TAP === "0") return undefined
+    if (bot.machine !== null && !isAgentMachine(bot.machine)) return undefined
     const status = await tapReady()
     return status ? tapEnv(status) : undefined
   },

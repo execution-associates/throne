@@ -5,13 +5,19 @@
 // `--define THRONE_TEST_STAND_IN='"http://127.0.0.1:9999"'`.
 //
 //   bun scripts/two-user-update-vm.ts --disposable            updates and a failed one
+//   bun scripts/two-user-update-vm.ts --disposable --from-old
+//
+// `--from-old` is for a machine installed from a release without the tap (13.24.x,
+// compiled with the stand-in): a failed update of it, and then the one that brings the
+// tap, which its updater does not look at. `--half` and `--after-reboot` run there too.
+// The broken release takes its layout from /root/throne-new, a build of 13.99.0.
 //   bun scripts/two-user-update-vm.ts --disposable --full-disk
 //   bun scripts/two-user-update-vm.ts --disposable --forker
 //   bun scripts/two-user-update-vm.ts --disposable --half     leaves one half done; reboot then
 //   bun scripts/two-user-update-vm.ts --disposable --after-reboot
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 
 const run = (...argv: string[]) => {
   const result = Bun.spawnSync(argv, { cwd: "/", stdin: "ignore", stderr: "inherit" })
@@ -33,6 +39,27 @@ const wait = async (what: string, ready: () => Promise<boolean> | boolean, secon
   }
   throw Error(`Timed out waiting for ${what}`)
 }
+const tapUnits = ["throne-tap.service", "throne-tap-proxy.service", "throne-tap-proxy.socket"].map(
+  (name) => `/etc/systemd/system/${name}`,
+)
+const hasTap = () => existsSync(tapUnits[0]!)
+const tapAnswers = async () => {
+  try {
+    const response = await fetch("http://127.0.0.1:8380/healthz", {
+      signal: AbortSignal.timeout(3000),
+    })
+    return (await response.text()).startsWith("throne-tap ")
+  } catch {
+    return false
+  }
+}
+/** Nothing of a tap is left: no unit, nothing running, nothing on its port. */
+const assertNoTap = () => {
+  for (const path of tapUnits) assert(!existsSync(path), path)
+  for (const unit of ["throne-tap.service", "throne-tap-proxy.socket"])
+    assert.equal(Bun.spawnSync(["systemctl", "is-active", "--quiet", unit]).success, false, unit)
+  assert.equal(run("ss", "-Hlnt", "sport = :8380"), "", "something still listens on 8380")
+}
 /** What an update must either replace together or put back whole. */
 const installed = () =>
   Object.fromEntries(
@@ -48,6 +75,8 @@ const installed = () =>
       "/etc/systemd/system/throne-local-proxy.service",
       "/etc/systemd/system/throne-local-proxy.socket",
       "/etc/throne.env",
+      // A release from before the tap has none of its units: putting one back removes them.
+      ...tapUnits.filter((path) => existsSync(path)),
     ].map((path) => [
       path,
       `${statSync(path).mode} ${statSync(path).uid} ${sha(readFileSync(path))}`,
@@ -87,6 +116,11 @@ const state = async (body?: object): Promise<State | undefined> => {
 // The stand-in: what GitHub would answer, from files made by the test.
 let listed: string[] = []
 let forged = ""
+/** When a release was listed (its dates and its files'), and when it was signed: days ago unless said. */
+const hourAgo = Date.now() - 3_600_000
+const daysAgo = Date.now() - 4 * 86_400_000
+const listedAt: Record<string, number> = {}
+const signedAt: Record<string, number> = {}
 /** Run once, while the updater waits for a release's herdr-core. */
 let during: (() => Promise<void>) | undefined
 Bun.serve({
@@ -96,13 +130,17 @@ Bun.serve({
     const path = new URL(request.url).pathname
     if (path === "/releases")
       return Response.json(
-        listed.map((version) => ({
-          tag_name: `v${version}`,
-          draft: false,
-          prerelease: false,
-          published_at: "2026-01-01T00:00:00Z",
-          body: "test",
-        })),
+        listed.map((version) => {
+          const at = new Date(listedAt[version] ?? daysAgo).toISOString()
+          return {
+            tag_name: `v${version}`,
+            draft: false,
+            prerelease: false,
+            published_at: at,
+            assets: [{ name: `throne-${version}-linux-x64.tar.gz`, updated_at: at }],
+            body: "test",
+          }
+        }),
       )
     const [, version, name] = path.match(/^\/v([\d.]+)\/([\w.-]+)$/) ?? []
     if (!version) return new Response("", { status: 404 })
@@ -119,7 +157,9 @@ Bun.serve({
     }
     if (name === "checksums.txt") return new Response(manifest)
     if (name === "checksums.txt.sigstore.json")
-      return new Response(`stand-in ${version === forged ? sha("another") : sha(manifest)}`)
+      return new Response(
+        `stand-in ${version === forged ? sha("another") : sha(manifest)} ${signedAt[version!] ?? daysAgo}`,
+      )
     return archives.includes(name!)
       ? new Response(Bun.file(`/root/releases/${name}`))
       : new Response("", { status: 404 })
@@ -175,15 +215,22 @@ if (process.argv.includes("--after-reboot")) {
   assert.deepEqual(installed(), before.installed)
   assert.equal(marker(), "f")
   // Neither started by itself on the database that was about to be replaced.
-  for (const unit of ["throne.service", "throne-llm.service"])
+  const withTap = tapUnits[0]! in before.installed
+  for (const unit of [
+    "throne.service",
+    "throne-llm.service",
+    ...(withTap ? ["throne-tap.service"] : []),
+  ])
     assert(
       run("journalctl", "-b", "-u", unit, "--no-pager").includes(
         "no trigger condition checks were met",
       ),
       `${unit} started on a half-done update`,
     )
-  for (const role of ["local", "bots", "models", "access"])
+  for (const role of ["local", "bots", "models", "access", ...(withTap ? ["tap"] : [])])
     run("systemctl", "is-active", `throne-${role}-proxy.socket`)
+  if (withTap) await wait("the tap", tapAnswers, 60)
+  else assertNoTap()
   assert.equal(run("ss", "-Hlnt", "sport = :5432"), "", "Postgres listens on TCP")
   assert.equal(
     run("stat", "-c", "%U %G %a", "/var/run/postgresql/.s.PGSQL.5432"),
@@ -303,6 +350,65 @@ if (process.argv.includes("--half")) {
   process.exit(0)
 }
 
+if (process.argv.includes("--from-old")) {
+  const version = (await state())!.current
+  assertNoTap()
+  const whole = installed()
+  await manual(broken)
+  let done = await finished()
+  assert(done.failed && done.result?.includes(`Restored ${version}`), done.result ?? "")
+  assert.deepEqual(installed(), whole)
+  assert.equal(marker(), "f")
+  assertNoTap()
+  console.log("a failed update to a release with the tap left none of it on", version)
+
+  /** The tap of one release alone does not start. */
+  const dropIn = "/etc/systemd/system/throne-tap.service.d"
+  const breakTap = (of: string) => {
+    mkdirSync(dropIn, { recursive: true })
+    writeFileSync(
+      `${dropIn}/broken.conf`,
+      `[Service]
+ExecStart=
+ExecStart=/bin/sh -c 'case "$$(/usr/local/bin/throne update-info)" in ${of}*) exit 1;; esac; exec /usr/local/bin/throne tap'
+`,
+    )
+    run("systemctl", "daemon-reload")
+  }
+  const mend = () => {
+    rmSync(dropIn, { recursive: true })
+    run("systemctl", "daemon-reload")
+    run("systemctl", "restart", "throne-tap")
+  }
+  const setupTap = async () => (await (await fetch(`${base}/api/setup?fresh=1`)).json()).tap
+
+  breakTap(good)
+  await manual(good)
+  done = await finished()
+  // The updater that ran is the old release's, which does not look at the tap.
+  assert(!done.failed && done.current === good, done.result ?? "")
+  assert(hasTap())
+  assert.equal(await tapAnswers(), false)
+  assert.equal(await setupTap(), "down", "Throne does not say its tap is down")
+  console.log("the old updater reports success with a dead tap, and Throne says the tap is down")
+  // The command it gives is one this machine has.
+  mend()
+  await wait("the tap", async () => (await tapAnswers()) && (await setupTap()) === "up", 60)
+  console.log("sudo systemctl restart throne-tap brought it up")
+
+  const updated = installed()
+  breakTap(later)
+  await manual(later)
+  done = await finished()
+  assert(done.failed && done.result?.includes(`Restored ${good}`), done.result ?? "")
+  assert.equal(done.current, good)
+  assert.deepEqual(installed(), updated)
+  await wait("the tap", tapAnswers, 60)
+  mend()
+  console.log("a release whose tap does not start was put back by the updater that looks at it")
+  process.exit(0)
+}
+
 const first = (await state())!
 assert.equal(first.mode, "service")
 assert.equal(first.enabled, false, "automatic updates start off")
@@ -316,6 +422,58 @@ assert.equal(now.current, first.current)
 assert.deepEqual(installed(), start)
 forged = ""
 console.log("a release whose signature is wrong changed nothing")
+
+// Listed as old, signed an hour ago: an old release whose files were replaced.
+// Its program leaves a mark wherever it runs.
+const [trap, mark] = ["13.99.7", "/root/young-release-ran"]
+const updatesStored = () =>
+  JSON.parse(sql("SELECT value FROM kv WHERE key = 'throne_release_updates'")) as {
+    day?: string
+    pending?: unknown
+    busy: boolean
+    enabled: boolean
+    failedVersions?: string[]
+    automaticVersion?: string
+  }
+/** As the next day finds it: nothing tried yet today. */
+const nextDay = () =>
+  sql("UPDATE kv SET value = (value::jsonb - 'day')::text WHERE key = 'throne_release_updates'")
+const automatically = () =>
+  state({
+    action: "save",
+    enabled: true,
+    time: new Date(Date.now() - 60_000).toISOString().slice(11, 16),
+    zone: "UTC",
+    days: [0, 1, 2, 3, 4, 5, 6],
+  })
+signedAt[trap] = hourAgo
+listed = [trap]
+await state({ action: "check" })
+await automatically()
+await wait(
+  "the refusal of a release signed too recently",
+  async () => !!(await state())?.result?.includes("signed too recently"),
+  200,
+)
+now = await finished()
+assert.equal(now.current, first.current)
+assert(!existsSync(mark), "a release signed an hour ago ran as root")
+assert.deepEqual(installed(), start)
+assert(!existsSync(journal))
+console.log("listed as old but signed an hour ago: not installed, and nothing of it ran")
+const stored = updatesStored()
+assert.equal(stored.automaticVersion, trap)
+assert(stored.enabled && !stored.busy && !stored.pending)
+assert(!stored.failedVersions?.includes(trap), "it is held against for good")
+assert.equal(stored.day, new Date().toISOString().slice(0, 10))
+console.log("it is not held against: only today's turn is used, the next day's may try again")
+// The mark does show a run: by hand the same release is started, and refused.
+await manual(trap)
+now = await finished()
+assert(existsSync(mark), "the trap leaves no mark, so it proved nothing")
+assert(now.failed && now.result?.includes("can't update"), now.result ?? "")
+assert.deepEqual(installed(), start)
+console.log("pressed by hand the same release did run, so the mark would have shown it")
 
 await wait("the agents machine", home)
 asThrone("run", "--bg", "--no-parent", "--on", "home", "--cwd", "/home/agents", "--", "/bin/cat")
@@ -354,10 +512,12 @@ during = async () => {
   run_ = (await api(`jobs/${busy}/runs`, {})).run.id
   await wait("the job to run", async () => (await api(`runs/${run_}`)).run.status === "running", 60)
 }
-listed = ["14.0.0", good]
+listedAt[later] = signedAt[later] = hourAgo
+listed = ["14.0.0", later, good]
+// The check first: with today's turn given back, the release looked up last would be tried.
 await state({ action: "check" })
-const at = new Date(Date.now() - 60_000).toISOString().slice(11, 16)
-await state({ action: "save", enabled: true, time: at, zone: "UTC", days: [0, 1, 2, 3, 4, 5, 6] })
+nextDay()
+await automatically()
 await wait(
   "the switch to wait for the job",
   async () => !!(await state())?.result?.includes("Waiting for agents and jobs"),
@@ -376,6 +536,7 @@ assert.notDeepEqual(installed(), start)
 assert.equal(catPids(), terminal, "the agents' terminal ended")
 assert(!now.result?.includes("not connected"), now.result ?? "")
 console.log("the schedule updated", first.current, "to", good, "and left the major")
+console.log("the one listed an hour ago was passed over for the one listed four days ago")
 assert(coreVersion().includes("0.1.22"), coreVersion())
 console.log("herdr-core went from 0.1.21 to 0.1.22 and the agents' program went on")
 
@@ -461,6 +622,7 @@ console.log("their stopped core restart held nothing and was ended")
 run("rm", `${theirs}/herdr-core`)
 await wait("the agents machine again", home)
 console.log("a broken core of the agents' own left the release in place, with a warning")
+console.log("a press on Update installed the release listed and signed an hour ago")
 
 // The stand-in would keep this running.
 process.exit(0)

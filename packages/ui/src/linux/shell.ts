@@ -85,6 +85,8 @@ const which = () =>
 let base = ""
 /** What the site calls that machine, where a site is on the way (machines/cloud.ts, `names`). */
 let named: string | undefined
+/** The machine that the shell was offered to: this browser has no name at another. */
+let offeredTo: string | undefined
 const at = (path: string) => {
   const url = new URL(base + path, location.href)
   url.protocol = url.protocol.replace("http", "ws")
@@ -516,10 +518,15 @@ export async function askedHere(): Promise<void> {
 }
 
 /**
- * What a request for a new terminal adds to its address, so that it comes to this browser also while
- * this page has yet to offer its shell. Nothing where this one couldn't have it.
+ * What a request adds to its address to say that it is from this browser, so that a terminal comes here
+ * also while this page has yet to offer its shell. Nothing where this one couldn't have it. A page that
+ * was only just loaded learns its machine first; what the person wrote waits no longer than a second.
  */
-export const fromHere = (): string => (about && couldRun() ? `?shell=${idOf(`${disk()}:id`)}` : "")
+export async function fromHere(): Promise<string> {
+  if (!says("GET shell") || !couldRun()) return ""
+  for (let n = 0; n < 50 && !about; n++) await new Promise((done) => setTimeout(done, 20))
+  return about && machines()?.front()?.id === offeredTo ? `?shell=${idOf(`${disk()}:id`)}` : ""
+}
 
 let offering: ReturnType<typeof setTimeout> | undefined
 /** Offers this browser's shell to the throne in front, where that has a use for one. Asked again, it does nothing. */
@@ -529,6 +536,7 @@ export function offerShell(wait = 1000): void {
   clearTimeout(offering)
   const front = machines()?.front()
   base = front?.at ?? ""
+  offeredTo = front?.id
   named = front?.at === undefined ? undefined : front.id
   hear()
   void (async () => {

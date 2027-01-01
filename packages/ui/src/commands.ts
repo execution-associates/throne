@@ -457,7 +457,7 @@ const queueChat = async (
   restore: string,
   by: Steady = steady(),
 ) => {
-  const done = await client.queueToTerminal(terminal, text, by, from.lets)
+  const done = await client.queueToTerminal(terminal, text, by, from.lets, await fromHere())
   return done.ok ? accepted(from, by) : refused(from, restore, `Not queued: ${done.reason}`, by)
 }
 
@@ -497,7 +497,14 @@ export const SendToTerminal = Command.make(
       const said = withPrompt === true ? await takePrompt(terminal) : ""
       const text = joined(said, words)
       const restore = joined(said, typed)
-      const done = await client.sendToTerminal(terminal, text, chat !== null, by, lets)
+      const done = await client.sendToTerminal(
+        terminal,
+        text,
+        chat !== null,
+        by,
+        lets,
+        await fromHere(),
+      )
       if (done.ok) {
         // Typed, but the Enter did not start a turn: the words sit in its prompt
         // unsent, and only its terminal shows them. Say so.
@@ -846,32 +853,38 @@ export const StartAgent = Command.make(
     Effect.promise(async () => {
       // A title sent is a name: the server then never names it from its prompt.
       const { title, ...rest } = args
-      const read = await client.startAgent({
-        ...rest,
-        ...(named && title !== "" ? { title } : {}),
-        scheme: args.scheme,
-        checkout: args.worktree ? "worktree" : "none",
-        // Every harness takes its model and thinking effort; empty is its own default.
-        ...(harness !== "claude" ? { harness } : {}),
-        ...(model.trim() === "" ? {} : { model: model.trim() }),
-        ...(effort === "" && !inCloud() ? {} : { effort }),
-        ...(preset === "" ? {} : { preset }),
-        ...(updateBase ? { updateBase } : {}),
-        ...(planMode ? { planMode } : {}),
-        ...(archiveWhenFinished ? { archiveWhenFinished } : {}),
-        ...(autoTitle === null ? {} : { autoTitle }),
-        ...(extraArgs === "" ? {} : { extraArgs }),
-        ...(repos.length === 0
-          ? {}
-          : {
-              repos: repos.map(({ project, base, updateBase }) => ({
-                project,
-                ...(base === "" ? {} : { base }),
-                ...(updateBase ? { updateBase } : {}),
-              })),
-            }),
-        ...(attachments.length === 0 ? {} : { attachments }),
-      })
+      // It starts on the machine that was in front as it was pressed.
+      const by = steady()
+      const read = await client.startAgent(
+        {
+          ...rest,
+          ...(named && title !== "" ? { title } : {}),
+          scheme: args.scheme,
+          checkout: args.worktree ? "worktree" : "none",
+          // Every harness takes its model and thinking effort; empty is its own default.
+          ...(harness !== "claude" ? { harness } : {}),
+          ...(model.trim() === "" ? {} : { model: model.trim() }),
+          ...(effort === "" && !inCloud() ? {} : { effort }),
+          ...(preset === "" ? {} : { preset }),
+          ...(updateBase ? { updateBase } : {}),
+          ...(planMode ? { planMode } : {}),
+          ...(archiveWhenFinished ? { archiveWhenFinished } : {}),
+          ...(autoTitle === null ? {} : { autoTitle }),
+          ...(extraArgs === "" ? {} : { extraArgs }),
+          ...(repos.length === 0
+            ? {}
+            : {
+                repos: repos.map(({ project, base, updateBase }) => ({
+                  project,
+                  ...(base === "" ? {} : { base }),
+                  ...(updateBase ? { updateBase } : {}),
+                })),
+              }),
+          ...(attachments.length === 0 ? {} : { attachments }),
+        },
+        await fromHere(),
+        by,
+      )
       return read.ok
         ? AppMessage.Started({ address: read.value.address, title: args.title, open: false })
         : AppMessage.FailedStart({ reason: read.reason })
@@ -904,8 +917,9 @@ export const StartTerminal = Command.make(
   },
   (args) =>
     Effect.promise(async () => {
+      const by = steady()
       await askedHere()
-      const read = await client.startTerminal(args, fromHere())
+      const read = await client.startTerminal(args, await fromHere(), by)
       if (read.ok)
         return AppMessage.Started({
           address: read.value.address,

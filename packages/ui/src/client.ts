@@ -365,6 +365,9 @@ export const loadOlderTranscript = (address: string, before: string) =>
  */
 const letsIn = (lets: boolean | undefined) =>
   lets === undefined ? "" : `?own_chrome=${lets ? 2 : 0}`
+/** With which browser it is written in (linux/shell.ts, `fromHere`): what its agent opens comes there. */
+const withFrom = (query: string, from: string) =>
+  query === "" ? from : query + from.replace("?", "&")
 /**
  * OWED: `POST /api/terminals/<address>/send {text}` types a message into the
  * session: a bracketed paste of the text, then Enter, as today's throne's
@@ -376,17 +379,29 @@ export const sendToTerminal = (
   fromChat: boolean,
   by?: Steady,
   lets?: boolean,
+  from = "",
 ) =>
   done(
     "POST",
-    `/api/terminals/${encodeURIComponent(address)}/send${letsIn(lets)}`,
+    `/api/terminals/${encodeURIComponent(address)}/send${withFrom(letsIn(lets), from)}`,
     { text, fromChat },
     by,
   )
 
 /** Holds a message for a working agent: it takes it at its next step or once idle (server chat-queue.ts). */
-export const queueToTerminal = (address: string, text: string, by?: Steady, lets?: boolean) =>
-  done("POST", `/api/terminals/${encodeURIComponent(address)}/queue${letsIn(lets)}`, { text }, by)
+export const queueToTerminal = (
+  address: string,
+  text: string,
+  by?: Steady,
+  lets?: boolean,
+  from = "",
+) =>
+  done(
+    "POST",
+    `/api/terminals/${encodeURIComponent(address)}/queue${withFrom(letsIn(lets), from)}`,
+    { text },
+    by,
+  )
 
 /** Takes a queued message back before the agent has it: its text, or refused (409) when the agent already took it. */
 export const unqueueFromTerminal = (address: string, id: string) =>
@@ -420,42 +435,46 @@ export const readPrompt = (body: {
     body,
   )
 
-export const startAgent = (body: {
-  readonly cwd: string
-  readonly prompt: string
-  readonly checkout: "none" | "worktree"
-  // OWED, additive: the server reads only cwd, prompt and checkout today.
-  readonly title?: string
-  readonly machine?: string | null
-  readonly profile?: string | null
-  readonly branch?: string | null
-  readonly base?: string | null
-  /** Fast-forward the local branch it starts from to its upstream first. */
-  readonly updateBase?: boolean
-  readonly scratch?: boolean
-  /** Several repositories, a worktree of its own in each: it works in a scratch folder that links to them. */
-  readonly repos?: ReadonlyArray<{
-    readonly project: string
-    readonly base?: string
+export const startAgent = (
+  body: {
+    readonly cwd: string
+    readonly prompt: string
+    readonly checkout: "none" | "worktree"
+    // OWED, additive: the server reads only cwd, prompt and checkout today.
+    readonly title?: string
+    readonly machine?: string | null
+    readonly profile?: string | null
+    readonly branch?: string | null
+    readonly base?: string | null
+    /** Fast-forward the local branch it starts from to its upstream first. */
     readonly updateBase?: boolean
-  }>
-  /** What it runs: claude (absent) or omp, with omp's model and thinking level. */
-  readonly harness?: "claude" | "omp" | "claude-sdk"
-  readonly model?: string
-  readonly effort?: string
-  readonly preset?: string
-  /** Advanced: plan mode, auto-titling when it differs from Settings', extra flags, attachments. */
-  readonly planMode?: boolean
-  /** Tell it to archive itself once its task is done. */
-  readonly archiveWhenFinished?: boolean
-  readonly autoTitle?: boolean
-  readonly extraArgs?: string
-  readonly attachments?: ReadonlyArray<string>
-  /** The scheme the creating screen shows, for Claude Code's theme. */
-  readonly scheme?: "light" | "dark"
-  /** The creating browser's id, for repainting its agents' omp palettes on a scheme switch. */
-  readonly screen?: string
-}) =>
+    readonly scratch?: boolean
+    /** Several repositories, a worktree of its own in each: it works in a scratch folder that links to them. */
+    readonly repos?: ReadonlyArray<{
+      readonly project: string
+      readonly base?: string
+      readonly updateBase?: boolean
+    }>
+    /** What it runs: claude (absent) or omp, with omp's model and thinking level. */
+    readonly harness?: "claude" | "omp" | "claude-sdk"
+    readonly model?: string
+    readonly effort?: string
+    readonly preset?: string
+    /** Advanced: plan mode, auto-titling when it differs from Settings', extra flags, attachments. */
+    readonly planMode?: boolean
+    /** Tell it to archive itself once its task is done. */
+    readonly archiveWhenFinished?: boolean
+    readonly autoTitle?: boolean
+    readonly extraArgs?: string
+    readonly attachments?: ReadonlyArray<string>
+    /** The scheme the creating screen shows, for Claude Code's theme. */
+    readonly scheme?: "light" | "dark"
+    /** The creating browser's id, for repainting its agents' omp palettes on a scheme switch. */
+    readonly screen?: string
+  },
+  from = "",
+  by?: Steady,
+) =>
   read(
     Schema.decodeUnknownSync(
       Schema.Struct({
@@ -463,7 +482,7 @@ export const startAgent = (body: {
         checkout: Schema.optional(Schema.String),
       }),
     ),
-  )("POST", "/api/agents", body)
+  )("POST", `/api/agents${from}`, body, false, by)
 
 /**
  * A new agent from a fork of an agent's session (create_agent's fork), nested
@@ -495,11 +514,14 @@ export const startTerminal = (
   },
   /** Which browser asks, where the shell is in one (linux/shell.ts, `fromHere`). */
   from = "",
+  by?: Steady,
 ) =>
   read(Schema.decodeUnknownSync(Schema.Struct({ address: Schema.NullOr(Schema.String) })))(
     "POST",
     `/api/terminals${from}`,
     body,
+    false,
+    by,
   )
 
 export const answerQuestion = (terminal: string, choice: number, expect: string) =>

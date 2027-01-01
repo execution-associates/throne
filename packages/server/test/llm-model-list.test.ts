@@ -156,3 +156,27 @@ test("a refresh saves the merge and notes when; a failure keeps the list and not
   expect(JSON.stringify(await refreshStatus(store))).not.toContain(secret)
   await store.close()
 })
+
+test("an address that changes during a refresh gets its own models, never those of the one before", async () => {
+  const store = await memoryStore()
+  for (const fails of [false, true]) {
+    await saveProviders(store, [provider])
+    const asked: string[] = []
+    const made = await refreshProvider(store, "refuseless", {
+      fetch: async (url) => {
+        asked.push(new URL(String(url)).host)
+        if (asked.length > 1) return Response.json({ data: [{ id: "ours" }] })
+        await saveProviders(store, [{ ...provider, baseUrl: "https://new.example/v1" }])
+        return fails
+          ? new Response("down", { status: 503 })
+          : Response.json({ data: [{ id: "theirs" }] })
+      },
+      key,
+    })
+    expect(asked).toEqual(["api.refuseless.com", "new.example"])
+    expect(made.models.map((one) => one.id)).toEqual(["ours"])
+    expect((await listProviders(store))[0]?.models.map((one) => one.id)).toEqual(["ours"])
+    expect((await refreshStatus(store)).refuseless?.error).toBeUndefined()
+  }
+  await store.close()
+})

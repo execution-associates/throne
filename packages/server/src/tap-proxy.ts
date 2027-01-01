@@ -22,6 +22,9 @@
 // - CONNECT anywhere else is a tunnel: bytes both ways, never read.
 // - A plain http:// request (absolute-form) is passed on as it came.
 //
+// On a machine with two accounts it keeps the sessions to what they could do
+// without it (tap-split.ts).
+//
 // It listens on loopback only. throne reads it on a socket in its state folder
 // (tap.sock): whether it is up, and each session's live events; and hands it
 // the network secrets' rules there, credentials included, kept in memory only.
@@ -37,8 +40,19 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 import type { Socket } from "bun"
+import { agentMachine } from "./agent-machine.ts"
+import {
+  connectInTurn,
+  Full,
+  type Limits,
+  remoteAddresses,
+  Room,
+  splitLimits,
+  type TapSplit,
+} from "./tap-split.ts"
+import { throneVersion } from "./version.ts"
 import { stateDir } from "./store.ts"
-import { MaskBook, maskFile, maskSealer } from "./mask-book.ts"
+import { MaskBook, maskFile, maskSealer, unpackedLimit } from "./mask-book.ts"
 import { Tap } from "./tap.ts"
 import { upgradeVoice, voiceSockets } from "./tap-voice.ts"
 import { anthropicHost, forwardInjected, rulesByHost, type TapRule } from "./tap-inject.ts"
@@ -207,6 +221,7 @@ export function writeTrust(
   dir: string,
   hosts: ReadonlyArray<string>,
   system: ReadonlyArray<string> = systemBundles,
+  to: string = dir,
 ): { ca: string; bundle?: string } {
   const pem = (path: string) => {
     const text = readFileSync(path, "utf8")
@@ -218,9 +233,9 @@ export function writeTrust(
       .sort()
       .map((host) => pem(join(hostDir(dir, host), "ca.crt")))
       .join("")
-  const ca = join(dir, "trust.pem")
+  const ca = join(to, "trust.pem")
   replace(ca, ours)
-  const bundle = join(dir, "system-trust.pem")
+  const bundle = join(to, "system-trust.pem")
   const found = system.find((path) => existsSync(path))
   // Once made it stays, kept up to date: sessions started while a host was
   // listed name it in SSL_CERT_FILE and the rest, and need it for every host.
@@ -230,48 +245,126 @@ export function writeTrust(
   return hosts.length > 0 && existsSync(bundle) ? { ca, bundle } : { ca }
 }
 
+/** Past this much waiting for one side, the other is not read from until that is taken. */
+const queueLimit = 1024 * 1024
+/** How long the far side of a client that is gone has to take what is left and close. */
+const leftMs = 10_000
+/**
+ * With two accounts, how long a side may take nothing while the other is not read from. That one
+ * may be gone by then: a close is not seen while nothing is read.
+ */
+const stalledMs = 5 * 60_000
+
 /** One side of a piped pair: what it could not take yet waits for its drain. */
-class Side {
-  private readonly queue: Array<Uint8Array> = []
+export class Side {
+  private queue: Array<Uint8Array> = []
+  private queued = 0
+  private ending = false
   private ended = false
-  constructor(private readonly socket: Socket<unknown>) {}
+  /** What is written to this side comes from here. */
+  source?: Socket<unknown>
+  private stalled?: ReturnType<typeof setTimeout>
+  constructor(
+    private readonly socket: Socket<unknown>,
+    /** Cuts both sides off after so long with nothing taken; without it they wait for good. */
+    private readonly stallMs?: number,
+  ) {}
+
+  /** The other side is not read from until this one has taken what waits. */
+  private wait() {
+    clearTimeout(this.stalled)
+    this.source?.pause()
+    if (this.stallMs === undefined) return
+    this.stalled = setTimeout(() => {
+      this.socket.terminate()
+      this.source?.terminate()
+    }, this.stallMs).unref()
+  }
+
+  private flow() {
+    clearTimeout(this.stalled)
+    this.source?.resume()
+  }
 
   write(data: Uint8Array) {
-    if (this.ended) return
-    if (this.queue.length > 0) {
-      this.queue.push(new Uint8Array(data))
-      return
+    if (this.ended || this.ending) return
+    let rest = data
+    if (this.queue.length === 0) {
+      const wrote = this.socket.write(data)
+      if (wrote >= data.length) return
+      rest = data.subarray(Math.max(0, wrote))
     }
-    const wrote = this.socket.write(data)
-    if (wrote < data.length) this.queue.push(new Uint8Array(data.subarray(Math.max(0, wrote))))
+    this.queue.push(new Uint8Array(rest))
+    this.queued += rest.length
+    if (this.queued > queueLimit) this.wait()
   }
 
   drain() {
     while (this.queue.length > 0 && !this.ended) {
       const next = this.queue[0]!
-      const wrote = this.socket.write(next)
+      const wrote = Math.max(0, this.socket.write(next))
+      this.queued -= wrote
+      // Whatever was taken, and however little waits by now, it has not stalled.
+      if (wrote > 0) this.stalled?.refresh()
       if (wrote < next.length) {
-        this.queue[0] = next.subarray(Math.max(0, wrote))
+        this.queue[0] = next.subarray(wrote)
         return
       }
       this.queue.shift()
     }
+    if (this.ending) this.finish()
+    else this.flow()
   }
 
+  /** Ends it, once what waits for it is written. */
   end() {
+    this.ending = true
+    if (this.queue.length === 0) this.finish()
+  }
+
+  /** Ends the far side of a client that is gone, and cuts it off should it not close. */
+  abandon() {
+    this.end()
+    setTimeout(() => this.socket.terminate(), leftMs).unref()
+  }
+
+  private finish() {
     if (this.ended) return
     this.ended = true
+    clearTimeout(this.stalled)
+    // Read again, should it be waiting on the other side, or its end is never seen.
+    this.socket.resume()
     this.socket.end()
   }
+
+  /** Its connection is gone: nothing waits for it, and nothing waits on it. */
+  gone() {
+    this.ended = true
+    this.queue = []
+    this.queued = 0
+    this.flow()
+  }
 }
+
+class LocalRefused extends Error {}
+
+const full =
+  "HTTP/1.1 503 Service Unavailable\r\n\r\nthrone's tap has as many connections as it takes; try again\r\n"
 
 interface Client {
   head: Uint8Array
   /** What arrived before the far side was open. */
   early: Array<Uint8Array>
+  waiting: number
   self?: Side
   peer?: Side
   state: "head" | "opening" | "piped" | "closed"
+}
+
+/** One connection the tap made: what it says goes to its client, unless it was given up on. */
+interface Far {
+  client: Socket<Client>
+  dropped: boolean
 }
 
 const concat = (a: Uint8Array, b: Uint8Array) => {
@@ -317,6 +410,21 @@ export function routeOf(
   }
 }
 
+/** A TLS server of the tap's own, as `Bun.connect` reaches it. */
+type Listener = number | string
+
+/** A TLS server on a loopback port, or, on a machine with two accounts, on a socket. */
+function listenerAt(socket: string | undefined) {
+  if (socket !== undefined) rmSync(socket, { force: true })
+  return {
+    listen: (socket === undefined ? { hostname: "127.0.0.1", port: 0 } : { unix: socket }) as {
+      hostname: string
+      port: number
+    },
+    of: (server: { readonly port?: number | undefined }): Listener => socket ?? server.port ?? 0,
+  }
+}
+
 /**
  * The allow-listed hosts the tap decrypts: each its own authority and a TLS
  * server on loopback with that host's certificate, whose requests go on with
@@ -326,7 +434,11 @@ export function routeOf(
  */
 export class NetworkHosts {
   private rules: ReadonlyMap<string, ReadonlyArray<TapRule>> = new Map()
-  private readonly servers = new Map<string, { server: Bun.Server<undefined>; cert: string }>()
+  private readonly servers = new Map<
+    string,
+    { server: Bun.Server<undefined>; at: Listener; cert: string }
+  >()
+  private served = 0
   generation: string | null = null
   trust: { ca: string; bundle?: string }
 
@@ -335,10 +447,16 @@ export class NetworkHosts {
     private readonly system?: ReadonlyArray<string>,
     /** Where a host's requests go; a test points it elsewhere. */
     private readonly origin?: (host: string) => string,
+    private readonly split?: TapSplit,
+    private readonly bodies?: Room,
   ) {
     // Until throne hands the rules over, the authorities kept from before are
     // trusted and nothing is decrypted: those hosts are tunnels meanwhile.
-    this.trust = writeTrust(dir, keptHosts(dir), system)
+    this.trust = this.write(keptHosts(dir))
+  }
+
+  private write(hosts: ReadonlyArray<string>) {
+    return writeTrust(this.dir, hosts, this.system, this.split?.trust)
   }
 
   /** The hosts decrypted now. */
@@ -347,17 +465,17 @@ export class NetworkHosts {
   }
 
   /**
-   * The loopback port a CONNECT to `host`:443 is decrypted on, or undefined to tunnel it. One that
+   * The loopback port (or socket) a CONNECT to `host`:443 is decrypted on, or undefined to tunnel it. One that
    * a rule names and that could not be served is tried again, and throws: a request to it would
    * go on without its credential.
    */
-  portOf(host: string): number | undefined {
+  portOf(host: string): Listener | undefined {
     const name = host.toLowerCase()
     if (!this.servers.has(name) && this.rules.has(name)) {
       this.serve(name)
-      this.trust = writeTrust(this.dir, this.hosts(), this.system)
+      this.trust = this.write(this.hosts())
     }
-    return this.servers.get(name)?.server.port
+    return this.servers.get(name)?.at
   }
 
   /** Serves one host with a certificate of its own, in place of what served it with an older one. */
@@ -366,17 +484,23 @@ export class NetworkHosts {
     const cert = readFileSync(certs.cert, "utf8")
     const held = this.servers.get(host)
     if (held?.cert === cert) return
+    const at = listenerAt(this.split && join(this.dir, `host-${++this.served}.sock`))
     const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
+      ...at.listen,
       // An API may stream its answer for as long as it likes.
       idleTimeout: 0,
       tls: { cert, key: readFileSync(certs.key) },
       fetch: (request) =>
-        forwardInjected(request, host, this.rules.get(host) ?? [], this.origin?.(host)),
+        forwardInjected(
+          request,
+          host,
+          this.rules.get(host) ?? [],
+          this.origin?.(host),
+          this.bodies,
+        ),
     })
     held?.server.stop(true)
-    this.servers.set(host, { server, cert })
+    this.servers.set(host, { server, at: at.of(server), cert })
   }
 
   /**
@@ -405,7 +529,7 @@ export class NetworkHosts {
     for (const host of keptHosts(this.dir)) {
       if (!this.rules.has(host)) rmSync(hostDir(this.dir, host), { recursive: true, force: true })
     }
-    this.trust = writeTrust(this.dir, this.hosts(), this.system)
+    this.trust = this.write(this.hosts())
   }
 
   stop(): void {
@@ -465,16 +589,43 @@ export const masksWaitMs = 10_000
 
 /** The process `throne tap` runs: until it is stopped. */
 export async function runTap(): Promise<void> {
-  const port = Number(process.env.THRONE_TAP_PORT ?? defaultTapPort)
+  // With two accounts the port is systemd's, fixed, and passed on to a socket here.
+  const trust = process.env.THRONE_TAP_TRUST_DIR
+  if (agentMachine && !trust) throw new Error("THRONE_TAP_TRUST_DIR is not set")
+  const split = agentMachine ? { socket: join(stateDir(), "tap.sock"), trust: trust! } : undefined
+  const port = split ? defaultTapPort : Number(process.env.THRONE_TAP_PORT ?? defaultTapPort)
   const book = new MaskBook({ file: maskFile(), sealer: maskSealer() }, masksWaitMs)
-  startTap({ dir: tapDir(), port, tap: new Tap(undefined, undefined, book) })
+  startTap({
+    dir: tapDir(),
+    port,
+    tap: new Tap(undefined, undefined, book),
+    ...(split ? { split } : {}),
+  })
   console.log(`throne tap: proxy on 127.0.0.1:${port}, control on ${tapSocket()}`)
   // The listeners keep the process alive.
   await new Promise(() => {})
 }
 
 /** The tap's listeners: the proxy, Anthropic decrypted behind it, and throne's socket. */
-export function startTap({ dir, port, tap }: { dir: string; port: number; tap: Tap }): {
+export function startTap({
+  dir,
+  port,
+  tap,
+  split,
+  stallMs,
+  limits,
+  addressesOf = remoteAddresses,
+}: {
+  /** With two accounts, where a tunnel may go; a test names addresses of its own. */
+  addressesOf?: (host: string) => Promise<ReadonlyArray<string> | undefined>
+  /** With two accounts only: in place of `stalledMs` and `splitLimits`, as a test sets them. */
+  stallMs?: number
+  limits?: Partial<Limits>
+  dir: string
+  port: number
+  tap: Tap
+  split?: TapSplit
+}): {
   readonly stop: () => void
 } {
   const certs = ensureCertificates(dir)
@@ -483,10 +634,11 @@ export function startTap({ dir, port, tap }: { dir: string; port: number; tap: T
 
   // api.anthropic.com as a session reaches it, decrypted. A stream may stay
   // open for as long as a session lives (Remote Control's events): no idle limit.
+  const innerAt = listenerAt(split && join(dir, "anthropic.sock"))
   const inner = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
+    ...innerAt.listen,
     idleTimeout: 0,
+    maxRequestBodySize: unpackedLimit,
     tls: { cert: readFileSync(certs.cert), key: readFileSync(certs.key) },
     websocket: voiceSockets,
     fetch: (request, server) =>
@@ -496,7 +648,13 @@ export function startTap({ dir, port, tap }: { dir: string; port: number; tap: T
   })
 
   // The hosts allow-listed for network secrets, once throne hands their rules over.
-  const network = new NetworkHosts(dir)
+  const most = split ? { ...splitLimits, ...limits } : undefined
+  const cut = split ? (stallMs ?? stalledMs) : undefined
+  const pending = new Room(most?.pending)
+  const bodies = new Room(most?.bodies)
+  tap.bodies = bodies
+  let connections = 0
+  const network = new NetworkHosts(dir, undefined, undefined, split, bodies)
   const status = (): TapStatus => ({
     proxy: `http://127.0.0.1:${port}`,
     ca: network.trust.ca,
@@ -534,34 +692,61 @@ export function startTap({ dir, port, tap }: { dir: string; port: number; tap: T
   })
   chmodSync(control, 0o600)
 
-  /** `decrypt`: the loopback port of the TLS server that reads it; else a tunnel to host:port. */
-  const open = (client: Socket<Client>, host: string, port: number, decrypt?: number) =>
-    Bun.connect<{ client: Socket<Client> }>({
-      hostname: decrypt === undefined ? host : "127.0.0.1",
-      port: decrypt ?? port,
+  /** `decrypt`: the TLS server of the tap's own that reads it; else a tunnel to host:port. */
+  const connect = (
+    client: Socket<Client>,
+    to: { hostname: string; port: number } | { unix: string },
+  ) =>
+    Bun.connect<Far>({
+      ...(to as { hostname: string; port: number }),
+      data: { client, dropped: false },
       socket: {
-        open: (socket) => {
-          socket.data = { client }
+        data: ({ data: far }, chunk) => void (far.dropped || far.client.data.self?.write(chunk)),
+        drain: ({ data: far }) => void (far.dropped || far.client.data.peer?.drain()),
+        close: ({ data: far }) => {
+          if (far.dropped) return
+          far.client.data.peer?.gone()
+          far.client.data.self?.end()
         },
-        data: (_socket, chunk) => client.data.self?.write(chunk),
-        drain: () => client.data.peer?.drain(),
-        close: () => client.data.self?.end(),
-        error: () => client.data.self?.end(),
+        error: ({ data: far }) => void (far.dropped || far.client.data.self?.end()),
       },
     })
+  const open = async (client: Socket<Client>, host: string, port: number, decrypt?: Listener) => {
+    if (typeof decrypt === "string") return connect(client, { unix: decrypt })
+    if (decrypt !== undefined) return connect(client, { hostname: "127.0.0.1", port: decrypt })
+    if (!split) return connect(client, { hostname: host, port })
+    const addresses = await addressesOf(host)
+    if (!addresses) throw new LocalRefused()
+    return connectInTurn(
+      addresses,
+      (hostname) => pending.hold(() => connect(client, { hostname, port })),
+      (late) => {
+        late.data.dropped = true
+        late.end()
+      },
+      () => client.data.state === "closed",
+    )
+  }
 
+  if (split) rmSync(split.socket, { force: true })
+  const at = split ? { unix: split.socket } : { hostname: "127.0.0.1", port }
   const proxy = Bun.listen<Client>({
-    hostname: "127.0.0.1",
-    port,
+    ...(at as { hostname: string; port: number }),
     socket: {
       open(socket) {
-        socket.data = { head: new Uint8Array(0), early: [], state: "head" }
-        socket.data.self = new Side(socket as Socket<unknown>)
+        connections++
+        socket.data = { head: new Uint8Array(0), early: [], waiting: 0, state: "head" }
+        socket.data.self = new Side(socket as Socket<unknown>, cut)
       },
       async data(socket, chunk) {
         const client = socket.data
         if (client.state === "piped") return client.peer?.write(chunk)
-        if (client.state === "opening") return void client.early.push(new Uint8Array(chunk))
+        const early = (bytes: Uint8Array) => {
+          client.early.push(new Uint8Array(bytes))
+          client.waiting += bytes.length
+          if (client.waiting > queueLimit) socket.pause()
+        }
+        if (client.state === "opening") return early(chunk)
         if (client.state === "closed") return
         client.head = concat(client.head, chunk)
         const end = headEnd(client.head)
@@ -572,6 +757,21 @@ export function startTap({ dir, port, tap }: { dir: string; port: number; tap: T
         }
         const head = new TextDecoder().decode(client.head.subarray(0, end))
         const after = client.head.subarray(end)
+        // The updater asks whether the tap is there, as of each of the others.
+        if (split && head.startsWith("GET /healthz HTTP/1.")) {
+          client.state = "closed"
+          const body = `throne-tap ${throneVersion}`
+          socket.end(
+            `HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`,
+          )
+          return
+        }
+        // Past the health check, which is answered however many there are.
+        if (most && connections > most.connections) {
+          client.state = "closed"
+          socket.end(full)
+          return
+        }
         const route = routeOf(head)
         if (!route || route.port < 1 || route.port > 65535) {
           client.state = "closed"
@@ -579,40 +779,56 @@ export function startTap({ dir, port, tap }: { dir: string; port: number; tap: T
           return
         }
         client.state = "opening"
-        if (after.length > 0) client.early.push(new Uint8Array(after))
+        if (after.length > 0) early(after)
         const tls = route.kind === "connect" && route.port === 443
         try {
           const decrypt = !tls
             ? undefined
             : route.host.toLowerCase() === anthropic
-              ? (inner.port ?? 0)
+              ? innerAt.of(inner)
               : network.portOf(route.host)
           const far = await open(socket, route.host, route.port, decrypt)
-          client.peer = new Side(far as Socket<unknown>)
+          // Gone while it was opening: nothing would ever end the far side.
+          if ((client.state as Client["state"]) === "closed") return void far.terminate()
+          client.peer = new Side(far as Socket<unknown>, cut)
+          client.peer.source = socket as Socket<unknown>
+          client.self!.source = far as Socket<unknown>
+          socket.resume()
           if (route.kind === "connect")
             client.self?.write(
               new TextEncoder().encode("HTTP/1.1 200 Connection Established\r\n\r\n"),
             )
           else client.peer.write(new TextEncoder().encode(route.head))
-          for (const early of client.early) client.peer.write(early)
+          for (const bytes of client.early) client.peer.write(bytes)
           client.early = []
           client.state = "piped"
-        } catch {
+        } catch (error) {
           client.state = "closed"
-          socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n")
+          socket.resume()
+          socket.end(
+            error instanceof LocalRefused
+              ? "HTTP/1.1 403 Forbidden\r\n\r\nthrone's tap passes nothing on to this machine itself\r\n"
+              : error instanceof Full
+                ? full
+                : "HTTP/1.1 502 Bad Gateway\r\n\r\n",
+          )
         }
       },
       drain: (socket) => socket.data.self?.drain(),
       close: (socket) => {
+        connections--
         socket.data.state = "closed"
-        socket.data.peer?.end()
+        socket.data.self?.gone()
+        socket.data.peer?.abandon()
       },
       error: (socket) => {
         socket.data.state = "closed"
-        socket.data.peer?.end()
+        socket.data.self?.gone()
+        socket.data.peer?.abandon()
       },
     },
   })
+  if (split) chmodSync(split.socket, 0o600)
   return {
     stop: () => {
       proxy.stop(true)

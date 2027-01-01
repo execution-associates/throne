@@ -2588,9 +2588,9 @@ Throne reaches Postgres through its Unix socket, where the server takes the acco
 TCP is closed and the socket is mode 0770 for the group `throne-db`, which holds only
 `postgres` and `throne` (`conf.d/throne.conf` beside postgresql.conf).
 
-systemd holds the four loopback ports (8290, 8390, 8381 and 8096) and passes each on to a
+systemd holds the five loopback ports (8290, 8390, 8381, 8096 and 8380) and passes each on to a
 socket only `throne` can reach, so `agents` can't listen there while Throne restarts. Access
-is on port 8096, whatever Settings asks. Throne does not start without the four sockets.
+is on port 8096, whatever Settings asks. Throne does not start without the five sockets.
 The `agents` account may hold 1024 connections to each port it reaches. Its programs share
 that number, so one of them can still keep the others out.
 
@@ -2623,10 +2623,10 @@ GitHub.
 
 The updater on a machine is the old release's, so **every later release must keep**:
 
-- ports 8290, 8390, 8381 and 8096, and the four `throne-<role>-proxy.socket` names;
+- ports 8290, 8390, 8381, 8096 and 8380, and the five `throne-<role>-proxy.socket` names;
 - on port 8290 without sign-in, `GET /api/throne-updates` (`current`, and `?switch=1` answering
   `ready`, with `&signed=<ms>` for an automatic one), `GET /api/machines` and `/healthz`;
-- `/healthz` on port 8381 starting `throne-llm `;
+- `/healthz` on port 8381 starting `throne-llm `, and on port 8380 starting `throne-tap `;
 - `throne agent-layout <uid> <uid>` printing `version`, `build` and `files`, each path one
   that `owned` allows, each mode 0644, 0755 or 0440;
 - the two archive names, with `checksums.txt` and its signature;
@@ -2636,8 +2636,36 @@ The updater on a machine is the old release's, so **every later release must kee
 `agent-machine.test.ts` and `http.test.ts` fail when one changes.
 
 The firewall refuses port 8290 to everyone but root and `throne`, an `ssh -L` login of another
-user included. Access's port, 8096, is refused to `agents` alone, since a tunnel may run as a
+user included, and port 8380, the tap's, to everyone but those two and `agents`. Access's port, 8096, is refused to `agents` alone, since a tunnel may run as a
 user of its own.
+
+The tap (`throne-tap.service`, as `throne`) is what Claude Code in `agents`, agents and
+bots alike, goes out through, as on any install. Since those sessions are another account
+than it is, it differs here (`tap-split.ts`):
+
+- systemd holds 8380 and passes it on to `state/tap.sock`;
+- what it holds is bounded (`tap-split.ts` `splitLimits`): connects under way, those given
+  up on until they end, connections that ask for something, and request bodies together.
+  Past one the new one gets a 503; the health check is answered all the same. Its unit's
+  memory is bounded too (40% of the machine's), and it is started again however often it
+  fails;
+- an address that does not answer in 3 s is given up for the next, the last one excepted;
+- a transfer whose one side takes nothing for 5 minutes while the other is not read is cut
+  off. An ordinary install waits instead;
+- it tunnels and passes on nothing to this machine itself, by any name or address, so it
+  is no way to the owner API; its unit refuses it loopback in the kernel too, but for name
+  lookups, and its own TLS servers listen on sockets in its folder;
+- its CA keys, control socket, rules and masks stay in `throne`'s home; only the public
+  `trust.pem` and `system-trust.pem` are in `/var/lib/throne-tap`.
+
+Every program of `agents`, jobs and MCP servers included, can reach the port, so it can
+call a host a secret is sent to and the tap adds the key, as any program on an ordinary
+install can; it can't read the value or have it sent elsewhere. The tap takes a session's
+id from its request's `x-claude-code-session-id` header, which any of them can set to
+another session's (they share an account, so they can read the ids). With one, a program
+can put its own text into that session's live reply until the transcript replaces it, and
+send its model a secret that session unmasked without it being hidden, which takes already
+holding the value.
 
 To test it, `scripts/two-user-vm.ts` and `scripts/two-user-update-vm.ts` run in a disposable
 VM. The second needs builds compiled with `THRONE_TEST_STAND_IN` (`update-stand-in.ts`), which
@@ -3091,6 +3119,10 @@ installer. It refreshes the source checkout, then Alchemy reconciles the actual 
 `infra/host.ts` asks the installed binary for its version before allowing a deploy.
 The checkout and Alchemy state record the last full deploy. They are never edited by
 the updater. Add new host inputs to `hostInputs` alongside their deploy rules.
+A change to the tap that the running one can go without is listed in `tapMayWait`, by each
+file's blob: installs of the epoch it names update themselves over it and keep the old tap
+until `throne-tap` next starts (a reboot, the installer or a deploy). Any further edit of
+those files starts an epoch.
 
 Every download must match `checksums.txt`. The separate signing job uses `id-token: write` and
 `attestations: write` to sign that manifest with GitHub Actions OIDC. The built-in

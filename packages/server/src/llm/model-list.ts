@@ -234,13 +234,16 @@ export function refreshProvider(
   const own = mine
   const already = own.get(name)
   if (already) return already
-  const work = (async () => {
+  const read = async (): Promise<Provider> => {
     const provider = (await listProviders(db)).find((one) => one.name === name)
     if (!provider) throw new ModelListError(`no provider is named ${name}`)
     let offered: Array<ProviderModel>
     try {
       offered = await fetchModels(provider, options)
     } catch (error) {
+      const current = (await listProviders(db)).find((one) => one.name === name)
+      if (current && (current.baseUrl !== provider.baseUrl || current.api !== provider.api))
+        return read()
       await noteStatus(
         db,
         name,
@@ -254,6 +257,8 @@ export function refreshProvider(
       const providers = await listProviders(db)
       const current = providers.find((one) => one.name === name)
       if (!current) throw new ModelListError(`${name} was removed meanwhile`)
+      // What the address before said is not this one's.
+      if (current.baseUrl !== provider.baseUrl || current.api !== provider.api) return undefined
       const updated = { ...current, models: mergeModels(current.models, offered, options.now) }
       await saveProviders(
         db,
@@ -261,9 +266,11 @@ export function refreshProvider(
       )
       return updated
     })
+    if (!updated) return read()
     await noteStatus(db, name)
     return updated
-  })().finally(() => own.delete(name))
+  }
+  const work = read().finally(() => own.delete(name))
   own.set(name, work)
   return work
 }

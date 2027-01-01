@@ -17,6 +17,9 @@ let browser: Browser
 
 /** How often a page has offered its shell. */
 let joined = 0
+/** The browser whose word of where its person is gets lost, by its label, and whether one was. */
+let hushed: string | undefined
+let hushedOnce = false
 /** How often one told throne of its terminals. */
 let fleets = 0
 /** The pages' sockets with a shell, by what each asked for. */
@@ -38,6 +41,8 @@ const signedIn = (request: Request) => ({
 let late = 0
 /** While set, no shell is let in until a terminal was asked for, and a second after that. */
 let kept: ReturnType<typeof Promise.withResolvers<void>> | undefined
+/** Until when a page that was loaded anew can't know which browser it is. */
+let newcomer: ReturnType<typeof Promise.withResolvers<void>> | undefined
 /** How many shells had been let in as that terminal was asked for. */
 let askedFirst = -1
 /** A reload can drop the page before it answers, with or without the guard hearing of the close. */
@@ -93,6 +98,7 @@ const site = Bun.serve<Peer>({
     if (pathname.startsWith("/api/link/")) return Response.json({ machines: [] }, { status: 404 })
     if (process.env.SAY && pathname === "/ws/term") console.log("term", search)
     if (pathname === "/ws/shell") await (kept?.promise ?? Bun.sleep(late))
+    if (pathname === "/api/shell") await newcomer?.promise
     if (kept && pathname === "/api/terminals" && request.method === "POST") {
       askedFirst = joined
       setTimeout(kept.resolve, 1000)
@@ -168,6 +174,14 @@ const site = Bun.serve<Peer>({
     },
     message({ data }, message) {
       if (String(message).startsWith('{"fleet"')) fleets++
+      if (
+        hushed &&
+        String(message).startsWith('{"here"') &&
+        new URL(data.to).searchParams.get("label") === hushed
+      ) {
+        hushedOnce = true
+        return
+      }
       if (data.peer?.readyState === WebSocket.OPEN) data.peer.send(message as string)
       else data.early.push(message)
     },
@@ -334,6 +348,12 @@ const press = (page: Page, label: string) =>
       return one !== undefined
     }, label),
   )
+/** Clicks into the message's field. It moves as its controls come, and a click can land where it was. */
+const into = (page: Page) =>
+  until(async () => {
+    await page.click("textarea[data-chat-draft]")
+    return page.evaluate(() => document.activeElement?.matches("textarea[data-chat-draft]"))
+  })
 /** What a page's keys came to: where each went, and how its terminal stood. */
 const keysOf = (page: Page) =>
   page
@@ -541,7 +561,7 @@ test("Run that in a shell so I can see it: a terminal opens beside the agent, an
   // As the person says it, on the page that they have open.
   const words = "textarea[data-chat-draft]"
   await page.waitForSelector(words, { visible: true })
-  await page.click(words)
+  await into(page)
   await page.keyboard.type("Run that in a shell so I can see it")
   await page.keyboard.press("Enter")
   // Nothing is pressed: the tab is there and in front, and the command is typed in it.
@@ -1709,7 +1729,7 @@ test("two people in one browser: nothing of the first is shown or done once the 
   // The browser's sign-in is replaced, and nobody told this page. What she sends goes to nobody. She has
   // typed it before: the page empties itself as soon as it hears no, which may be at once.
   const one = await hers()
-  await one.click(words)
+  await into(one)
   await one.keyboard.type("Tell everybody")
   await signIn(one, "account-fay-66666")
   await one.keyboard.press("Enter")
@@ -1749,7 +1769,7 @@ test("a bot has the shell as an agent has: its terminal is a tab beside its chat
   await page.waitForSelector(words, { visible: true })
   // An agent runs in none of the terminals here, and a bot is one.
   expect(await page.evaluate(() => document.body.innerText)).not.toMatch(/^Terminal$/m)
-  await page.click(words)
+  await into(page)
   await page.keyboard.type("Show me the tide in a shell")
   await page.keyboard.press("Enter")
   await shows(page, /^high-9$/m)
@@ -1878,17 +1898,27 @@ test("a terminal comes in the browser where it was asked for, and one that sleep
     const writes = async (page: Page, agent: string, text: string) => {
       await page.goto(`${at}/open/#/agent/${agent}`)
       await page.waitForSelector("textarea[data-chat-draft]", { visible: true })
-      await page.click("textarea[data-chat-draft]")
+      await into(page)
       await page.keyboard.type(text)
       // Enter is another line on a phone.
       await press(page, "Send")
+      if (newcomer) setTimeout(newcomer.resolve, 300)
       await until(async () => (await said(gus, agent)).includes(text))
       await stands(gus, agent, "done")
     }
     script("Good morning", ["Good morning."])
     const agent = await start(gus, "Good morning")
     await stands(gus, agent, "done")
+    // What they write says where they are, also where the page's own word of that is late.
+    hushed = "Chrome on Linux"
+    await phone.click("body")
+    // Nor is it on a page that was loaded just now, and has yet to hear which browser it is.
+    newcomer = Promise.withResolvers<void>()
+    await desk.goto("about:blank")
     await writes(desk, agent, "Good morning again")
+    newcomer = undefined
+    await until(async () => hushedOnce)
+    hushed = undefined
     await phone.goto(`${at}/open/#/agents`)
     await phone.click("body")
     await Bun.sleep(500)
