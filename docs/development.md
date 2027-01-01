@@ -2810,8 +2810,9 @@ be closed at any point.
   throne's.
 - **A Claude login is used by Claude Code only.** Nothing here gives it to omp or
   to anything else, and Oh My Pi 19.8 does not find it by itself. When it was made
-  from this page, or the machine is on the link, throne also leaves Claude Code's
-  login file unread (`claude-login.ts`): no usage windows and no claude.ai sessions.
+  from this page, throne also leaves Claude Code's login file unread
+  (`claude-login.ts`): no usage windows and no claude.ai sessions. One made at the
+  machine's own shell keeps both, on the link too.
 - **The tap is on**, as on any throne, so Chats stream and saved secrets are masked.
   Every request of Claude Code's to Anthropic passes through it with the login in
   its headers, which goes into the request to `api.anthropic.com` and nowhere else:
