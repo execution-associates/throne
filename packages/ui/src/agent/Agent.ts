@@ -216,14 +216,17 @@ export const AgentView = (
   const machine = machineOf(terminal.address) ?? (model.world.core || "this machine")
   const branch = terminal.labels["throne.branch"] ?? folder?.branch ?? undefined
   const { name: upstream, behind = 0, ahead = 0 } = folder?.upstream ?? {}
-  const apart = [
-    ...(behind > 0 ? [`${behind} behind`] : []),
-    ...(ahead > 0 ? [`${ahead} ahead`] : []),
-  ]
+  // "1 ahead of origin/main", "2 behind origin/main", "1 ahead, 2 behind origin/main".
+  const apart =
+    behind > 0
+      ? `${ahead > 0 ? `${ahead} ahead, ` : ""}${behind} behind ${upstream}`
+      : ahead > 0
+        ? `${ahead} ahead of ${upstream}`
+        : ""
   const meta = [
     projectOf(terminal).split(" · ")[0] ?? "",
     ...(branch ? [branch] : []),
-    ...(apart.length > 0 ? [`${apart.join(", ")} of ${upstream}`] : []),
+    ...(apart ? [apart] : []),
     machine,
   ]
   const changed = model.world.changes[terminal.address]

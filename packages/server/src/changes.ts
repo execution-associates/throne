@@ -54,7 +54,7 @@ export const machineOf = (address: string): string | undefined =>
   address.includes("/") ? address.slice(0, address.indexOf("/")) : undefined
 
 /** How long after a fetch of a repository the next may be, and after one that failed. */
-const fetchEvery = 30_000
+const fetchEvery = 25_000
 const fetchRetry = 5 * 60_000
 const nextFetch = new Map<string, number>()
 
@@ -76,10 +76,15 @@ async function readUpstream(
     (await out("rev-parse", "--abbrev-ref", "origin/HEAD"))
   if (name === "" || name === "origin/HEAD") return undefined
   const remote = (await out("remote")).split("\n").find((one) => name.startsWith(`${one}/`))
+  let against = name
   if (remote !== undefined) {
+    const branch = name.slice(remote.length + 1)
+    // Fetched to a ref of throne's own. Moving origin's would let the agent's next
+    // `push --force-with-lease` overwrite a commit it never saw.
+    const own = `refs/throne/upstream/${name}`
     // Worktrees of one repository share a fetch.
     const repository = await out("rev-parse", "--path-format=absolute", "--git-common-dir")
-    const key = `${where.on ?? ""}\0${repository || where.cwd}\0${remote}`
+    const key = `${where.on ?? ""}\0${repository || where.cwd}\0${name}`
     if (Date.now() >= (nextFetch.get(key) ?? 0)) {
       nextFetch.set(key, Date.now() + fetchEvery)
       const failed = () => void nextFetch.set(key, Date.now() + fetchRetry)
@@ -94,13 +99,18 @@ async function readUpstream(
           "--quiet",
           "--no-tags",
           "--no-write-fetch-head",
+          "--refmap=",
           remote,
+          `+refs/heads/${branch}:${own}`,
         ],
         ...where,
       }).then((ran) => (ran.code === 0 ? undefined : failed()), failed)
     }
+    // The newer of the two: the person's own fetch or push may be ahead of throne's.
+    const newer = await exec({ argv: [...git, "merge-base", "--is-ancestor", name, own], ...where })
+    if (newer.code === 0) against = own
   }
-  const [ahead, behind] = (await out("rev-list", "--left-right", "--count", `HEAD...${name}`))
+  const [ahead, behind] = (await out("rev-list", "--left-right", "--count", `HEAD...${against}`))
     .split(/\s+/)
     .map(Number)
   return behind === undefined ? undefined : { name, behind, ahead: ahead ?? 0 }

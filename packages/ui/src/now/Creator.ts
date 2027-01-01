@@ -1126,8 +1126,8 @@ const behinds = (model: CreatorModel) => {
         : [],
     ),
   ]
-  // A worktree with no base starts from the upstream by itself: nothing to ask,
-  // unless commits only the local branch has would be left out.
+  // A worktree with no base starts from the upstream by itself when the local
+  // branch has nothing of its own: nothing to ask.
   return all.filter(
     (status) => status.behind > 0 && !(fromUpstream(model, status) && status.ahead === 0),
   )
@@ -2750,11 +2750,7 @@ export const Creator = Html.component({
                   .children(
                     several && `${labelOf(model, status.project)}: `,
                     status.ahead > 0
-                      ? `${status.branch} has diverged from ${status.upstream}: ${plural(status.behind)} behind, ${plural(status.ahead)} ahead. ${
-                          fromUpstream(model, status)
-                            ? `It starts from ${status.upstream}; pick ${status.branch} to keep the local commits.`
-                            : `It starts from the local ${status.branch}.`
-                        }`
+                      ? `${status.branch} has diverged from ${status.upstream}: ${plural(status.behind)} behind, ${plural(status.ahead)} ahead. It starts from the local ${status.branch}.`
                       : `${status.branch} is ${plural(status.behind)} behind ${status.upstream}.`,
                   ),
               ),

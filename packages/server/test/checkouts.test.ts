@@ -225,6 +225,8 @@ test("a new worktree starts from the upstream of a branch behind it, and leaves 
   // The local main is behind, yet the worktree holds nothing of its own.
   await git(clone, "remote", "set-head", "origin", "--delete")
   expect(await checkoutState(made.path)).toEqual({ dirty: 0, ahead: 0 })
+  expect((await removeCheckout(made)).removed).toBe(true)
+  expect(await git(clone, "branch", "--list", "fresh")).toBe("")
   // A base given is the base used.
   const pinned = await createCheckout("worktree", clone, "pinned", undefined, root, "main")
   expect(await git(pinned.path, "rev-parse", "HEAD")).toBe(local)

@@ -325,7 +325,7 @@ describe("the new-agent dialog", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* open()
-        const local = { ...defaults, projects: { "/w/throne": { prefix: "you" } } }
+        const local = { ...defaults, projects: { "/w/throne": { prefix: "you", base: "main" } } }
         settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults: local })), 2)
         // Said as soon as it is known, with the offer to bring it up to date.
         s.expect(HtmlLocator.role("button", { name: "Update main and create" })).toExist()
@@ -342,7 +342,7 @@ describe("the new-agent dialog", () => {
             project: "throne",
             cwd: "/w/throne",
             branch: "you/say-hi-0001",
-            base: "",
+            base: "main",
             worktree: true,
             repos: [],
             machine: "devbox",
@@ -778,6 +778,16 @@ describe("the new-agent dialog", () => {
     }),
   )
 
+  it.effect("with no base, a branch only behind is not asked about", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      const local = { ...defaults, projects: { "/w/throne": { prefix: "you" } } }
+      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults: local })), 2)
+      s.expect(HtmlLocator.role("button", { name: "Update main and create" })).toBeAbsent()
+      s.expect(HtmlLocator.role("alert")).toHaveCount(0)
+    }),
+  )
+
   it.effect("several repositories behind their upstreams are asked about at once", () =>
     Effect.gen(function* () {
       const s = yield* open()
@@ -790,7 +800,12 @@ describe("the new-agent dialog", () => {
       settled(
         s.resolve(
           LoadAgentDefaults,
-          CreatorMessage.LoadedDefaults({ defaults: { ...defaults, projects: {} } }),
+          CreatorMessage.LoadedDefaults({
+            defaults: {
+              ...defaults,
+              projects: { "/w/api": { base: "main" }, "/w/throne": { base: "main" } },
+            },
+          }),
         ),
         2,
       )

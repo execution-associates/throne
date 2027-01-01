@@ -82,6 +82,9 @@ test("the counts against the upstream catch up with what the background fetch br
       upstream = (await readChanges(real, "t1", clone)).upstream
     }
     expect(upstream).toEqual({ name: "origin/main", behind: 1, ahead: 1 })
+    // The fetch is throne's own: origin/main stays where the person last saw it.
+    const seen = await real({ argv: ["git", "rev-list", "--count", "origin/main"], cwd: clone })
+    expect(seen.stdout.trim()).toBe("1")
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

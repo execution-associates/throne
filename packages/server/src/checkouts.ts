@@ -100,12 +100,12 @@ export async function createCheckout(
   const parent = join(root, basename(toplevel))
   await mkdir(parent, { recursive: true })
   const path = join(parent, name.replaceAll("/", "-"))
-  // With no base given, a branch behind its upstream is left as it is and the
-  // worktree starts from the upstream. One only ahead of it already has it all.
+  // With no base given, a branch only behind its upstream is left as it is and the
+  // worktree starts from the upstream. One with commits of its own keeps them.
   let untracked = false
   if (base === undefined) {
     const status = await branchStatus(toplevel, undefined, run)
-    if (status?.upstream && status.behind > 0) {
+    if (status?.upstream && status.behind > 0 && status.ahead === 0) {
       base = status.upstream
       untracked = true
     }
@@ -195,7 +195,18 @@ export async function removeCheckout(
   if (removed.code !== 0) {
     return { removed: false, reason: removed.stderr.trim().split("\n").at(-1) ?? "failed" }
   }
-  if (checkout.branch) await run(["git", "branch", "-d", checkout.branch], checkout.repo)
+  if (checkout.branch) {
+    const kept = await run(["git", "branch", "-d", checkout.branch], checkout.repo)
+    // -d judges against the repository's branch, which may be behind where this one started.
+    if (kept.code !== 0) {
+      const onRemote = await run(
+        ["git", "branch", "-r", "--contains", checkout.branch],
+        checkout.repo,
+      )
+      if (onRemote.code === 0 && onRemote.stdout.trim() !== "")
+        await run(["git", "branch", "-D", checkout.branch], checkout.repo)
+    }
+  }
   return { removed: true, reason: null }
 }
 
