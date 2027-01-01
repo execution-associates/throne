@@ -5,6 +5,7 @@ import { sends } from "../domain/sendKey.ts"
 import { pageClass, Problem } from "../jobs/parts.ts"
 import { claudeRoute, href } from "../routes.ts"
 import { HeaderBar } from "../ui/HeaderBar.ts"
+import { Icon } from "../icons.ts"
 import { Button } from "../ui/Button.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Prose } from "../ui/Prose.ts"
@@ -20,6 +21,10 @@ import {
   Card,
 } from "./client.ts"
 import { Panel, stateMark, TaskCard } from "./panel.ts"
+
+/** A chat's own page in claude.ai: a Duet channel's is not a project's. */
+const inClaude = (id: string, kind: Chat["kind"] | undefined): string =>
+  `https://claude.ai/${kind === "duet" ? "duet" : "code/project"}/${id}`
 
 export const ClaudePageMessage = UiSchema.TaggedEnum({
   Ticked: {},
@@ -642,7 +647,7 @@ export const ClaudePage = Html.component({
               ),
           h.a
             .class("self-end text-13 font-medium text-accent")
-            .attr("href", `https://claude.ai/code/project/${chat}`)
+            .attr("href", inClaude(chat, open?.kind))
             .attr("target", "_blank")
             .attr("rel", "noreferrer")
             .children("Approve in claude.ai ↗"),
@@ -792,15 +797,30 @@ export const ClaudePage = Html.component({
             : narrow && chat !== ""
               ? { href: href(claudeRoute()), label: "Claude" }
               : null,
-        controls:
-          chat !== "" && narrow && thread === ""
+        controls: [
+          ...(open === undefined
+            ? []
+            : [
+                h.a
+                  .class(
+                    "claude-open grid size-control flex-none place-items-center rounded-control text-muted no-underline hover:text-strong",
+                  )
+                  .attr("href", inClaude(open.id, open.kind))
+                  .attr("target", "_blank")
+                  .attr("rel", "noreferrer")
+                  .attr("title", "Open in claude.ai")
+                  .attr("aria-label", "Open in claude.ai")
+                  .children(Icon(h, "external")),
+              ]),
+          ...(chat !== "" && narrow && thread === ""
             ? [
                 Button(h, {
                   label: model.beside ? "Chat" : waiting > 0 ? `${beside} · ${waiting}` : beside,
                   hook: "claude-toggle-beside",
                 }).on("click", M.ToggledBeside()),
               ]
-            : [],
+            : []),
+        ],
       }),
       h.div.class("flex min-h-0 flex-1").children(
         h.nav

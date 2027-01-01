@@ -1190,6 +1190,8 @@ const ClaudeGroup = (
       h.a
         .class(
           "claude-open grid size-control flex-none place-items-center rounded-control text-muted no-underline hover:text-strong",
+          // Shown as the grip is: on hover or focus, and always where there is no hover.
+          "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100",
         )
         .attr("href", `https://claude.ai/${id === "duet" ? "duet" : "code/projects/browse"}`)
         .attr("target", "_blank")
