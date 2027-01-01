@@ -462,6 +462,7 @@ export function claudeChats(deps: {
   }
 
   let lastProjects: ReadonlyArray<ClaudeChat> = []
+  let lastDuets: ReadonlyArray<ClaudeChat> = []
   /** What could be read; one channel that cannot be is left out, not all of them. */
   const fresh = async () => {
     const [channels, mine] = await Promise.allSettled([deps.duet.channels(), projects()])
@@ -472,12 +473,11 @@ export function claudeChats(deps: {
     )
     if (mine.status === "fulfilled") lastProjects = mine.value
     // A list that could not be read now is shown as it last was, not as gone.
-    const chats = [
-      ...(channels.status === "fulfilled"
-        ? duets.flatMap((one) => (one.status === "fulfilled" && one.value ? [one.value] : []))
-        : lastRead.values()),
-      ...lastProjects.toSorted((a, b) => a.name.localeCompare(b.name)),
-    ]
+    if (channels.status === "fulfilled")
+      lastDuets = duets.flatMap((one) =>
+        one.status === "fulfilled" && one.value ? [one.value] : [],
+      )
+    const chats = [...lastDuets, ...lastProjects.toSorted((a, b) => a.name.localeCompare(b.name))]
     const failed = [channels, mine, ...duets].find((one) => one.status === "rejected")
     if (chats.length === 0 && failed) throw failed.reason
     return chats
@@ -568,7 +568,16 @@ export function claudeChats(deps: {
 
   return {
     list: listed,
-    signedIn: deps.sessions.signedIn,
+    /** Signed out, what was read goes too: the next login may be another account's. */
+    async signedIn() {
+      const signed = await deps.sessions.signedIn()
+      if (!signed) {
+        lastRead.clear()
+        lastDuets = lastProjects = []
+        kept = undefined
+      }
+      return signed
+    },
     groups,
     /** Puts a channel in the group of that name, made if there is none; "" takes it out. */
     async move(chat: string, name: string): Promise<void> {
