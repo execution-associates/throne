@@ -1709,7 +1709,7 @@ const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
       icon: "library" as const,
       here: library,
     },
-    ...(offers("GET claude-chats")
+    ...(model.claudeChats.length > 0
       ? [
           {
             id: "claude",
@@ -1848,7 +1848,7 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
         .class("tabbar-tabs relative isolate grid min-w-0 flex-1 grid-flow-col auto-cols-fr")
         .style({
           "--tabs": String(
-            4 + Number(hasBots) + Number(hasAgents) + Number(offers("GET claude-chats")),
+            4 + Number(hasBots) + Number(hasAgents) + Number(model.claudeChats.length > 0),
           ),
         })
         .children(
@@ -1876,7 +1876,7 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
             place.kind === "doc" || place.kind === "docs" || place.kind === "page",
             0,
           ),
-          offers("GET claude-chats") &&
+          model.claudeChats.length > 0 &&
             tab(href(claudeRoute()), "Claude", "chat", place.kind === "claude", 0),
           tab(href(jobsRoute()), "Jobs", "jobs", inJobs(place), jobsMark(together(model)).count),
           tab(

@@ -3072,7 +3072,9 @@ function routesFor(role: Role) {
           !request.headers.has("x-throne-terminal") &&
           (link ||
             ((local || proved === true) &&
-              (request.method === "GET" || (hand === true && mayChangeAccess()))))
+              // With somebody else let in, reading wants their proof too, as posting does.
+              (request.method === "GET" || hand === true) &&
+              mayChangeAccess()))
         return theirs
           ? claudeChatRoute(toChats, request, url, async (key, pinned) => {
               await new Pins(store).set(key, pinned)

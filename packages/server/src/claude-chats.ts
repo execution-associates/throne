@@ -313,7 +313,11 @@ function filesOf(row: Row): ClaudeMessage["files"] {
 
 /** One message as the page draws it; undefined for a record that shows nothing. */
 export function claudeMessage(row: Row): ClaudeMessage | undefined {
-  const words = said(text(row.body))
+  // The person's own words are what they typed, whatever they look like.
+  const mine = text(row.author_account_id) !== ""
+  const words = mine
+    ? { text: text(row.body), note: "", about: "", relay: "", routine: false }
+    : said(text(row.body))
   const waits =
     rows(row.open_decisions).length > 0 ||
     rows(row.thread_waiting_connector_card_ids).length > 0 ||
@@ -323,7 +327,7 @@ export function claudeMessage(row: Row): ClaudeMessage | undefined {
   return {
     id: text(row.id),
     at: text(row.created_at),
-    mine: text(row.author_account_id) !== "",
+    mine,
     ...words,
     about: words.about || text((row.referenced_thread_ids as ReadonlyArray<unknown>)?.[0]),
     files,
@@ -457,6 +461,7 @@ export function claudeChats(deps: {
       }))
   }
 
+  let lastProjects: ReadonlyArray<ClaudeChat> = []
   /** What could be read; one channel that cannot be is left out, not all of them. */
   const fresh = async () => {
     const [channels, mine] = await Promise.allSettled([deps.duet.channels(), projects()])
@@ -465,11 +470,13 @@ export function claudeChats(deps: {
         ? channels.value.map(({ channel, session }) => duetChat(channel, session.id))
         : [],
     )
+    if (mine.status === "fulfilled") lastProjects = mine.value
+    // A list that could not be read now is shown as it last was, not as gone.
     const chats = [
-      ...duets.flatMap((one) => (one.status === "fulfilled" && one.value ? [one.value] : [])),
-      ...(mine.status === "fulfilled"
-        ? mine.value.toSorted((a, b) => a.name.localeCompare(b.name))
-        : []),
+      ...(channels.status === "fulfilled"
+        ? duets.flatMap((one) => (one.status === "fulfilled" && one.value ? [one.value] : []))
+        : lastRead.values()),
+      ...lastProjects.toSorted((a, b) => a.name.localeCompare(b.name)),
     ]
     const failed = [channels, mine, ...duets].find((one) => one.status === "rejected")
     if (chats.length === 0 && failed) throw failed.reason
