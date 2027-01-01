@@ -39,6 +39,7 @@ import {
   itself,
 } from "./tools.ts"
 import { oneBreak, ownMarks, unmarked } from "./marks.ts"
+import { askedFromNone } from "../shell/shell.ts"
 import { persons, speakAs, speaker, type Voice, voices } from "./who.ts"
 
 /** Answers since the person last said or answered something: past it, something goes round in circles. */
@@ -707,7 +708,7 @@ export class Turns {
     }
     // Whoever set it off, what it does from here is its own.
     // It writes down what it did, and what a tool does is not that (db/room.ts).
-    speakAs({}, () => writing("own", () => this.deps.under(work)))
+    askedFromNone(() => speakAs({}, () => writing("own", () => this.deps.under(work))))
   }
 
   /** The next thing there is to do; false when there is none for now. */

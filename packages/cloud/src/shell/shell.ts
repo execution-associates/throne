@@ -26,6 +26,8 @@ const asking = new AsyncLocalStorage<string>()
 /** It only says which of the person's own pages to take first, and lets nobody do anything. */
 export const askedFrom = <A>(browser: string | null, work: () => A): A =>
   browser === null ? work() : asking.run(browser, work)
+/** What an agent does from here is its own, and comes from no browser. */
+export const askedFromNone = <A>(work: () => A): A => asking.exit(work)
 
 export const closed =
   "The shell runs in the person's own browser, and needs Throne open there. No page has it open now."
