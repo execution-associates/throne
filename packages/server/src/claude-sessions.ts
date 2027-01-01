@@ -268,7 +268,7 @@ export function said(
   const body = given.message.trim()
   if (body === "") throw new ActionError("message is required")
   if (body.length > maxMessage) {
-    throw new ActionError(`a message to a coordinator is at most ${maxMessage} characters`)
+    throw new ActionError(`a message to a Claude session is at most ${maxMessage} characters`)
   }
   const id = given.terminal?.trim() || undefined
   // An agent elsewhere knows itself as t2; throne lists it as macmini/t2.
