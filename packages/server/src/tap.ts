@@ -26,6 +26,7 @@
 // command printed or a file held (mask-book.ts). While it does not know the
 // secrets, or cannot unpack a request, it refuses it rather than send it so.
 import { type MaskBook, unknownMasks, unpacked } from "./mask-book.ts"
+import { Full, heldBody, Room } from "./tap-split.ts"
 
 /** Where the tap sends what it is given; a test points it elsewhere. */
 export const anthropicUpstream = "https://api.anthropic.com"
@@ -75,6 +76,10 @@ function mainThread(headers: Headers, body: ArrayBuffer | undefined): boolean {
   }
 }
 
+/** What a request is told when the tap holds as much as it may. */
+export const tooMuch =
+  "throne's tap is holding as much as it can at once, so it did not send this. This is tried again by itself."
+
 /** Claude Code tries a 503 again by itself, then shows what it says. */
 export const refused = (message: string) =>
   Response.json({ type: "error", error: { type: "api_error", message } }, { status: 503 })
@@ -87,6 +92,8 @@ export class Tap {
     private readonly now: () => number = Date.now,
     /** The secrets to hide. Without one nothing is hidden: tests of what else the tap does. */
     readonly book?: MaskBook,
+    /** For the bodies of the requests under way; with two accounts it is bounded. */
+    public bodies: Room = new Room(),
   ) {}
 
   /** A session's events after `after`: from its current message's start when `after` is gone or ahead. */
@@ -104,13 +111,31 @@ export class Tap {
 
   /** Forward one request for `path` on Anthropic and keep the main thread's events. */
   async serve(request: Request, path: string): Promise<Response> {
+    const held: Array<() => void> = []
+    try {
+      return await this.forward(request, path, held)
+    } catch (error) {
+      if (error instanceof Full) return refused(tooMuch)
+      throw error
+    } finally {
+      for (const done of held) done()
+    }
+  }
+
+  private async forward(
+    request: Request,
+    path: string,
+    held: Array<() => void>,
+  ): Promise<Response> {
     const url = new URL(request.url)
     const headers = new Headers(request.headers)
     for (const name of hopHeaders) headers.delete(name)
-    const sent =
-      request.method === "GET" || request.method === "HEAD"
-        ? undefined
-        : await request.arrayBuffer()
+    let sent: ArrayBuffer | undefined
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      const read = await heldBody(request, this.bodies)
+      held.push(read.done)
+      sent = read.bytes
+    }
     let body = sent
     if (sent !== undefined && this.book) {
       const plain = unpacked(sent, request.headers.get("content-encoding"))
@@ -121,10 +146,14 @@ export class Tap {
             ? "throne's tap cannot unpack this request (packed in a way it cannot read, or too large unpacked), so it cannot hide secrets in it"
             : unknownMasks,
         )
+      // Unpacked it is held too, and it is what goes on: what was read is what is sent.
+      const packed = plain.buffer !== sent
+      if (packed) held.push(this.bodies.take(plain.byteLength))
       const text = new TextDecoder().decode(plain)
       const out = this.book.mask(text, request.headers.get("x-claude-code-session-id"))
-      if (out !== text) {
-        body = new TextEncoder().encode(out).buffer as ArrayBuffer
+      if (out !== text || packed) {
+        body = (out === text ? new Uint8Array(plain) : new TextEncoder().encode(out))
+          .buffer as ArrayBuffer
         headers.delete("content-encoding")
       }
     }

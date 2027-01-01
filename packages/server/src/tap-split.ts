@@ -11,7 +11,7 @@
 // - The authorities sessions trust go to a folder `agents` can read.
 import { lookup } from "node:dns/promises"
 import { BlockList, isIPv6 } from "node:net"
-import { networkInterfaces } from "node:os"
+import { networkInterfaces, totalmem } from "node:os"
 
 export interface TapSplit {
   /** The socket systemd's proxy connects to, in place of the proxy's port. */
@@ -52,12 +52,82 @@ export async function remoteAddresses(
   return local || found.length === 0 ? undefined : found
 }
 
+/**
+ * What the tap holds at the most, with two accounts: agents reach it, and it must go on answering
+ * Throne whatever they ask of it. Past one, the new one is refused.
+ */
+export interface Limits {
+  /** Connects under way, those given up on until they really end: each holds a descriptor. */
+  readonly pending: number
+  /** Connections that ask for something. Under what systemd's proxy passes on at once. */
+  readonly connections: number
+  /** Bytes of the request bodies held together. */
+  readonly bodies: number
+}
+export const splitLimits: Limits = {
+  pending: 512,
+  connections: 1536,
+  bodies: Math.max(128 * 1024 ** 2, Math.min(512 * 1024 ** 2, Math.floor(totalmem() / 16))),
+}
+
+/** There is no room for one more. */
+export class Full extends Error {}
+
+/** So many at once, counted until each ends. */
+export class Room {
+  private held = 0
+  constructor(private readonly most: number = Infinity) {}
+
+  /** Takes `amount` more; what gives it back, once. */
+  take(amount = 1): () => void {
+    if (this.held + amount > this.most) throw new Full()
+    this.held += amount
+    let given = false
+    return () => {
+      if (!given) this.held -= amount
+      given = true
+    }
+  }
+
+  /** Starts what `start` does if there is room, and counts it until it ends, however long. */
+  hold<T>(start: () => Promise<T>): Promise<T> {
+    const done = this.take()
+    const running = start()
+    running.then(done, done)
+    return running
+  }
+}
+
+/**
+ * A request's whole body, counted against `room` as it arrives, and what gives the count back.
+ * Throws `Full`, with nothing kept, once there is no room for it.
+ */
+export async function heldBody(
+  request: Request,
+  room: Room,
+): Promise<{ bytes: ArrayBuffer; done: () => void }> {
+  const taken: Array<() => void> = []
+  const done = () => taken.forEach((one) => one())
+  try {
+    const chunks: Array<Uint8Array> = []
+    for await (const chunk of (request.body ?? []) as AsyncIterable<Uint8Array>) {
+      taken.push(room.take(chunk.byteLength))
+      chunks.push(chunk)
+    }
+    return { bytes: await new Blob(chunks as Array<BlobPart>).arrayBuffer(), done }
+  } catch (error) {
+    done()
+    throw error
+  }
+}
+
 /** How long one address has to answer before the next is tried. */
 export const connectMs = 3000
 
 /**
- * The first of `addresses` that `connect` reaches, each given `ms`. One that answers after its
- * time is `drop`ped, and none is tried once whoever asked is `gone`.
+ * The first of `addresses` that `connect` reaches, each given `ms` but the last, which has as long
+ * as the system gives it: a slow one alone must still be reached. One that answers after its time
+ * is `drop`ped, and none is tried once whoever asked is `gone`.
  */
 export async function connectInTurn<S>(
   addresses: ReadonlyArray<string>,
@@ -67,11 +137,12 @@ export async function connectInTurn<S>(
   ms: number = connectMs,
 ): Promise<S> {
   let failed: unknown = new Error("nothing to connect to")
-  for (const address of addresses) {
+  for (const [index, address] of addresses.entries()) {
     if (gone()) break
     const tried = connect(address)
     let timer: ReturnType<typeof setTimeout> | undefined
     const late = new Promise<never>((_, reject) => {
+      if (index === addresses.length - 1) return
       timer = setTimeout(() => {
         tried.then(drop, () => {})
         reject(new Error(`no answer from ${address}`))

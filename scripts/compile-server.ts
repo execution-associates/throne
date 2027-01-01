@@ -57,9 +57,9 @@ export interface Waits {
 const tapMayWait: Waits = {
   since: "0595915c6f9ea4eafc4be8e13d0f07beb8a7a295",
   blobs: {
-    "packages/server/src/mask-book.ts": "389729e49a4e4457344063886cc9c01c048aaf28",
-    "packages/server/src/tap-proxy.ts": "1857b1f1f94bcff78db36bb236392d4594be329f",
-    "packages/server/src/tap.ts": "d397d149844128f3e10068c15aeba862c7fd6284",
+    "packages/server/src/mask-book.ts": "6a8f9d99789e147ed179a09075663d7fa010eea9",
+    "packages/server/src/tap-proxy.ts": "1f920483b151e95cf50c0a6d86080569e81e5201",
+    "packages/server/src/tap.ts": "03c2a75c495134ff3f2a2172213d6189f5f0fc87",
   },
 }
 

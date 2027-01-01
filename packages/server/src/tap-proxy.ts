@@ -41,7 +41,15 @@ import {
 import { join } from "node:path"
 import type { Socket } from "bun"
 import { agentMachine } from "./agent-machine.ts"
-import { connectInTurn, remoteAddresses, type TapSplit } from "./tap-split.ts"
+import {
+  connectInTurn,
+  Full,
+  type Limits,
+  remoteAddresses,
+  Room,
+  splitLimits,
+  type TapSplit,
+} from "./tap-split.ts"
 import { throneVersion } from "./version.ts"
 import { stateDir } from "./store.ts"
 import { MaskBook, maskFile, maskSealer, unpackedLimit } from "./mask-book.ts"
@@ -242,13 +250,13 @@ const queueLimit = 1024 * 1024
 /** How long the far side of a client that is gone has to take what is left and close. */
 const leftMs = 10_000
 /**
- * How long a side may take nothing while the other is not read from. That one may be gone by
- * then: a close is not seen while nothing is read.
+ * With two accounts, how long a side may take nothing while the other is not read from. That one
+ * may be gone by then: a close is not seen while nothing is read.
  */
 const stalledMs = 5 * 60_000
 
 /** One side of a piped pair: what it could not take yet waits for its drain. */
-class Side {
+export class Side {
   private queue: Array<Uint8Array> = []
   private queued = 0
   private ending = false
@@ -258,13 +266,15 @@ class Side {
   private stalled?: ReturnType<typeof setTimeout>
   constructor(
     private readonly socket: Socket<unknown>,
-    private readonly stallMs: number = stalledMs,
+    /** Cuts both sides off after so long with nothing taken; without it they wait for good. */
+    private readonly stallMs?: number,
   ) {}
 
-  /** The other side is not read from: both are cut off unless something is taken in time. */
+  /** The other side is not read from until this one has taken what waits. */
   private wait() {
     clearTimeout(this.stalled)
     this.source?.pause()
+    if (this.stallMs === undefined) return
     this.stalled = setTimeout(() => {
       this.socket.terminate()
       this.source?.terminate()
@@ -294,9 +304,10 @@ class Side {
       const next = this.queue[0]!
       const wrote = Math.max(0, this.socket.write(next))
       this.queued -= wrote
+      // Whatever was taken, and however little waits by now, it has not stalled.
+      if (wrote > 0) this.stalled?.refresh()
       if (wrote < next.length) {
         this.queue[0] = next.subarray(wrote)
-        if (wrote > 0 && this.queued > queueLimit) this.wait()
         return
       }
       this.queue.shift()
@@ -336,6 +347,9 @@ class Side {
 }
 
 class LocalRefused extends Error {}
+
+const full =
+  "HTTP/1.1 503 Service Unavailable\r\n\r\nthrone's tap has as many connections as it takes; try again\r\n"
 
 interface Client {
   head: Uint8Array
@@ -434,6 +448,7 @@ export class NetworkHosts {
     /** Where a host's requests go; a test points it elsewhere. */
     private readonly origin?: (host: string) => string,
     private readonly split?: TapSplit,
+    private readonly bodies?: Room,
   ) {
     // Until throne hands the rules over, the authorities kept from before are
     // trusted and nothing is decrypted: those hosts are tunnels meanwhile.
@@ -476,7 +491,13 @@ export class NetworkHosts {
       idleTimeout: 0,
       tls: { cert, key: readFileSync(certs.key) },
       fetch: (request) =>
-        forwardInjected(request, host, this.rules.get(host) ?? [], this.origin?.(host)),
+        forwardInjected(
+          request,
+          host,
+          this.rules.get(host) ?? [],
+          this.origin?.(host),
+          this.bodies,
+        ),
     })
     held?.server.stop(true)
     this.servers.set(host, { server, at: at.of(server), cert })
@@ -592,8 +613,14 @@ export function startTap({
   tap,
   split,
   stallMs,
+  limits,
+  addressesOf = remoteAddresses,
 }: {
+  /** With two accounts, where a tunnel may go; a test names addresses of its own. */
+  addressesOf?: (host: string) => Promise<ReadonlyArray<string> | undefined>
+  /** With two accounts only: in place of `stalledMs` and `splitLimits`, as a test sets them. */
   stallMs?: number
+  limits?: Partial<Limits>
   dir: string
   port: number
   tap: Tap
@@ -621,7 +648,13 @@ export function startTap({
   })
 
   // The hosts allow-listed for network secrets, once throne hands their rules over.
-  const network = new NetworkHosts(dir, undefined, undefined, split)
+  const most = split ? { ...splitLimits, ...limits } : undefined
+  const cut = split ? (stallMs ?? stalledMs) : undefined
+  const pending = new Room(most?.pending)
+  const bodies = new Room(most?.bodies)
+  tap.bodies = bodies
+  let connections = 0
+  const network = new NetworkHosts(dir, undefined, undefined, split, bodies)
   const status = (): TapStatus => ({
     proxy: `http://127.0.0.1:${port}`,
     ca: network.trust.ca,
@@ -682,11 +715,11 @@ export function startTap({
     if (typeof decrypt === "string") return connect(client, { unix: decrypt })
     if (decrypt !== undefined) return connect(client, { hostname: "127.0.0.1", port: decrypt })
     if (!split) return connect(client, { hostname: host, port })
-    const addresses = await remoteAddresses(host)
+    const addresses = await addressesOf(host)
     if (!addresses) throw new LocalRefused()
     return connectInTurn(
       addresses,
-      (hostname) => connect(client, { hostname, port }),
+      (hostname) => pending.hold(() => connect(client, { hostname, port })),
       (late) => {
         late.data.dropped = true
         late.end()
@@ -701,8 +734,9 @@ export function startTap({
     ...(at as { hostname: string; port: number }),
     socket: {
       open(socket) {
+        connections++
         socket.data = { head: new Uint8Array(0), early: [], waiting: 0, state: "head" }
-        socket.data.self = new Side(socket as Socket<unknown>, stallMs)
+        socket.data.self = new Side(socket as Socket<unknown>, cut)
       },
       async data(socket, chunk) {
         const client = socket.data
@@ -732,6 +766,12 @@ export function startTap({
           )
           return
         }
+        // Past the health check, which is answered however many there are.
+        if (most && connections > most.connections) {
+          client.state = "closed"
+          socket.end(full)
+          return
+        }
         const route = routeOf(head)
         if (!route || route.port < 1 || route.port > 65535) {
           client.state = "closed"
@@ -750,7 +790,7 @@ export function startTap({
           const far = await open(socket, route.host, route.port, decrypt)
           // Gone while it was opening: nothing would ever end the far side.
           if ((client.state as Client["state"]) === "closed") return void far.terminate()
-          client.peer = new Side(far as Socket<unknown>, stallMs)
+          client.peer = new Side(far as Socket<unknown>, cut)
           client.peer.source = socket as Socket<unknown>
           client.self!.source = far as Socket<unknown>
           socket.resume()
@@ -768,12 +808,15 @@ export function startTap({
           socket.end(
             error instanceof LocalRefused
               ? "HTTP/1.1 403 Forbidden\r\n\r\nthrone's tap passes nothing on to this machine itself\r\n"
-              : "HTTP/1.1 502 Bad Gateway\r\n\r\n",
+              : error instanceof Full
+                ? full
+                : "HTTP/1.1 502 Bad Gateway\r\n\r\n",
           )
         }
       },
       drain: (socket) => socket.data.self?.drain(),
       close: (socket) => {
+        connections--
         socket.data.state = "closed"
         socket.data.self?.gone()
         socket.data.peer?.abandon()

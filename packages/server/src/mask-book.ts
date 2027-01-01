@@ -107,8 +107,54 @@ export const unknownMasks =
 export const unpackedLimit = 128 * 1024 * 1024
 
 /**
+ * Whether zstd's frames fill `bytes` exactly, each to its last block (RFC 8878): the decoder says
+ * nothing of a frame cut short, and answers what it had of it.
+ */
+function zstdWhole(bytes: Uint8Array): boolean {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let at = 0
+  while (at + 8 <= bytes.length) {
+    const magic = view.getUint32(at, true)
+    // A frame to be skipped: its length, then that much.
+    if (magic >>> 4 === 0x184d2a5) {
+      at += 8 + view.getUint32(at + 4, true)
+      continue
+    }
+    if (magic !== 0xfd2fb528) return false
+    const flags = bytes[at + 4]!
+    const single = (flags >> 5) & 1
+    const dictionary = [0, 1, 2, 4][flags & 3]!
+    const size = [single, 2, 4, 8][flags >> 6]!
+    at += 5 + (1 - single) + dictionary + size
+    // Blocks, until the one marked last.
+    for (let last = 0; !last;) {
+      if (at + 3 > bytes.length) return false
+      const head = bytes[at]! | (bytes[at + 1]! << 8) | (bytes[at + 2]! << 16)
+      last = head & 1
+      // A run of one byte is that byte alone.
+      at += 3 + (((head >> 1) & 3) === 1 ? 1 : head >> 3)
+    }
+    if ((flags >> 2) & 1) at += 4
+  }
+  return at === bytes.length && at > 0
+}
+
+/** What `unpack` makes of all of `bytes`, or undefined when some of them were left over. */
+function whole(
+  unpack: (bytes: Uint8Array, options: { maxOutputLength: number; info: true }) => unknown,
+  bytes: Uint8Array,
+  limit: number,
+): Uint8Array | undefined {
+  const { buffer, engine } = unpack(bytes, { maxOutputLength: limit, info: true }) as {
+    buffer: Uint8Array
+    engine: { bytesWritten: number }
+  }
+  return engine.bytesWritten === bytes.length ? buffer : undefined
+}
+
+/**
  * A request's body as text whatever it was packed with; undefined when it is packed some other way,
- * or is more than the limit unpacked.
+ * does not unpack to its last byte, or is more than the limit unpacked.
  */
 export function unpacked(
   body: ArrayBuffer,
@@ -116,7 +162,6 @@ export function unpacked(
   limit: number = unpackedLimit,
 ): Uint8Array | undefined {
   const bytes = new Uint8Array(body)
-  const most = { maxOutputLength: limit }
   try {
     switch ((encoding ?? "identity").trim().toLowerCase()) {
       case "":
@@ -124,13 +169,13 @@ export function unpacked(
         return bytes.length > limit ? undefined : bytes
       case "gzip":
       case "x-gzip":
-        return gunzipSync(bytes, most)
+        return whole(gunzipSync, bytes, limit)
       case "zstd":
-        return zstdDecompressSync(bytes, most)
+        return zstdWhole(bytes) ? whole(zstdDecompressSync, bytes, limit) : undefined
       case "br":
-        return brotliDecompressSync(bytes, most)
+        return whole(brotliDecompressSync, bytes, limit)
       case "deflate":
-        return inflateSync(bytes, most)
+        return whole(inflateSync, bytes, limit)
       default:
         return undefined
     }

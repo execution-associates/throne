@@ -2644,9 +2644,14 @@ bots alike, goes out through, as on any install. Since those sessions are anothe
 than it is, it differs here (`tap-split.ts`):
 
 - systemd holds 8380 and passes it on to `state/tap.sock`;
-- what any one connection can make it hold is bounded, its unit's memory too (40% of the
-  machine's), and it is started again however often it fails;
-- an address that does not answer in 3 s is given up for the next;
+- what it holds is bounded (`tap-split.ts` `splitLimits`): connects under way, those given
+  up on until they end, connections that ask for something, and request bodies together.
+  Past one the new one gets a 503; the health check is answered all the same. Its unit's
+  memory is bounded too (40% of the machine's), and it is started again however often it
+  fails;
+- an address that does not answer in 3 s is given up for the next, the last one excepted;
+- a transfer whose one side takes nothing for 5 minutes while the other is not read is cut
+  off. An ordinary install waits instead;
 - it tunnels and passes on nothing to this machine itself, by any name or address, so it
   is no way to the owner API; its unit refuses it loopback in the kernel too, but for name
   lookups, and its own TLS servers listen on sockets in its folder;
