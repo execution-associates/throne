@@ -480,3 +480,9 @@
   background-color: var(--plate);
   box-shadow: var(--input-depth);
 }
+
+/* A chat's glyph, a size under the rows' other icons. */
+.claude-mark svg {
+  width: 14px;
+  height: 14px;
+}

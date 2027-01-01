@@ -41,7 +41,7 @@ export const chatMark = <M>(
   chat: Pick<Chat, "icon" | "color" | "archived" | "kind" | "name">,
 ) =>
   h.span
-    .class("claude-mark grid place-items-center [&_svg]:size-3.5")
+    .class("claude-mark grid place-items-center")
     .attr("data-tint", chat.archived || isClaude(chat) ? undefined : chat.color || undefined)
     .attr("aria-hidden", "true")
     .children(
