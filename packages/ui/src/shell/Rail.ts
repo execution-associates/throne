@@ -1181,7 +1181,23 @@ const ClaudeGroup = (
     h,
     model,
     name,
-    SectionHead(h, model, id, name, live.length),
+    SectionHead(
+      h,
+      model,
+      id,
+      name,
+      live.length,
+      h.a
+        .class(
+          "claude-open grid size-control flex-none place-items-center rounded-control text-muted no-underline hover:text-strong",
+        )
+        .attr("href", `https://claude.ai/${id === "duet" ? "duet" : "code/projects/browse"}`)
+        .attr("target", "_blank")
+        .attr("rel", "noreferrer")
+        .attr("title", `Open ${name} in claude.ai`)
+        .attr("aria-label", `Open ${name} in claude.ai`)
+        .children(Icon(h, "external", { small: true })),
+    ),
     h.div.class("flex flex-col gap-1").children(
       open &&
         ChatRows(
