@@ -414,13 +414,13 @@ export default Script.make("ebb", { run: () => Effect.succeed(null) })`,
     )
     // Claude Code was signed in at the machine's own shell: being on the link takes none of the
     // owner's Duet channels and projects away, at the machine or in the app.
-    const names = (answer: { chats: Array<{ name: string }> }) =>
+    const chatNames = (answer: { chats: Array<{ name: string }> }) =>
       answer.chats.map((one) => one.name)
     const theirs = ["ticket-500", "Ticket 500"]
-    assert.deepEqual(names(await s.api("claude-chats")), theirs)
+    assert.deepEqual(chatNames(await s.api("claude-chats")), theirs)
     const chats = await again.request("GET", "/api/claude-chats")
     assert.equal(chats.status, 200, chats.text)
-    assert.deepEqual(names(chats.json()), theirs)
+    assert.deepEqual(chatNames(chats.json()), theirs)
     // A terminal of the new session, for the removal below to close.
     back = again.open(`/ws/term?t=${shellAt}&cols=100&rows=30`)
     await s.until(async () => back.heard().includes("tide-42"), "the shell after the restart")

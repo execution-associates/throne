@@ -70,9 +70,9 @@ export async function run(s: System) {
     )
     const news = app.open("/api/chat/stream")
     assert.equal((await app.request("GET", "/api/chat/me")).status, 200)
-    // The owner's claude.ai chats are no guest's.
-    assert.equal((await app.request("GET", "/api/claude-chats")).status, 403)
-    assert.equal((await app.request("GET", "/api/claude-sessions")).status, 403)
+    // The owner's claude.ai chats are no guest's, nor what they are called.
+    for (const path of ["claude-chats", "claude-sessions", "coordinators", "duet/session"])
+      assert.equal((await app.request("GET", `/api/${path}`)).status, 403, path)
 
     // A device of the owner's added at the machine, and one of hers over the link.
     for (const whose of ["owner", "hers"]) {

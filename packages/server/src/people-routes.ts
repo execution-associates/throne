@@ -30,14 +30,14 @@ export const actionsHere = table({
   end_setup_step export_docs find_path finish_machine_setup fix_bot_access fix_bot_people
   forget_archived get_access get_agent get_agent_defaults get_alert_settings get_allowed_tools
   get_bot get_calendar get_changes get_claude_api get_claude_updates get_credits
-  get_decision_models get_duet_session get_fallbacks get_fleet get_gateway_access
+  get_decision_models get_fallbacks get_fleet get_gateway_access
   get_gateway_prompt get_gateway_server get_gateway_settings get_job get_log_settings
   get_machine_setup get_mcp_event_servers get_mod_mirror get_models get_naming get_next_meeting
   get_pipeline get_project_roots get_remote_control get_replies get_run get_server_settings
   get_settings get_theme get_theme_brief get_theme_schema get_usage hold_bot hold_pipeline
   import_secrets interrupt_terminal invite_bot_person link_vault list_agents list_alert_channels
   list_archived list_bot_alerts list_bot_connections list_bot_env list_bot_jobs
-  list_bot_mcp_servers list_bot_people list_bot_skills list_bots list_branches list_coordinators
+  list_bot_mcp_servers list_bot_people list_bot_skills list_bots list_branches
   list_doc_history list_docs list_files list_gateway_grants list_gateway_servers
   list_gateway_skills list_gateway_tools list_harnesses list_hosts list_job_alerts
   list_job_revisions list_jobs list_link_vaults list_machines list_mcp_event_subscriptions
@@ -74,7 +74,9 @@ export const actionsHere = table({
   pin_agent pin_bot reorder_pins get_push set_push_kinds add_push_device add_push_iphone remove_push_device test_push_device
   send_bot read_bot_chat answer_bot get_quiet_hours set_quiet_hours
 `),
-  later: words(`list_claude_sessions read_claude_session send_to_claude_session`),
+  later: words(
+    `get_duet_session list_claude_sessions list_coordinators read_claude_session send_to_claude_session`,
+  ),
 })
 
 /**
