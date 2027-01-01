@@ -97,6 +97,12 @@ export const AppRoute = Route.union({
   JobAt: Route.make("/jobs/:name/:tab", { params: { name: Schema.String, tab: JobTab } }),
   /** What passed through throne. */
   Log: Route.make("/log"),
+  /** Duet channels and Claude projects, as chats. */
+  Claude: Route.make("/chats"),
+  ClaudeChat: Route.make("/chats/:chat", { params: { chat: Schema.String } }),
+  ClaudeThread: Route.make("/chats/:chat/:thread", {
+    params: { chat: Schema.String, thread: Schema.String },
+  }),
   /** The old Pushes tab, kept so its links still parse: it opens Webhooks. */
   Pushes: Route.make("/log/pushes"),
   Run: Route.make("/runs/:id", { params: { id: Schema.String } }),
@@ -139,6 +145,13 @@ export type AppRoute = typeof AppRoute.Type
 export const nowRoute: AppRoute = AppRoute.Now()
 export const docsRoute: AppRoute = AppRoute.Docs()
 export const logRoute: AppRoute = AppRoute.Log()
+/** Claude's chats; one of them; a thread of it. */
+export const claudeRoute = (chat?: string, thread?: string): AppRoute =>
+  chat === undefined
+    ? AppRoute.Claude()
+    : thread === undefined
+      ? AppRoute.ClaudeChat({ params: { chat } })
+      : AppRoute.ClaudeThread({ params: { chat, thread } })
 
 export const docRoute = (id: string): AppRoute => AppRoute.Doc({ params: { id } })
 export const libraryPageRoute = (owner: string, id: string): AppRoute =>
@@ -293,6 +306,7 @@ export type Place =
   | { readonly kind: "jobNew"; readonly starter: JobStarter }
   | { readonly kind: "run"; readonly id: string }
   | { readonly kind: "log" }
+  | { readonly kind: "claude"; readonly chat: string; readonly thread: string }
   | { readonly kind: "agents" }
   | { readonly kind: "agent"; readonly id: string; readonly tab: AgentTab }
   | { readonly kind: "parked"; readonly id: number }
@@ -345,6 +359,12 @@ export const placeOf = (route: AppRoute): Place => {
       return { kind: "job", name: route.params.name, tab: route.params.tab }
     case "Run":
       return { kind: "run", id: route.params.id }
+    case "Claude":
+      return { kind: "claude", chat: "", thread: "" }
+    case "ClaudeChat":
+      return { kind: "claude", chat: route.params.chat, thread: "" }
+    case "ClaudeThread":
+      return { kind: "claude", chat: route.params.chat, thread: route.params.thread }
     case "Log":
       return { kind: "log" }
     case "Pushes":

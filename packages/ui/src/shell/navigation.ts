@@ -22,6 +22,7 @@ const position = {
   jobNew: 8,
   run: 9,
   log: 10,
+  claude: 10,
   connections: 11,
   settings: 12,
   setup: 0,
@@ -96,7 +97,11 @@ export const pageMotion = (route: AppRoute) => {
   return PageMotion({
     // A row of Settings opens where it is: only another section is somewhere else.
     destination:
-      place.kind === "settings" ? `/settings/${place.section ?? ""}` : AppRoute.print(route),
+      place.kind === "settings"
+        ? `/settings/${place.section ?? ""}`
+        : place.kind === "claude"
+          ? `/chats/${place.chat}`
+          : AppRoute.print(route),
     position: position[place.kind],
   })
 }

@@ -156,6 +156,7 @@ export async function run(s: System) {
     assert.ok(to("session_project")[0]!.text.includes("Tickets plover"))
     assert.ok(to("session_duet")[0]!.text.includes("Doors plover"))
     assert.equal(claude.refused, 1)
+    await chats(s, claude.posted)
     const said = await s.tool<{ session: string; project: string }>("send_to_claude_project", {
       project: "chan_ticket",
       message: "a godwit",
@@ -589,6 +590,119 @@ export default Script.make("other till", {
   assert.equal((await post(s.base, deploys.secret, {}, "3")).status, 404)
 }
 
+/** The person's chats, as the Claude page asks for them; an agent is refused. */
+async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
+  const at = `${s.base}/api/claude-chats`
+  const read = async <T>(path: string) => (await (await fetch(`${at}${path}`)).json()) as T
+  const say = (path: string, text: string, headers: Record<string, string> = {}) =>
+    fetch(`${at}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: s.base, ...headers },
+      body: JSON.stringify({ text }),
+    })
+  type Page = { messages: Array<{ text: string; note: string; mine: boolean; replies: number }> }
+  const listed = await read<{ chats: Array<{ id: string; name: string; kind: string }> }>("")
+  assert.deepEqual(
+    listed.chats.map((one) => [one.kind, one.name, one.id]),
+    [
+      ["duet", "ticket-500", "chan_doors"],
+      ["project", "Ticket 500", "chan_ticket"],
+    ],
+  )
+  assert.deepEqual(
+    (await read<Page>("/chan_doors")).messages.map((one) => [
+      one.mine,
+      one.text || one.note,
+      one.replies,
+    ]),
+    [
+      [true, "Open the doors", 1],
+      [false, "Sent to", 0],
+    ],
+  )
+  // A permission it is stopped on is shown, and there is no answering it from here.
+  type Asked = { busy: string; asks: Array<{ request: string; session: string }> }
+  const asked = await read<Asked>("/chan_doors")
+  // All it would send is on the card, what Claude's own rows leave out included.
+  assert.deepEqual(
+    (asked.asks[0] as unknown as { rows: Array<{ value: string }> }).rows.map((one) => one.value),
+    ["Hi", "Sam", "Eve", "send"],
+  )
+  // The page takes the card only whole: ids and the tool are marked to fold.
+  assert.deepEqual(
+    (asked.asks[0] as unknown as { rows: Array<{ detail: boolean }> }).rows.map(
+      (one) => one.detail,
+    ),
+    [false, true, false, true],
+  )
+  assert.equal(asked.busy, "waiting")
+  assert.equal((await read<Page>("/chan_doors/cmsg_1")).messages[0]!.text, "They are open.")
+  type Beside = {
+    items: Array<{ title: string; line: string; group: string; thread: string }>
+  }
+  const beside = async (chat: string) =>
+    (await read<Beside>(`/${chat}/beside`)).items.map((one) => [
+      one.title,
+      one.line,
+      one.group,
+      one.thread,
+    ])
+  assert.deepEqual(await beside("chan_doors"), [["Oil the hinges", "", "later", "cmsg_1"]])
+  assert.deepEqual(await beside("chan_ticket"), [["Seats", "Which seat?", "waiting", "cmsg_9"]])
+  assert.equal((await say("/chan_doors", "Thanks")).status, 200)
+  assert.equal((await say("/chan_doors/cmsg_1", "Good")).status, 200)
+  assert.deepEqual(
+    posted.map((one) => [one.body, one.reply_to_message_id]),
+    [
+      ["Thanks", undefined],
+      ["Good", "cmsg_1"],
+    ],
+  )
+  // A channel into a group of its own, which is claude.ai's, and the group undone again.
+  const groups = async () =>
+    (await read<{ groups: Array<{ id: string; name: string; channels: string[] }> }>("")).groups
+  const change = (path: string, body: unknown) =>
+    fetch(`${at}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: s.base },
+      body: JSON.stringify(body),
+    })
+  assert.equal((await change("/chan_doors/group", { group: "Commercial" })).status, 200)
+  const [made] = await groups()
+  assert.deepEqual([made?.name, made?.channels], ["Commercial", ["chan_doors"]])
+  // The group itself pins to the sidebar, as a chat does.
+  assert.equal((await change(`/group_${made!.id}/pin`, { pinned: true })).status, 200)
+  assert.ok(
+    (await s.tool<{ pins: string[] }>("list_pins", {})).pins.includes(`chat:group_${made!.id}`),
+  )
+  assert.equal((await change("/groups", { id: made!.id, name: "" })).status, 200)
+  assert.deepEqual(await groups(), [])
+  // Neither an agent's terminal nor a tool speaks as the person.
+  for (const header of ["x-throne-terminal", "authorization"])
+    assert.equal((await say("/chan_doors", "me too", { [header]: "t1" })).status, 403)
+  // A local program that is no page of theirs.
+  const bare = await fetch(`${at}/chan_doors`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text: "me too" }),
+  })
+  assert.equal(bare.status, 403)
+  // Pinned to the sidebar with the rest, and turned off in Settings altogether.
+  const pin = await fetch(`${at}/chan_doors/pin`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: s.base },
+    body: JSON.stringify({ pinned: true }),
+  })
+  assert.equal(pin.status, 200)
+  assert.ok((await s.tool<{ pins: string[] }>("list_pins", {})).pins.includes("chat:chan_doors"))
+  await s.tool("set_server_settings", { settings: { THRONE_CLAUDE_CHATS: "0" } })
+  assert.deepEqual(await read<unknown>(""), { chats: [], groups: [] })
+  assert.equal((await fetch(`${at}/chan_doors`)).status, 403)
+  await s.tool("set_server_settings", { settings: { THRONE_CLAUDE_CHATS: "1" } })
+  await assert.rejects(s.tool("post_claude_chat", { chat: "chan_doors", text: "me too" }))
+  assert.equal(posted.length, 2)
+}
+
 /** Claude's sessions API, stood in for: a project and a Duet channel whose names differ by capitals. */
 /** A route to a job: a chat's burst is one run with every item whole, and a job turned off is waited for. */
 async function toJob(s: System) {
@@ -684,7 +798,17 @@ export async function claudeStandIn(s: System) {
   const got: Array<{ session: string; text: string }> = []
   /** Each session's events by id, which it keeps once, as Claude's do. */
   const events = new Map<string, Set<string>>()
-  const state = { got, refused: 0, lost: 0, untrusted: false, stop: () => server.stop(true) }
+  const grouped: Array<{ id: string; name: string; channel_ids: string[] }> = []
+  /** What was posted in a chat, as the person. */
+  const posted: Array<Record<string, string>> = []
+  const state = {
+    got,
+    posted,
+    refused: 0,
+    lost: 0,
+    untrusted: false,
+    stop: () => server.stop(true),
+  }
   const project = {
     id: "chan_ticket",
     name: "Ticket 500",
@@ -738,6 +862,106 @@ export async function claudeStandIn(s: System) {
           },
           { status: 403 },
         )
+      // The Duet channel as a chat: its coordinator's session says which it is.
+      if (pathname === "/v1/code/channels/chan_doors")
+        return Response.json({ channel: { id: "chan_doors", has_unread: true } })
+      // Reading an unread one marks it read.
+      if (pathname === "/v1/code/channels/chan_doors/mark_read") return Response.json({})
+      if (pathname === "/v1/code/aibo/channels/chan_doors/tasks")
+        return Response.json({
+          tasks: [
+            {
+              id: "u1",
+              data: {
+                title: "Oil the hinges",
+                done: false,
+                blocked: { waitingOn: "Sam" },
+                threadRootId: "cmsg_1",
+                steps: [{ content: "Buy oil", state: "completed" }],
+              },
+            },
+          ],
+        })
+      if (pathname === "/v1/code/channels/chan_ticket/threads")
+        return Response.json({
+          sections: [
+            {
+              status: "needs_input",
+              data: [
+                {
+                  id: "cmsg_9",
+                  thread_preview: "Which seat?",
+                  bound_sessions: [{ title: "Seats" }],
+                },
+              ],
+            },
+          ],
+        })
+      if (pathname === "/v1/code/sessions/cse_duet")
+        return Response.json({
+          session: {
+            created_for_hearth_channel_id: "chan_doors",
+            worker_status: "requires_action",
+            external_metadata: {
+              pending_actions: [
+                {
+                  request_id: "r1",
+                  tool_name: "send",
+                  tool_use_id: "u1",
+                  input: { to: "Sam", body: "Hi", bcc: "Eve" },
+                  server_display: {
+                    title: "Send it?",
+                    rows: [
+                      { id: "body", label: "Message" },
+                      { id: "to", label: "To", style: "routes" },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        })
+      if (pathname === "/v1/code/channel-groups") {
+        if (request.method === "GET") return Response.json({ data: grouped })
+        const { changes } = (await request.json()) as { changes: Array<Record<string, string>> }
+        for (const one of changes) {
+          if (one.type === "create") grouped.push({ id: one.id!, name: one.name!, channel_ids: [] })
+          if (one.type === "add_channel")
+            grouped.find((group) => group.id === one.group_id)!.channel_ids.push(one.channel_id!)
+          if (one.type === "delete")
+            grouped.splice(
+              grouped.findIndex((group) => group.id === one.id),
+              1,
+            )
+        }
+        return Response.json({ data: grouped })
+      }
+      if (pathname === "/v1/code/channels/chan_doors/timeline")
+        return Response.json({
+          data: [
+            {
+              id: "cmsg_2",
+              created_at: "2026-12-24T00:00:02Z",
+              body: JSON.stringify({ kind: "message_routed", thread_root_id: "cmsg_1" }),
+            },
+            {
+              id: "cmsg_1",
+              created_at: "2026-12-24T00:00:01Z",
+              author_account_id: "user_me",
+              body: "Open the doors",
+              reply_count: "1",
+              attachments: [{ filename: "door.png" }],
+            },
+          ],
+        })
+      if (pathname === "/v1/code/channels/chan_doors/threads/cmsg_1")
+        return Response.json({
+          data: [{ id: "cmsg_3", created_at: "2026-12-24T00:00:03Z", body: "They are open." }],
+        })
+      if (pathname === "/v1/code/channels/chan_doors/messages") {
+        posted.push((await request.json()) as Record<string, string>)
+        return Response.json({ message_id: "cmsg_4" })
+      }
       if (pathname === "/v1/code/channels") return Response.json({ data: [project] })
       if (pathname === "/v1/code/channels/chan_ticket") return Response.json({ channel: project })
       if (pathname === "/v1/sessions")
@@ -748,7 +972,14 @@ export async function claudeStandIn(s: System) {
           ],
         })
       if (pathname === "/v1/code/sessions")
-        return Response.json({ data: searchParams.get("statuses") === "active" ? [own] : [] })
+        return Response.json({
+          data:
+            searchParams.get("statuses") === "active"
+              ? [own]
+              : searchParams.get("tags") === "hearth-overview"
+                ? [{ id: "cse_duet", worker_status: "requires_action" }]
+                : [],
+        })
       if (pathname === "/v1/code/sessions/cse_own") return Response.json({ response_shape: own })
       if (pathname === "/v1/code/sessions/cse_own/events")
         return Response.json({ data: said.toReversed() })

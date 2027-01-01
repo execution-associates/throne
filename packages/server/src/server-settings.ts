@@ -156,6 +156,15 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
       /^(mailto:\S+@\S+|https:\/\/\S+)$/.test(value.trim()) ? null : "a mailto: or https: address",
   },
   {
+    name: "THRONE_CLAUDE_CHATS",
+    section: "agents",
+    label: "Claude chats in the sidebar",
+    hint: "Your Duet channels and Claude projects, read and written here. It needs Claude signed in on this machine, and is on unless you turn it off.",
+    kind: "switch",
+    localOnly: false,
+    live: true,
+  },
+  {
     name: "THRONE_ASK_PUSH",
     section: "notifications",
     label: "Type answers into terminals",

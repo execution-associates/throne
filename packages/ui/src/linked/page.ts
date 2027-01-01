@@ -9,6 +9,7 @@ import "./linked.css"
 import { linksToBrowser } from "../desktop.ts"
 import { followMedia } from "../embed/media.ts"
 import { atmosphere } from "../spindrift/atmosphere.ts"
+import { keepInStep } from "../ui/inStep.ts"
 import { followKeyboard } from "../ui/keyboard.ts"
 import { longPressMenus } from "../ui/longPress.ts"
 import { focusUnderOutsidePress } from "../ui/pressThrough.ts"
@@ -30,6 +31,7 @@ const keptKey = "throne-machines"
 const once = () => {
   focusUnderOutsidePress()
   followKeyboard()
+  keepInStep()
   longPressMenus()
   linksToBrowser()
 }

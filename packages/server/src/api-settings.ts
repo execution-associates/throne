@@ -145,6 +145,8 @@ export interface UiState {
   /** Folded sidebar sections and groups, by their key: only the folded are kept. */
   readonly folded: Readonly<Record<string, boolean>>
   readonly agentOrder?: "priority" | "grouped"
+  /** The sidebar's sections, in the person's order. */
+  readonly sectionOrder?: ReadonlyArray<string>
   /** The sidebar folded to its strip of icons. Absent while it is open. */
   readonly railFolded?: boolean
   /**
@@ -380,6 +382,7 @@ const ownUi = [
   "draft",
   "folded",
   "agentOrder",
+  "sectionOrder",
   "railFolded",
   "agentView",
   "newAgentView",
@@ -410,6 +413,7 @@ const readUiStateAt = async (store: Db, key: string): Promise<UiState> => {
       ...(parsed.agentOrder === "priority" || parsed.agentOrder === "grouped"
         ? { agentOrder: parsed.agentOrder }
         : {}),
+      ...(Array.isArray(parsed.sectionOrder) ? { sectionOrder: parsed.sectionOrder } : {}),
       ...(parsed.railFolded === true ? { railFolded: true } : {}),
       ...(typeof parsed.agentView === "object" && parsed.agentView !== null
         ? {
@@ -917,6 +921,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
       input: S.Struct({
         folded: optional(S.Record(S.String, S.Boolean)),
         agentOrder: optional(S.Literals(["priority", "grouped"])),
+        sectionOrder: optional(S.Array(S.String)),
         railFolded: optional(S.Boolean),
         agentView: optional(S.Record(S.String, S.NullOr(S.Literals(["chat", "terminal"])))),
         newAgentView: optional(S.Literals(["chat", "terminal"])),
@@ -945,6 +950,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
       run: ({
         folded,
         agentOrder,
+        sectionOrder,
         railFolded,
         agentView,
         newAgentView,
@@ -988,6 +994,9 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
               Object.entries({ ...now.folded, ...folded }).filter(([, on]) => on),
             ),
             ...((agentOrder ?? now.agentOrder) ? { agentOrder: agentOrder ?? now.agentOrder } : {}),
+            ...((sectionOrder ?? now.sectionOrder)
+              ? { sectionOrder: (sectionOrder ?? now.sectionOrder)!.slice(0, 16) }
+              : {}),
             ...((railFolded ?? now.railFolded) ? { railFolded: true } : {}),
             ...(kept.length > 0 ? { agentView: Object.fromEntries(kept) } : {}),
             ...((newAgentView ?? now.newAgentView)

@@ -229,7 +229,10 @@ export function claudeSessions(deps: SessionsDeps) {
     return reason === "session_inactive"
   }
 
-  return { call, apiError, post, inactive, received }
+  /** Whether Claude Code is signed in here. */
+  const signedIn = async () => (await login()) !== undefined
+
+  return { call, apiError, post, inactive, received, signedIn }
 }
 
 // ---- who is sending ------------------------------------------------------------

@@ -397,6 +397,9 @@ export const linkRoutes: ReadonlyArray<Special> = [
   ...on("agent-asks/:id/answer", "POST"),
   ...on("agent-asks/:id/drop", "POST"),
   ...on("agent-asks/:id/reopen", "POST"),
+  // Duet channels and Claude projects, as the person.
+  ...on("claude-chats", "GET"),
+  ...on("claude-chats/*", "GET", "POST"),
   // Chats with bots, as the person.
   ...on("chat/stream", "GET"),
   ...on("chat/attachments", "POST"),

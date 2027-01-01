@@ -67,6 +67,8 @@ import {
 } from "./agent-asks-http.ts"
 import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
 import { ReplyInbox } from "./replies.ts"
+import { claudeChatRoute, claudeChats } from "./claude-chats.ts"
+import { Pins } from "./pins.ts"
 import { duetActions } from "./duet.ts"
 import { voiceActions } from "./voice.ts"
 import { throneActions, trustFolder, trustMessage, type ApiDeps, type OmpCatalogs } from "./api.ts"
@@ -1609,6 +1611,7 @@ if (runsLoops)
 const sessions = claudeSessions({ base: process.env.THRONE_CLAUDE_SESSIONS_URL })
 const toDuet = duet(sessions)
 const toProjects = claudeProjects(sessions)
+const toChats = claudeChats({ sessions, duet: toDuet, projects: toProjects })
 // Settled asks of claude.ai sessions, told to them (ask-cloud-delivery.ts).
 if (askPush) {
   const cloud = new AskCloudDelivery({
@@ -3062,6 +3065,28 @@ function routesFor(role: Role) {
         ? serveAvatar(request, inFolder(folderOf(bot)))
         : new Response("no such bot", { status: 404 })
     }),
+    // The person's own. A post is in their name: from their page here (which names where it comes
+    // from), signed in by name behind Access (never a service token), or over the link.
+    ...(["/api/claude-chats", "/api/claude-chats/*"] as const).map((path) =>
+      route(path, ({ request, url, who, link, bridge, hand, proved }) => {
+        const theirs =
+          who?.owner === true &&
+          !bridge &&
+          !request.headers.has("authorization") &&
+          !request.headers.has("x-throne-terminal") &&
+          (link ||
+            ((local || proved === true) &&
+              // With somebody else let in, reading wants their proof too, as posting does.
+              (request.method === "GET" || hand === true) &&
+              mayChangeAccess()))
+        return theirs
+          ? claudeChatRoute(toChats, request, url, async (key, pinned) => {
+              await new Pins(store).set(key, pinned)
+              fleet.refresh()
+            })
+          : json({ error: "Claude chats are the machine owner's own." }, 403)
+      }),
+    ),
     route("/api/draft", api),
     route("/api/draft/*", ({ request, url }) =>
       drafts.serve(request, url.pathname, local, (address) =>

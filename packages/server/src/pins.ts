@@ -53,7 +53,7 @@ export class Pins {
   }
 
   /**
-   * Pins one at the end, or unpins it; a pin already there keeps its place.
+   * Pins one at the top, or unpins it; a pin already there keeps its place.
    * `gone` says which pins are of things that no longer exist, so they drop:
    * for a terminal, only one on a machine throne can see now, since a machine
    * that is out of reach for a moment still has its terminals.
@@ -69,7 +69,7 @@ export class Pins {
         pinned
           ? before.includes(key)
             ? before
-            : [...before, key]
+            : [key, ...before]
           : before.filter((one) => one !== key),
       )
     })
@@ -148,7 +148,7 @@ export const pinActions = (deps: {
     action({
       name: "pin_agent",
       description:
-        "Pin an agent or terminal to the sidebar (pinned: true), at the end of what is pinned, or unpin it (false). A pin goes when its terminal does, and moves with an agent resumed or restarted.",
+        "Pin an agent or terminal to the sidebar (pinned: true), at the top of what is pinned, or unpin it (false). A pin goes when its terminal does, and moves with an agent resumed or restarted.",
       method: "POST",
       path: "pins",
       input: S.Struct({
@@ -156,7 +156,7 @@ export const pinActions = (deps: {
         pinned: S.Boolean,
       }),
       run: async ({ terminal: address, pinned }) => {
-        if (botOfPin(address) !== undefined || isLibraryPin(address))
+        if (botOfPin(address) !== undefined || isLibraryPin(address) || address.startsWith("chat:"))
           throw new ActionError("no such terminal", 404)
         if (pinned && !deps.live(address)) throw new ActionError("no such terminal", 404)
         return { pins: await deps.pins.set(address, pinned, goneOf(await deps.library())) }
@@ -165,7 +165,7 @@ export const pinActions = (deps: {
     action({
       name: "pin_bot",
       description:
-        "Pin a bot to the sidebar (pinned: true), at the end of what is pinned, or unpin it (false). Its pin is bot:<name>, and goes when the bot is deleted.",
+        "Pin a bot to the sidebar (pinned: true), at the top of what is pinned, or unpin it (false). Its pin is bot:<name>, and goes when the bot is deleted.",
       method: "POST",
       path: "pins/bot",
       input: S.Struct({ name: S.String, pinned: S.Boolean }),

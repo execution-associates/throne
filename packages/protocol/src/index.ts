@@ -546,6 +546,13 @@ export const Changes = Schema.Struct({
   /** Tracked changes against the last commit, as a unified diff. */
   diff: Schema.String,
   truncated: Schema.Boolean,
+  /**
+   * Where HEAD stands against its upstream, else the remote's default branch,
+   * as last fetched. Absent when there is neither.
+   */
+  upstream: Schema.optional(
+    Schema.Struct({ name: Schema.String, behind: Schema.Number, ahead: Schema.Number }),
+  ),
 })
 export type Changes = typeof Changes.Type
 

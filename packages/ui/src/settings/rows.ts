@@ -96,6 +96,7 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     "Naming model",
     "Read prompts",
   ]),
+  row("agents", "claude-chats", "Claude chats", ["Duet channels and projects in the sidebar"]),
   row("agents", "profiles", "Profiles", ["Auth token", "Main model", "More variables"]),
   row("agents", "subagents", "Subagents", ["Effort"]),
   row("agents", "updates", "Claude Code updates", ["Time of day", "Timezone"]),

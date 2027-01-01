@@ -518,14 +518,18 @@ export class DocStore {
   async setPinned(id: string, pinned: boolean) {
     this.requireWriter()
     return this.serial(id, async () => {
+      const was = await this.db.get<{ pinned_at: number | null }>(
+        "SELECT pinned_at FROM docs WHERE id=? AND deleted=0",
+        id,
+      )
       const row = await this.db.get<MetaRow>(
         `UPDATE docs SET pinned_at=${pinned ? "COALESCE(pinned_at,?)" : "NULL"} WHERE id=? AND deleted=0 RETURNING ${columns}`,
         ...(pinned ? [Date.now()] : []),
         id,
       )
       if (!row) throw new DocError("no such doc", 404)
-      // Its place in the sidebar goes with the pin: pinned again, it comes last.
-      if (!pinned) await new Pins(this.db).set(docPin(id), false)
+      // Newly pinned, it goes to the top of the sidebar's pins; its place goes with the pin.
+      if (!pinned || was?.pinned_at == null) await new Pins(this.db).set(docPin(id), pinned)
       const { pinnedAt } = metaOf(row)
       const live = this.live.get(id)
       if (live) live.meta = { ...live.meta, pinnedAt }

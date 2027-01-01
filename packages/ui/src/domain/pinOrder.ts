@@ -51,3 +51,34 @@ export const dropOf = (
     ? { order, at: others[slot] as string, side: "before" }
     : { order, at: others[others.length - 1] as string, side: "after" }
 }
+
+/** The sidebar's sections that the person can put in their own order, by key. */
+export const sectionKeys = ["duet", "projects", "agents", "bots", "terminals"] as const
+export type SectionKey = (typeof sectionKeys)[number]
+
+/** All of them in the person's order: what they kept first, then any it does not name. */
+export const sectionOrderOf = (kept: ReadonlyArray<string>): ReadonlyArray<SectionKey> => [
+  ...new Set([
+    ...kept
+      // An order kept when Duet and Projects were one section.
+      .flatMap((one) => (one === "claude" ? ["duet", "projects"] : [one]))
+      .filter((one): one is SectionKey => (sectionKeys as ReadonlyArray<string>).includes(one)),
+    ...sectionKeys,
+  ]),
+]
+
+/** A section's key among what is dragged, which pinned rows share. */
+export const sectionDragKey = (key: SectionKey): string => `section:${key}`
+
+/**
+ * `all` with those of it that are on screen in the order `shown` gives them: what is not on
+ * screen keeps its place, and what `all` does not name yet comes in at the end of it.
+ */
+export const mergeOrder = (
+  all: ReadonlyArray<string>,
+  shown: ReadonlyArray<string>,
+): ReadonlyArray<string> => {
+  const whole = [...all, ...shown.filter((one) => !all.includes(one))]
+  const next = [...shown]
+  return whole.map((one) => (shown.includes(one) ? next.shift()! : one))
+}
