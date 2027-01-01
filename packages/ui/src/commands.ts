@@ -853,6 +853,8 @@ export const StartAgent = Command.make(
     Effect.promise(async () => {
       // A title sent is a name: the server then never names it from its prompt.
       const { title, ...rest } = args
+      // It starts on the machine that was in front as it was pressed.
+      const by = steady()
       const read = await client.startAgent(
         {
           ...rest,
@@ -881,6 +883,7 @@ export const StartAgent = Command.make(
           ...(attachments.length === 0 ? {} : { attachments }),
         },
         await fromHere(),
+        by,
       )
       return read.ok
         ? AppMessage.Started({ address: read.value.address, title: args.title, open: false })
@@ -914,8 +917,9 @@ export const StartTerminal = Command.make(
   },
   (args) =>
     Effect.promise(async () => {
+      const by = steady()
       await askedHere()
-      const read = await client.startTerminal(args, await fromHere())
+      const read = await client.startTerminal(args, await fromHere(), by)
       if (read.ok)
         return AppMessage.Started({
           address: read.value.address,

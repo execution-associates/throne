@@ -473,6 +473,7 @@ export const startAgent = (
     readonly screen?: string
   },
   from = "",
+  by?: Steady,
 ) =>
   read(
     Schema.decodeUnknownSync(
@@ -481,7 +482,7 @@ export const startAgent = (
         checkout: Schema.optional(Schema.String),
       }),
     ),
-  )("POST", `/api/agents${from}`, body)
+  )("POST", `/api/agents${from}`, body, false, by)
 
 /**
  * A new agent from a fork of an agent's session (create_agent's fork), nested
@@ -513,11 +514,14 @@ export const startTerminal = (
   },
   /** Which browser asks, where the shell is in one (linux/shell.ts, `fromHere`). */
   from = "",
+  by?: Steady,
 ) =>
   read(Schema.decodeUnknownSync(Schema.Struct({ address: Schema.NullOr(Schema.String) })))(
     "POST",
     `/api/terminals${from}`,
     body,
+    false,
+    by,
   )
 
 export const answerQuestion = (terminal: string, choice: number, expect: string) =>

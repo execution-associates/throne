@@ -85,6 +85,8 @@ const which = () =>
 let base = ""
 /** What the site calls that machine, where a site is on the way (machines/cloud.ts, `names`). */
 let named: string | undefined
+/** The machine that the shell was offered to: this browser has no name at another. */
+let offeredTo: string | undefined
 const at = (path: string) => {
   const url = new URL(base + path, location.href)
   url.protocol = url.protocol.replace("http", "ws")
@@ -523,7 +525,7 @@ export async function askedHere(): Promise<void> {
 export async function fromHere(): Promise<string> {
   if (!says("GET shell") || !couldRun()) return ""
   for (let n = 0; n < 50 && !about; n++) await new Promise((done) => setTimeout(done, 20))
-  return about ? `?shell=${idOf(`${disk()}:id`)}` : ""
+  return about && machines()?.front()?.id === offeredTo ? `?shell=${idOf(`${disk()}:id`)}` : ""
 }
 
 let offering: ReturnType<typeof setTimeout> | undefined
@@ -534,6 +536,7 @@ export function offerShell(wait = 1000): void {
   clearTimeout(offering)
   const front = machines()?.front()
   base = front?.at ?? ""
+  offeredTo = front?.id
   named = front?.at === undefined ? undefined : front.id
   hear()
   void (async () => {
