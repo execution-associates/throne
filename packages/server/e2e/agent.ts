@@ -1141,6 +1141,46 @@ async function makeRepositories(s: System) {
   }
 }
 
+/** A worktree starts from what the remote has, and its agent's page says how far behind it falls. */
+async function startsFresh(s: System) {
+  const { page, base } = s
+  const git = async (cwd: string, ...argv: Array<string>) => {
+    const child = Bun.spawn(
+      ["git", "-c", "user.name=e2e", "-c", "user.email=e2e@example.invalid", ...argv],
+      { cwd, stdout: "pipe", stderr: "inherit" },
+    )
+    const out = await new Response(child.stdout).text()
+    assert.equal(await child.exited, 0)
+    return out.trim()
+  }
+  const origin = `${s.home}/origins/fresh`
+  const clone = `${s.home}/projects/fresh`
+  const commit = (message: string) => git(origin, "commit", "-q", "--allow-empty", "-m", message)
+  await mkdir(origin, { recursive: true })
+  await git(origin, "init", "-q", "-b", "main")
+  await commit("one")
+  await git(s.home, "clone", "-q", origin, clone)
+  const local = await git(clone, "rev-parse", "main")
+  await commit("two")
+  const made = await s.tool<{ address: string; checkout: string }>("create_agent", {
+    project: clone,
+    prompt: "Start fresh",
+  })
+  assert.equal(
+    await git(made.checkout, "rev-parse", "HEAD"),
+    await git(origin, "rev-parse", "main"),
+  )
+  assert.equal(await git(clone, "rev-parse", "main"), local)
+  await commit("three")
+  await page.goto(`${base}/agent/${made.address}`)
+  await page.waitForFunction(() => document.body.innerText.includes("1 behind origin/main"), {
+    timeout: 60_000,
+  })
+  const branch = await git(made.checkout, "branch", "--show-current")
+  await s.tool("delete_agent", { agent: made.address })
+  assert.equal(await git(clone, "branch", "--list", branch), "")
+}
+
 /** New agent, by the repositories its prompt names: where it works, and what comes with it. */
 async function repositories(s: System) {
   const { page, base } = s
@@ -1273,6 +1313,8 @@ async function repositories(s: System) {
     [{ path: home.worktrees[0], removed: false }],
   )
   assert.equal(await readFile(`${home.worktrees[0]}/unsaved.txt`, "utf8"), "work")
+
+  await startsFresh(s)
   assert.deepEqual(await made("app"), [])
   // Two of one name: a worktree each, though their folders would be the same.
   const alike = await s.tool<{ address: string; worktrees: Array<string> }>("create_agent", {

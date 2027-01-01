@@ -3939,6 +3939,12 @@ export const App = Html.component({
               sdkLive: { ...model.sdkLive, [message.address]: { ...live, shown } },
             })
       }
+      case "TickedChanges": {
+        const terminal = agentOnScreen(model)
+        return terminal
+          ? $.set(model).run(LoadChanges.make({ address: terminal.address }))
+          : $.model
+      }
       case "TickedRemote": {
         const terminal =
           botSessionOnScreen(model) ?? agentOnScreen(model) ?? botTerminalOnScreen(model)
@@ -6292,6 +6298,16 @@ export const App = Html.component({
           Stream.make(0, 1).pipe(Stream.schedule(Schedule.spaced("1 second"))),
           Stream.tick("5 seconds"),
         ).pipe(Stream.map(() => AppMessage.TickedRemote())),
+      ),
+    // The agent on screen: how far it is behind or ahead, which the server fetches for.
+    // Read at once, again for what that fetch brought, and every thirty seconds.
+    model.visible &&
+      placeOf(model.route).kind === "agent" &&
+      Subscription.make("upstream", AppRoute.print(model.route), () =>
+        Stream.concat(
+          Stream.make(0, 1).pipe(Stream.schedule(Schedule.spaced("3 seconds"))),
+          Stream.tick("30 seconds"),
+        ).pipe(Stream.map(() => AppMessage.TickedChanges())),
       ),
     // An agent's reply streams in while its chat shows: read twice a second.
     (() => {

@@ -295,6 +295,7 @@ export const AppMessage = UiSchema.TaggedEnum({
     ),
   },
   TickedRemote: {},
+  TickedChanges: {},
   TickedSdkStream: {},
   TickedLiveReveal: { address: Schema.String },
   LoadedSdkStream: {
