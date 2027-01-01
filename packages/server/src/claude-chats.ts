@@ -561,6 +561,7 @@ export function claudeChats(deps: {
 
   return {
     list: listed,
+    signedIn: deps.sessions.signedIn,
     groups,
     /** Puts a channel in the group of that name, made if there is none; "" takes it out. */
     async move(chat: string, name: string): Promise<void> {
@@ -666,6 +667,8 @@ export async function claudeChatRoute(
         : json({ error: "Claude chats are turned off in Settings." }, 403)
     if (request.method === "GET") {
       if (chat === undefined) {
+        // Signed out of Claude Code there is nothing of Claude's to show.
+        if (!(await chats.signedIn())) return json({ chats: [], groups: [] })
         // Groups that cannot be read leave the channels listed, in none.
         const [all, groups] = await Promise.all([chats.list(), chats.groups().catch(() => [])])
         return json({ chats: all, groups })

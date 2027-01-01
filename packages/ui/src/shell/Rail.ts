@@ -1146,7 +1146,7 @@ const ArchivedChats = (
   return h.div.class("flex flex-col").children(
     h.button
       .class(
-        "claude-archived mx-row flex min-h-row cursor-pointer items-center gap-2 rounded-control pl-6 text-12 text-muted hover:text-strong",
+        "claude-archived mx-row flex min-h-row cursor-pointer items-center gap-2 rounded-control pl-8 text-12 text-muted hover:text-strong",
       )
       .attr("type", "button")
       .attr("aria-expanded", open ? "true" : "false")
@@ -1174,52 +1174,45 @@ const ClaudeGroup = (
     (one) => one.kind === kind && !model.pins.includes(chatPin(one.id)),
   )
   if (chats.length === 0) return false
-  const section = name.toLowerCase()
-  const open = model.folded[section] !== true
+  const id = name === "Duet" ? "duet" : "projects"
+  const open = model.folded[id] !== true
   const live = chats.filter((one) => !one.archived)
-  return h.div.class("claude-group-rail flex flex-col").children(
-    h.button
-      .class(
-        "claude-subhead mx-row flex min-h-row cursor-pointer items-center gap-2 rounded-control pl-4 text-12 text-muted hover:text-strong",
-      )
-      .attr("type", "button")
-      .attr("aria-expanded", open ? "true" : "false")
-      .on("click", AppMessage.ToggledRailSection({ section }))
-      .children(
-        `${name} ${live.length}`,
-        h.span
-          .class("grid place-items-center transition-transform", open && "rotate-90")
-          .attr("aria-hidden", "true")
-          .children(Icon(h, "chevron", { small: true })),
-      ),
-    open &&
-      ChatRows(
-        h,
-        model,
-        live.filter(
-          (one) => kind !== "duet" || !model.claudeGroups.some((g) => g.channels.includes(one.id)),
+  return railSection(
+    h,
+    model,
+    name,
+    SectionHead(h, model, id, name, live.length),
+    h.div.class("flex flex-col gap-1").children(
+      open &&
+        ChatRows(
+          h,
+          model,
+          live.filter(
+            (one) =>
+              kind !== "duet" || !model.claudeGroups.some((g) => g.channels.includes(one.id)),
+          ),
+          place,
         ),
-        place,
-      ),
-    // His own groups of channels, after those in none, as claude.ai lists them.
-    open &&
-      kind === "duet" &&
-      h.div.class("flex flex-col").children(
-        ...model.claudeGroups.flatMap((group) => {
-          // Pinned, it has gone up there.
-          if (model.pins.includes(groupPin(group.id))) return []
-          const of = live.filter((one) => group.channels.includes(one.id))
-          return of.length === 0 ? [] : [ChatGroup(h, model, group.name, of, place)]
-        }),
-      ),
-    open &&
-      ArchivedChats(
-        h,
-        model,
-        `${section}-archived`,
-        chats.filter((one) => one.archived),
-        place,
-      ),
+      // His own groups of channels, after those in none, as claude.ai lists them.
+      open &&
+        kind === "duet" &&
+        h.div.class("flex flex-col").children(
+          ...model.claudeGroups.flatMap((group) => {
+            // Pinned, it has gone up there.
+            if (model.pins.includes(groupPin(group.id))) return []
+            const of = live.filter((one) => group.channels.includes(one.id))
+            return of.length === 0 ? [] : [ChatGroup(h, model, group.name, of, place)]
+          }),
+        ),
+      open &&
+        ArchivedChats(
+          h,
+          model,
+          `${id}-archived`,
+          chats.filter((one) => one.archived),
+          place,
+        ),
+    ),
   )
 }
 
@@ -1370,20 +1363,8 @@ const WorkSections = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         SectionHead(h, model, "bots", "Bots", model.world.botsLoaded ? bots.length : undefined),
         BotRows(h, model, place),
       ),
-    claude:
-      model.claudeChats.length > 0 &&
-      section(
-        "Claude",
-        SectionHead(h, model, "claude", "Claude", undefined),
-        h.div.class("flex flex-col gap-1").children(
-          ...(
-            [
-              ["Duet", "duet"],
-              ["Projects", "project"],
-            ] as const
-          ).map(([name, kind]) => ClaudeGroup(h, model, place, name, kind)),
-        ),
-      ),
+    duet: ClaudeGroup(h, model, place, "Duet", "duet"),
+    projects: ClaudeGroup(h, model, place, "Projects", "project"),
     terminals:
       plain.length > 0 &&
       section(

@@ -1904,8 +1904,12 @@ export const App = Html.component({
     const sectionsShown = () => {
       const seen = together(model)
       return sectionOrderOf(model.sectionOrder).filter((one) =>
-        one === "claude"
-          ? seen.claudeChats.length > 0
+        one === "duet" || one === "projects"
+          ? seen.claudeChats.some(
+              (chat) =>
+                chat.kind === (one === "duet" ? "duet" : "project") &&
+                !seen.pins.includes(chatPin(chat.id)),
+            )
           : one === "bots"
             ? seen.world.bots.length > 0 || offers("POST bots")
             : one === "terminals"

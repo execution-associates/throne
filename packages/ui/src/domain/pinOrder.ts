@@ -53,15 +53,16 @@ export const dropOf = (
 }
 
 /** The sidebar's sections that the person can put in their own order, by key. */
-export const sectionKeys = ["claude", "agents", "bots", "terminals"] as const
+export const sectionKeys = ["duet", "projects", "agents", "bots", "terminals"] as const
 export type SectionKey = (typeof sectionKeys)[number]
 
 /** All of them in the person's order: what they kept first, then any it does not name. */
 export const sectionOrderOf = (kept: ReadonlyArray<string>): ReadonlyArray<SectionKey> => [
   ...new Set([
-    ...kept.filter((one): one is SectionKey =>
-      (sectionKeys as ReadonlyArray<string>).includes(one),
-    ),
+    ...kept
+      // An order kept when Duet and Projects were one section.
+      .flatMap((one) => (one === "claude" ? ["duet", "projects"] : [one]))
+      .filter((one): one is SectionKey => (sectionKeys as ReadonlyArray<string>).includes(one)),
     ...sectionKeys,
   ]),
 ]
