@@ -231,3 +231,10 @@ test("a new worktree starts from the upstream of a branch behind it, and leaves 
   const pinned = await createCheckout("worktree", clone, "pinned", undefined, root, "main")
   expect(await git(pinned.path, "rev-parse", "HEAD")).toBe(local)
 })
+
+test("a new worktree keeps the commits of a branch that has diverged", async () => {
+  const { clone } = await behindClone()
+  await git(clone, "commit", "-q", "--allow-empty", "-m", "mine")
+  const made = await createCheckout("worktree", clone, "diverged", undefined, root)
+  expect(await git(made.path, "rev-parse", "HEAD")).toBe(await git(clone, "rev-parse", "main"))
+})

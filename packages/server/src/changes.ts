@@ -98,6 +98,7 @@ async function readUpstream(
           "fetch",
           "--quiet",
           "--no-tags",
+          "--no-recurse-submodules",
           "--no-write-fetch-head",
           "--refmap=",
           remote,
@@ -106,9 +107,9 @@ async function readUpstream(
         ...where,
       }).then((ran) => (ran.code === 0 ? undefined : failed()), failed)
     }
-    // The newer of the two: the person's own fetch or push may be ahead of throne's.
-    const newer = await exec({ argv: [...git, "merge-base", "--is-ancestor", name, own], ...where })
-    if (newer.code === 0) against = own
+    // Throne's, a rewritten upstream included, unless the person's own fetch or push is past it.
+    const past = await exec({ argv: [...git, "merge-base", "--is-ancestor", own, name], ...where })
+    if (past.code === 1) against = own
   }
   const [ahead, behind] = (await out("rev-list", "--left-right", "--count", `HEAD...${against}`))
     .split(/\s+/)

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, setSystemTime, test } from "bun:test"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -85,6 +85,16 @@ test("the counts against the upstream catch up with what the background fetch br
     // The fetch is throne's own: origin/main stays where the person last saw it.
     const seen = await real({ argv: ["git", "rev-list", "--count", "origin/main"], cwd: clone })
     expect(seen.stdout.trim()).toBe("1")
+    // A rewritten upstream shows too, once the next fetch is due.
+    await git(origin, "commit", "-q", "--amend", "-m", "two, rewritten")
+    await git(origin, "commit", "-q", "--allow-empty", "-m", "three")
+    setSystemTime(new Date(Date.now() + 60_000))
+    for (let tries = 0; upstream?.behind !== 2 && tries < 100; tries++) {
+      await Bun.sleep(50)
+      upstream = (await readChanges(real, "t1", clone)).upstream
+    }
+    setSystemTime()
+    expect(upstream).toEqual({ name: "origin/main", behind: 2, ahead: 1 })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

@@ -198,7 +198,8 @@ export async function removeCheckout(
   if (checkout.branch) {
     const kept = await run(["git", "branch", "-d", checkout.branch], checkout.repo)
     // -d judges against the repository's branch, which may be behind where this one started.
-    if (kept.code !== 0) {
+    // Forced, what the main line lacks stays on the branch: a remote's copy may be stale.
+    if (kept.code !== 0 && !force) {
       const onRemote = await run(
         ["git", "branch", "-r", "--contains", checkout.branch],
         checkout.repo,
