@@ -1,4 +1,5 @@
 import { mergeOrder, type SectionKey, sectionDragKey, sectionOrderOf } from "./domain/pinOrder.ts"
+import { claudeUrl } from "./claude/mark.ts"
 import { chatInput, isSessionCommand } from "./agent/Chat.ts"
 import {
   comboOf,
@@ -1154,6 +1155,12 @@ const menuItemsOf = (
       label: chat.name,
       items: [
         { id: "open", label: "Open", danger: false },
+        {
+          id: "claude",
+          label: "Open in claude.ai",
+          danger: false,
+          href: claudeUrl(chat.id, chat.kind),
+        },
         model.pins.includes(chatPin(chat.id))
           ? { id: "unpin", label: "Unpin", danger: false }
           : { id: "pin", label: "Pin", danger: false },
@@ -3104,6 +3111,8 @@ export const App = Html.component({
           return message.id === "rename"
             ? $.set({ ...model, menu: null, renaming: { id: `chatgroup:${id}`, draft: id } })
             : editGroup({ ...model, menu: null }, id, "")
+        // Its link has opened it.
+        if (kind === "chat" && message.id === "claude") return $.set({ ...model, menu: null })
         if (kind === "chat")
           return message.id === "open"
             ? $.set({ ...model, menu: null }).run(go(claudeRoute(id)))

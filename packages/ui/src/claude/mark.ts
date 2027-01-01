@@ -29,6 +29,10 @@ const glyphs: Readonly<Record<string, IconName>> = {
 }
 
 /** The main Duet channel: Claude itself. */
+/** A chat's own page in claude.ai: a Duet channel's is not a project's. */
+export const claudeUrl = (id: string, kind: "duet" | "project" | undefined): string =>
+  `https://claude.ai/${kind === "duet" ? "duet" : "code/project"}/${id}`
+
 export const isClaude = (chat: Pick<Chat, "kind" | "name">) =>
   chat.kind === "duet" && chat.name === "Claude"
 

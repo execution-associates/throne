@@ -9,7 +9,7 @@ import { Icon } from "../icons.ts"
 import { Button } from "../ui/Button.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Prose } from "../ui/Prose.ts"
-import { chatMark, unreadDot } from "./mark.ts"
+import { chatMark, claudeUrl, unreadDot } from "./mark.ts"
 import {
   Chat,
   Item,
@@ -21,10 +21,6 @@ import {
   Card,
 } from "./client.ts"
 import { Panel, stateMark, TaskCard } from "./panel.ts"
-
-/** A chat's own page in claude.ai: a Duet channel's is not a project's. */
-const inClaude = (id: string, kind: Chat["kind"] | undefined): string =>
-  `https://claude.ai/${kind === "duet" ? "duet" : "code/project"}/${id}`
 
 export const ClaudePageMessage = UiSchema.TaggedEnum({
   Ticked: {},
@@ -647,7 +643,7 @@ export const ClaudePage = Html.component({
               ),
           h.a
             .class("self-end text-13 font-medium text-accent")
-            .attr("href", inClaude(chat, open?.kind))
+            .attr("href", claudeUrl(chat, open?.kind))
             .attr("target", "_blank")
             .attr("rel", "noreferrer")
             .children("Approve in claude.ai ↗"),
@@ -805,7 +801,7 @@ export const ClaudePage = Html.component({
                   .class(
                     "claude-open grid size-control flex-none place-items-center rounded-control text-muted no-underline hover:text-strong",
                   )
-                  .attr("href", inClaude(open.id, open.kind))
+                  .attr("href", claudeUrl(open.id, open.kind))
                   .attr("target", "_blank")
                   .attr("rel", "noreferrer")
                   .attr("title", "Open in claude.ai")
