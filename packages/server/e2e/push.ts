@@ -897,8 +897,6 @@ export async function claudeStandIn(s: System) {
             },
           ],
         })
-      if (pathname === "/v1/code/sessions")
-        return Response.json({ data: [{ id: "cse_duet", worker_status: "requires_action" }] })
       if (pathname === "/v1/code/sessions/cse_duet")
         return Response.json({
           session: {
@@ -974,7 +972,14 @@ export async function claudeStandIn(s: System) {
           ],
         })
       if (pathname === "/v1/code/sessions")
-        return Response.json({ data: searchParams.get("statuses") === "active" ? [own] : [] })
+        return Response.json({
+          data:
+            searchParams.get("statuses") === "active"
+              ? [own]
+              : searchParams.get("tags") === "hearth-overview"
+                ? [{ id: "cse_duet", worker_status: "requires_action" }]
+                : [],
+        })
       if (pathname === "/v1/code/sessions/cse_own") return Response.json({ response_shape: own })
       if (pathname === "/v1/code/sessions/cse_own/events")
         return Response.json({ data: said.toReversed() })
