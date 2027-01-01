@@ -1369,8 +1369,9 @@ const WorkSections = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
           "agents",
           "Agents",
           model.world.fleetLoaded ? running.length : undefined,
-          // Creation stays in the footer; the heading keeps only the order.
-          [AgentOrderToggle(h, model)],
+          // Creation stays in the footer; the heading keeps only the order, while there
+          // are rows to order.
+          [model.folded.agents !== true && AgentOrderToggle(h, model)],
         ),
         h.div.class("flex flex-col gap-1").children(AgentGroups(h, model, place)),
       ),
