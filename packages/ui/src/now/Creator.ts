@@ -1110,6 +1110,11 @@ const statusNow = (model: CreatorModel) =>
     ? model.status
     : null
 
+const fromUpstream = (
+  model: CreatorModel,
+  status: { readonly project: string; readonly base: string },
+) => status.base === "" && (status.project !== model.project || model.worktree)
+
 /** Each start that is behind its upstream: the one repository's, or those of several. */
 const behinds = (model: CreatorModel) => {
   const one = statusNow(model)
@@ -1121,7 +1126,11 @@ const behinds = (model: CreatorModel) => {
         : [],
     ),
   ]
-  return all.filter((status) => status.behind > 0)
+  // A worktree with no base starts from the upstream by itself: nothing to ask,
+  // unless commits only the local branch has would be left out.
+  return all.filter(
+    (status) => status.behind > 0 && !(fromUpstream(model, status) && status.ahead === 0),
+  )
 }
 /** Behind and nothing of its own: a fast-forward would bring it up to date. */
 const updatable = (status: { readonly ahead: number }) => status.ahead === 0
@@ -2741,7 +2750,11 @@ export const Creator = Html.component({
                   .children(
                     several && `${labelOf(model, status.project)}: `,
                     status.ahead > 0
-                      ? `${status.branch} has diverged from ${status.upstream}: ${plural(status.behind)} behind, ${plural(status.ahead)} ahead. It starts from the local ${status.branch}.`
+                      ? `${status.branch} has diverged from ${status.upstream}: ${plural(status.behind)} behind, ${plural(status.ahead)} ahead. ${
+                          fromUpstream(model, status)
+                            ? `It starts from ${status.upstream}; pick ${status.branch} to keep the local commits.`
+                            : `It starts from the local ${status.branch}.`
+                        }`
                       : `${status.branch} is ${plural(status.behind)} behind ${status.upstream}.`,
                   ),
               ),

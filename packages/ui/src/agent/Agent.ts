@@ -215,7 +215,17 @@ export const AgentView = (
   const folder = model.world.changes[terminal.address]
   const machine = machineOf(terminal.address) ?? (model.world.core || "this machine")
   const branch = terminal.labels["throne.branch"] ?? folder?.branch ?? undefined
-  const meta = [projectOf(terminal).split(" · ")[0] ?? "", ...(branch ? [branch] : []), machine]
+  const { name: upstream, behind = 0, ahead = 0 } = folder?.upstream ?? {}
+  const apart = [
+    ...(behind > 0 ? [`${behind} behind`] : []),
+    ...(ahead > 0 ? [`${ahead} ahead`] : []),
+  ]
+  const meta = [
+    projectOf(terminal).split(" · ")[0] ?? "",
+    ...(branch ? [branch] : []),
+    ...(apart.length > 0 ? [`${apart.join(", ")} of ${upstream}`] : []),
+    machine,
+  ]
   const changed = model.world.changes[terminal.address]
   const hasChanges = paneHasChanges(model, id, terminal)
   // Whether its side area shows, for the header's pane button to say.

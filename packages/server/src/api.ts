@@ -1848,7 +1848,12 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           S.NullOr(S.String.annotate({ description: "The worktree's new branch." })),
         ),
         base: optional(
-          S.NullOr(S.String.annotate({ description: "What the worktree's branch starts from." })),
+          S.NullOr(
+            S.String.annotate({
+              description:
+                "What the worktree's branch starts from. Absent: the branch the repository is on, or its upstream (fetched first) when that branch is behind it.",
+            }),
+          ),
         ),
         updateBase: optional(
           S.Boolean.annotate({
@@ -2662,7 +2667,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "branch_status",
       description:
-        "Whether the local branch a new agent would start from is behind its upstream: base when it names a local branch, else the branch the repository is on. The upstream is fetched first. branch is null when the start is no local branch (a remote ref, a commit); upstream is null when it tracks nothing. create_agent with updateBase fast-forwards it first.",
+        "Whether the local branch a new agent would start from is behind its upstream: base when it names a local branch, else the branch the repository is on. The upstream is fetched first. branch is null when the start is no local branch (a remote ref, a commit); upstream is null when it tracks nothing. create_agent with updateBase fast-forwards it first. With no base, a new worktree starts from the upstream of a branch that is behind.",
       method: "GET",
       path: "projects/branch-status",
       input: S.Struct({

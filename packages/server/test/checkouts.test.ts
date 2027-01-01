@@ -214,3 +214,18 @@ test("a branch with commits of its own is not updated", async () => {
   await expect(updateBranch(clone)).rejects.toBeInstanceOf(CheckoutError)
   await expect(updateBranch(clone, "origin/main")).rejects.toBeInstanceOf(CheckoutError)
 })
+
+test("a new worktree starts from the upstream of a branch behind it, and leaves the branch", async () => {
+  const { origin, clone } = await behindClone()
+  const local = await git(clone, "rev-parse", "main")
+  const made = await createCheckout("worktree", clone, "fresh", undefined, root)
+  expect(await git(made.path, "rev-parse", "HEAD")).toBe(await git(origin, "rev-parse", "main"))
+  expect(await git(clone, "rev-parse", "main")).toBe(local)
+  expect((await branchStatus(clone, "fresh"))?.upstream).toBeNull()
+  // The local main is behind, yet the worktree holds nothing of its own.
+  await git(clone, "remote", "set-head", "origin", "--delete")
+  expect(await checkoutState(made.path)).toEqual({ dirty: 0, ahead: 0 })
+  // A base given is the base used.
+  const pinned = await createCheckout("worktree", clone, "pinned", undefined, root, "main")
+  expect(await git(pinned.path, "rev-parse", "HEAD")).toBe(local)
+})
