@@ -11,6 +11,7 @@ import { DOC_TOOLS } from "../../../mod/hooks/docs.ts"
 import { OPEN_FILE, PAGE_TOOLS } from "../../../mod/hooks/page-tools.ts"
 import { CONNECTORS } from "../../../mod/hooks/asks.ts"
 import type { Tool } from "./mcp.ts"
+import { ownerSessionTools } from "./claude-own-sessions.ts"
 
 /** Its name in an agent's list. */
 export const ownServer = "throne"
@@ -197,6 +198,8 @@ const plumbing = new Set(
     /\s+/,
   ),
 )
+/** The person's own claude.ai sessions hold private things: no agent is given these. */
+const owners = new Set<string>(ownerSessionTools)
 /** Listed another way beside these: the whole Inbox (inbox), and the gateway's servers as servers. */
 const twice = new Set(
   `agent_ask_list agent_ask_answer agent_ask_drop agent_ask_reopen chat_ask_list chat_ask_get
@@ -249,6 +252,7 @@ export function forAgent(
     .filter(
       ({ name }) =>
         !plumbing.has(name) &&
+        !owners.has(name) &&
         !twice.has(name) &&
         !(surface === "claude" ? asks : ompOwn).has(name),
     )
