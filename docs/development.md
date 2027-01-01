@@ -1612,10 +1612,19 @@ this machine an agent runs as the person, can forge a page's headers, and has th
 project’s threads or a Duet channel’s tasks with their steps, read again every 15 seconds. A permission a session is
 stopped on shows as its card, to be read; it is approved in claude.ai, which refuses an answer sent from here, as
 every other card and question is. Duet channels are grouped as claude.ai keeps them
-(`/v1/code/channel-groups`), read and saved there. In the sidebar they are under Claude, as Duet and
-Projects; one can be pinned (`chat:<id>` among the pins). The sidebar’s sections are dragged by their grips into
+(`/v1/code/channel-groups`), read and saved there. In the sidebar Duet and Projects are sections of their
+own, there only with chats to list, so not when Claude Code is signed out; a chat or a group can be pinned (`chat:<id>` among the pins). The sidebar’s sections are dragged by their grips into
 the person’s order (`sectionOrder` in the UI’s state). Settings › Agents › Claude chats turns all of it off
 (`THRONE_CLAUDE_CHATS`).
+
+`list_claude_sessions`, `read_claude_session` and `send_to_claude_session` (`claude-own-sessions.ts`) reach
+the person's other claude.ai sessions over the same login: cloud Claude Code sessions, Remote Control sessions,
+and the coordinators and threads above, each labelled. claude.ai chats are not reachable, as Claude Code's login
+has no scope for them. Listing and reading use `/v1/code/sessions`, which is unpublished and may change. A send
+says how far it got (accepted, seen, answered, waiting), and a session stopped on a question or permission is
+shown, never answered. They are the owner's: no bot and none of throne's agents is given them, one that calls them all the same is
+refused (a program on the machine that does not say what it is passes for the owner, as everywhere), and nothing keeps
+the messages. An agent with the person's claude.ai connectors still has them there, as it has every tool of theirs.
 
 A job's binding (`settings.hooks`, `{"ORDERS": "shop-orders"}`) names a webhook, kept by its id, so either may
 be renamed. `create_job` and `update_job` refuse one that is not there, or make it when given as `{name, to}`.

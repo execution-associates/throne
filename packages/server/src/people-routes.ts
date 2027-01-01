@@ -74,7 +74,7 @@ export const actionsHere = table({
   pin_agent pin_bot reorder_pins get_push set_push_kinds add_push_device add_push_iphone remove_push_device test_push_device
   send_bot read_bot_chat answer_bot get_quiet_hours set_quiet_hours
 `),
-  later: words(``),
+  later: words(`list_claude_sessions read_claude_session send_to_claude_session`),
 })
 
 /**
