@@ -102,7 +102,12 @@ test("a stdio server's tools reach gateway callers, with its env and secrets, fr
   clean.push(() => rmSync(cwd, { recursive: true, force: true }))
   const { save, post, rpc, text, reads, gateway } = await world()
   await save("fixture", { env: { PLAIN: "plain value" }, secrets: ["FIXTURE_TOKEN"], cwd })
-  const tools = (await rpc("tools/list")).result.tools as Fields[]
+  // A list waits half a second for a server that is only starting, and then leaves it out.
+  let tools: Fields[] = []
+  await until(async () => {
+    tools = (await rpc("tools/list")).result.tools as Fields[]
+    return tools.length > 0
+  }, "the server's tools")
   expect(tools.map((t) => t.name)).toEqual([
     "fixture_env",
     "fixture_pid",
@@ -149,7 +154,7 @@ test("a stdio server's tools reach gateway callers, with its env and secrets, fr
   const [last] = (await text("fixture_pid")).split(" ")
   gateway.stop()
   await until(() => !alive(Number(last)), "the gateway's stop to end the process")
-})
+}, 20_000)
 
 test("callers sharing the process keep their own progress, and a refresh lets calls finish", async () => {
   const { save, gateway, text } = await world()

@@ -427,9 +427,12 @@ test("a machine whose database is locked as it wakes looks again in a moment, no
   await until(async () => (await seen(ann, id)).steps.length >= 2)
   await cut()
   const unlock = locked("job_runs")
-  await start()
-  await until(async () => complained().includes("the machine did not look"))
-  unlock()
+  try {
+    await start()
+    await until(async () => complained().includes("the machine did not look"))
+  } finally {
+    unlock()
+  }
   const since = Date.now()
   // Twenty seconds of them are those that a run under way is left alone for.
   await until(
