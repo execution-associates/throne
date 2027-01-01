@@ -516,10 +516,15 @@ export async function askedHere(): Promise<void> {
 }
 
 /**
- * What a request for a new terminal adds to its address, so that it comes to this browser also while
- * this page has yet to offer its shell. Nothing where this one couldn't have it.
+ * What a request adds to its address to say that it is from this browser, so that a terminal comes here
+ * also while this page has yet to offer its shell. Nothing where this one couldn't have it. A page that
+ * was only just loaded learns its machine first; what the person wrote waits no longer than a second.
  */
-export const fromHere = (): string => (about && couldRun() ? `?shell=${idOf(`${disk()}:id`)}` : "")
+export async function fromHere(): Promise<string> {
+  if (!says("GET shell") || !couldRun()) return ""
+  for (let n = 0; n < 50 && !about; n++) await new Promise((done) => setTimeout(done, 20))
+  return about ? `?shell=${idOf(`${disk()}:id`)}` : ""
+}
 
 let offering: ReturnType<typeof setTimeout> | undefined
 /** Offers this browser's shell to the throne in front, where that has a use for one. Asked again, it does nothing. */

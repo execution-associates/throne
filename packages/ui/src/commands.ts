@@ -457,7 +457,7 @@ const queueChat = async (
   restore: string,
   by: Steady = steady(),
 ) => {
-  const done = await client.queueToTerminal(terminal, text, by, from.lets, fromHere())
+  const done = await client.queueToTerminal(terminal, text, by, from.lets, await fromHere())
   return done.ok ? accepted(from, by) : refused(from, restore, `Not queued: ${done.reason}`, by)
 }
 
@@ -497,7 +497,14 @@ export const SendToTerminal = Command.make(
       const said = withPrompt === true ? await takePrompt(terminal) : ""
       const text = joined(said, words)
       const restore = joined(said, typed)
-      const done = await client.sendToTerminal(terminal, text, chat !== null, by, lets, fromHere())
+      const done = await client.sendToTerminal(
+        terminal,
+        text,
+        chat !== null,
+        by,
+        lets,
+        await fromHere(),
+      )
       if (done.ok) {
         // Typed, but the Enter did not start a turn: the words sit in its prompt
         // unsent, and only its terminal shows them. Say so.
@@ -873,7 +880,7 @@ export const StartAgent = Command.make(
               }),
           ...(attachments.length === 0 ? {} : { attachments }),
         },
-        fromHere(),
+        await fromHere(),
       )
       return read.ok
         ? AppMessage.Started({ address: read.value.address, title: args.title, open: false })
@@ -908,7 +915,7 @@ export const StartTerminal = Command.make(
   (args) =>
     Effect.promise(async () => {
       await askedHere()
-      const read = await client.startTerminal(args, fromHere())
+      const read = await client.startTerminal(args, await fromHere())
       if (read.ok)
         return AppMessage.Started({
           address: read.value.address,

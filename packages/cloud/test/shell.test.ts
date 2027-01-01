@@ -41,6 +41,8 @@ const signedIn = (request: Request) => ({
 let late = 0
 /** While set, no shell is let in until a terminal was asked for, and a second after that. */
 let kept: ReturnType<typeof Promise.withResolvers<void>> | undefined
+/** Until when a page that was loaded anew can't know which browser it is. */
+let newcomer: ReturnType<typeof Promise.withResolvers<void>> | undefined
 /** How many shells had been let in as that terminal was asked for. */
 let askedFirst = -1
 /** A reload can drop the page before it answers, with or without the guard hearing of the close. */
@@ -96,6 +98,7 @@ const site = Bun.serve<Peer>({
     if (pathname.startsWith("/api/link/")) return Response.json({ machines: [] }, { status: 404 })
     if (process.env.SAY && pathname === "/ws/term") console.log("term", search)
     if (pathname === "/ws/shell") await (kept?.promise ?? Bun.sleep(late))
+    if (pathname === "/api/shell") await newcomer?.promise
     if (kept && pathname === "/api/terminals" && request.method === "POST") {
       askedFirst = joined
       setTimeout(kept.resolve, 1000)
@@ -1899,6 +1902,7 @@ test("a terminal comes in the browser where it was asked for, and one that sleep
       await page.keyboard.type(text)
       // Enter is another line on a phone.
       await press(page, "Send")
+      if (newcomer) setTimeout(newcomer.resolve, 300)
       await until(async () => (await said(gus, agent)).includes(text))
       await stands(gus, agent, "done")
     }
@@ -1908,8 +1912,12 @@ test("a terminal comes in the browser where it was asked for, and one that sleep
     // What they write says where they are, also where the page's own word of that is late.
     hushed = "Chrome on Linux"
     await phone.click("body")
+    // Nor is it on a page that was loaded just now, and has yet to hear which browser it is.
+    newcomer = Promise.withResolvers<void>()
+    await desk.goto("about:blank")
     await writes(desk, agent, "Good morning again")
-    expect(hushedOnce).toBe(true)
+    newcomer = undefined
+    await until(async () => hushedOnce)
     hushed = undefined
     await phone.goto(`${at}/open/#/agents`)
     await phone.click("body")
