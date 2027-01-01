@@ -182,7 +182,6 @@ import { gatewayInstructions } from "./gateway/actions.ts"
 import { Commands } from "./commands.ts"
 import { publicHostname } from "./cloudflare.ts"
 import { leaveClaudeLogin } from "./claude-login.ts"
-import { IdentityFile } from "./managed/identity.ts"
 import { ManagedLink } from "./managed/link.ts"
 import { chatRoutes } from "./managed/policy.ts"
 import { throneVersion } from "./version.ts"
@@ -2204,8 +2203,7 @@ const machineSetup = new MachineSetup({
 })
 // Before an agent or a page can start: whether the Claude login here is Claude Code's alone.
 await machineSetup.load()
-const linkIdentity = new IdentityFile(join(stateDir(), "managed"))
-leaveClaudeLogin(() => machineSetup.claudeSignedInHere || linkIdentity.stamp() !== "")
+leaveClaudeLogin(() => machineSetup.claudeSignedInHere)
 const everyAction: ReadonlyArray<ThroneAction> = [
   ...logActions(eventLog),
   ...decisionActions({
