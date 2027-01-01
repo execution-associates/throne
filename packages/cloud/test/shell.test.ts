@@ -17,6 +17,9 @@ let browser: Browser
 
 /** How often a page has offered its shell. */
 let joined = 0
+/** The browser whose word of where its person is gets lost, by its label, and whether one was. */
+let hushed: string | undefined
+let hushedOnce = false
 /** How often one told throne of its terminals. */
 let fleets = 0
 /** The pages' sockets with a shell, by what each asked for. */
@@ -168,6 +171,14 @@ const site = Bun.serve<Peer>({
     },
     message({ data }, message) {
       if (String(message).startsWith('{"fleet"')) fleets++
+      if (
+        hushed &&
+        String(message).startsWith('{"here"') &&
+        new URL(data.to).searchParams.get("label") === hushed
+      ) {
+        hushedOnce = true
+        return
+      }
       if (data.peer?.readyState === WebSocket.OPEN) data.peer.send(message as string)
       else data.early.push(message)
     },
@@ -1888,7 +1899,12 @@ test("a terminal comes in the browser where it was asked for, and one that sleep
     script("Good morning", ["Good morning."])
     const agent = await start(gus, "Good morning")
     await stands(gus, agent, "done")
+    // What they write says where they are, also where the page's own word of that is late.
+    hushed = "Chrome on Linux"
+    await phone.click("body")
     await writes(desk, agent, "Good morning again")
+    expect(hushedOnce).toBe(true)
+    hushed = undefined
     await phone.goto(`${at}/open/#/agents`)
     await phone.click("body")
     await Bun.sleep(500)

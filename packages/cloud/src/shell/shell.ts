@@ -168,8 +168,9 @@ export class Shell {
   }
   /** An agent's person says something to it: what it opens next, it opens before them. */
   async wrote(agent: string): Promise<void> {
-    const [at] = await this.deps.pages()
-    if (at) this.wroteFrom.set(agent, at.browser)
+    // Their page says which browser it is. Where it was at last may be told later than what they wrote.
+    const at = asking.getStore() ?? (await this.deps.pages())[0]?.browser
+    if (at) this.wroteFrom.set(agent, at)
   }
   /** A name for good: the device's, and a number where there are two of a kind. */
   private async nameOf({ browser, label }: Offer): Promise<string> {

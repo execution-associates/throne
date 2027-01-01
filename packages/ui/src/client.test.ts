@@ -51,5 +51,11 @@ test("what the page says of the person's own Chrome is in the address it sends t
       // Not 1: a page from before it marked its buttons says that, and it lets nothing.
       Array(4).fill(lets === undefined ? "" : `?own_chrome=${lets ? 2 : 0}`),
     )
+    asked.length = 0
+    await sendToTerminal("t1", "x", true, undefined, lets, "?shell=b1")
+    await queueToTerminal("t1", "x", undefined, lets, "?shell=b1")
+    expect(asked.map((one) => new URL(one, "http://page").search)).toEqual(
+      Array(2).fill(lets === undefined ? "?shell=b1" : `?own_chrome=${lets ? 2 : 0}&shell=b1`),
+    )
   }
 })
