@@ -64,6 +64,23 @@ export async function run(s: System) {
       ["Echo Survey the harbor", "Echo Survey the reef", "Echo Survey the bay"][n]!,
     )
   }
+  // Two agents put to work a second apart turn their marks together.
+  await s.page.bringToFront()
+  const working = '.mark[data-kind="working"]'
+  for (const [n, { address }] of agents.slice(1).entries()) {
+    if (n > 0) await Bun.sleep(1000)
+    await s.tool("send_agent", { agent: address, message: "PONDER: 5", expect_reply: false })
+  }
+  await s.page.waitForFunction(
+    (of) => {
+      const turns = [...document.querySelectorAll(of)].map((mark) => mark.getAnimations()[0])
+      return turns.length > 1 && turns.every((turn) => turn?.startTime === 0)
+    },
+    {},
+    working,
+  )
+  await s.page.waitForFunction((of) => document.querySelector(of) === null, {}, working)
+
   const all = async (word: string) => {
     for (const [n, page] of tabs.entries()) await sends(page, `${word} ${n + 1}`)
     // And nothing waits behind the streams of the others.

@@ -8,6 +8,7 @@ import { Effect, Layer } from "effect"
 import { App } from "../App.ts"
 import { AppRoute } from "../routes.ts"
 import { modalLog } from "../shell/modalLog.ts"
+import { keepInStep } from "../ui/inStep.ts"
 import { followKeyboard } from "../ui/keyboard.ts"
 import { longPressMenus } from "../ui/longPress.ts"
 import { focusUnderOutsidePress } from "../ui/pressThrough.ts"
@@ -126,6 +127,7 @@ const start = async () => {
   )
   focusUnderOutsidePress()
   followKeyboard()
+  keepInStep()
   longPressMenus()
   Layer.launch(Main).pipe(Effect.runFork)
   idle = ""
