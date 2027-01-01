@@ -10,6 +10,7 @@ import type { AgentAskView } from "../src/agent-asks.ts"
 import { linkAccess } from "../src/managed/routes.ts"
 import { pairWith, TestApp } from "../test/managed/app.ts"
 import { TestRelay } from "../test/managed/relay.ts"
+import { claudeStandIn } from "./push.ts"
 import { installCli, installThrone, type System, throne } from "./system.ts"
 import { restartWithReleases } from "./throne-updates.ts"
 
@@ -41,6 +42,7 @@ export async function run(s: System) {
   await installCli(s.home, "agent")
   await installThrone(s.home)
   const relay = new TestRelay()
+  let claude: Awaited<ReturnType<typeof claudeStandIn>> | undefined
   try {
     // Every action this throne has is decided on, so that a new one is never reachable by accident.
     const params = modernParams({}, { name: "throne-e2e", version: "1" })
@@ -400,6 +402,7 @@ export default Script.make("ebb", { run: () => Effect.succeed(null) })`,
     assert.match(dead, /: not running$/m)
     assert.match(dead, /laptop/)
     assert.doesNotMatch(dead, /open now|connected/)
+    claude = await claudeStandIn(s)
     await restartWithReleases(s)
     await s.until(
       async () => /: connected$/m.test((await throne(s, ["throne", "devices"])).out),
@@ -409,6 +412,15 @@ export default Script.make("ebb", { run: () => Effect.succeed(null) })`,
       () => TestApp.open(relay.site, pinned).catch(() => undefined),
       "the app back after the restart",
     )
+    // Claude Code was signed in at the machine's own shell: being on the link takes none of the
+    // owner's Duet channels and projects away, at the machine or in the app.
+    const names = (answer: { chats: Array<{ name: string }> }) =>
+      answer.chats.map((one) => one.name)
+    const theirs = ["ticket-500", "Ticket 500"]
+    assert.deepEqual(names(await s.api("claude-chats")), theirs)
+    const chats = await again.request("GET", "/api/claude-chats")
+    assert.equal(chats.status, 200, chats.text)
+    assert.deepEqual(names(chats.json()), theirs)
     // A terminal of the new session, for the removal below to close.
     back = again.open(`/ws/term?t=${shellAt}&cols=100&rows=30`)
     await s.until(async () => back.heard().includes("tide-42"), "the shell after the restart")
@@ -505,6 +517,7 @@ export default Script.make("ebb", { run: () => Effect.succeed(null) })`,
     ])
       assert.ok(!carried.includes(known), `the relay carried ${known}`)
   } finally {
+    void claude?.stop()
     relay.stop()
   }
 }
