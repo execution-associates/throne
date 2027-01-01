@@ -10,6 +10,7 @@ import { atmosphere } from "./spindrift/atmosphere.ts"
 import { AppRoute } from "./routes.ts"
 import { followDeploys } from "./shell/fresh.ts"
 import { modalLog } from "./shell/modalLog.ts"
+import { keepInStep } from "./ui/inStep.ts"
 import { followKeyboard } from "./ui/keyboard.ts"
 import { longPressMenus } from "./ui/longPress.ts"
 import { focusUnderOutsidePress } from "./ui/pressThrough.ts"
@@ -37,6 +38,7 @@ const Main = BrowserHost.mount(App, props, document.getElementById("app")!).pipe
 
 focusUnderOutsidePress()
 followKeyboard()
+keepInStep()
 longPressMenus()
 followDeploys()
 atmosphere()
