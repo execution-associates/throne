@@ -104,6 +104,9 @@ describe("delivery into a bot's terminal", () => {
     await h.store.touchChannel(w.jess.id)
     await fire("run_1", "first body")
     await until("the first save", () => bot.files.size === 1)
+    // While a pass still has the first, the second is a line of its own, which comes after it.
+    for (let state = ""; state !== "queued"; await Bun.sleep(5))
+      state = (await h.store.db.get<{ state: string }>("SELECT state FROM chat_bot_events"))!.state
     await fire("run_2", "second body")
     await until("saved again", () => [...bot.files.values()].at(-1)!.includes("second body"))
     bot.up = true
