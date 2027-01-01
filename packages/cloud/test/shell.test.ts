@@ -345,6 +345,12 @@ const press = (page: Page, label: string) =>
       return one !== undefined
     }, label),
   )
+/** Clicks into the message's field. It moves as its controls come, and a click can land where it was. */
+const into = (page: Page) =>
+  until(async () => {
+    await page.click("textarea[data-chat-draft]")
+    return page.evaluate(() => document.activeElement?.matches("textarea[data-chat-draft]"))
+  })
 /** What a page's keys came to: where each went, and how its terminal stood. */
 const keysOf = (page: Page) =>
   page
@@ -552,7 +558,7 @@ test("Run that in a shell so I can see it: a terminal opens beside the agent, an
   // As the person says it, on the page that they have open.
   const words = "textarea[data-chat-draft]"
   await page.waitForSelector(words, { visible: true })
-  await page.click(words)
+  await into(page)
   await page.keyboard.type("Run that in a shell so I can see it")
   await page.keyboard.press("Enter")
   // Nothing is pressed: the tab is there and in front, and the command is typed in it.
@@ -1720,7 +1726,7 @@ test("two people in one browser: nothing of the first is shown or done once the 
   // The browser's sign-in is replaced, and nobody told this page. What she sends goes to nobody. She has
   // typed it before: the page empties itself as soon as it hears no, which may be at once.
   const one = await hers()
-  await one.click(words)
+  await into(one)
   await one.keyboard.type("Tell everybody")
   await signIn(one, "account-fay-66666")
   await one.keyboard.press("Enter")
@@ -1760,7 +1766,7 @@ test("a bot has the shell as an agent has: its terminal is a tab beside its chat
   await page.waitForSelector(words, { visible: true })
   // An agent runs in none of the terminals here, and a bot is one.
   expect(await page.evaluate(() => document.body.innerText)).not.toMatch(/^Terminal$/m)
-  await page.click(words)
+  await into(page)
   await page.keyboard.type("Show me the tide in a shell")
   await page.keyboard.press("Enter")
   await shows(page, /^high-9$/m)
@@ -1889,7 +1895,7 @@ test("a terminal comes in the browser where it was asked for, and one that sleep
     const writes = async (page: Page, agent: string, text: string) => {
       await page.goto(`${at}/open/#/agent/${agent}`)
       await page.waitForSelector("textarea[data-chat-draft]", { visible: true })
-      await page.click("textarea[data-chat-draft]")
+      await into(page)
       await page.keyboard.type(text)
       // Enter is another line on a phone.
       await press(page, "Send")
