@@ -279,6 +279,27 @@ export function changeWith(table: string, ...statements: string[]): void {
   }
 }
 
+/** Holds every database that has this table, so that nobody else opens it, until what it answers is called. */
+export function locked(table: string): () => void {
+  const held = [
+    ...new Bun.Glob("**/*.sqlite").scanSync({ cwd: join(kept, "state"), absolute: true }),
+  ].flatMap((at) => {
+    const db = new Database(at)
+    // What was cut off may hold it for a moment longer on a busy machine.
+    db.run("PRAGMA busy_timeout=5000")
+    if (!db.query("SELECT 1 FROM sqlite_master WHERE name=?").get(table)) return (db.close(), [])
+    db.run("PRAGMA locking_mode=EXCLUSIVE")
+    db.run("BEGIN EXCLUSIVE")
+    return [db]
+  })
+  return () => {
+    for (const db of held) {
+      db.run("ROLLBACK")
+      db.close()
+    }
+  }
+}
+
 /** What their deployment gives them from their next start on. */
 export const deploy = (more: Readonly<Record<string, string>>): void => {
   given = { ...given, ...more }
