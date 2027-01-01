@@ -13,14 +13,14 @@ afterEach(async () => {
   await Promise.all(opened.splice(0).map((db) => db.close()))
 })
 
-test("pins keep the order they were made in, survive a reopen, and a re-pin does not move one", async () => {
+test("a new pin goes to the top, pins survive a reopen, and a re-pin does not move one", async () => {
   const db = await fresh()
   const pins = new Pins(db)
   expect(await pins.all()).toEqual([])
   await pins.set("t3", true)
   await pins.set("macmini/t2", true)
-  expect(await pins.set("t3", true)).toEqual(["t3", "macmini/t2"])
-  expect(await new Pins(db).all()).toEqual(["t3", "macmini/t2"])
+  expect(await pins.set("t3", true)).toEqual(["macmini/t2", "t3"])
+  expect(await new Pins(db).all()).toEqual(["macmini/t2", "t3"])
   expect(await pins.set("t3", false)).toEqual(["macmini/t2"])
   expect(await pins.set("t9", false)).toEqual(["macmini/t2"])
 })
@@ -31,7 +31,7 @@ test("a pin of a terminal that is gone drops on the next write", async () => {
   await pins.set("t4", true)
   await pins.set("macmini/t2", true)
   // t4 closed; macmini is out of reach, so its pin stays.
-  expect(await pins.set("t5", true, (one) => one === "t4")).toEqual(["t3", "macmini/t2", "t5"])
+  expect(await pins.set("t5", true, (one) => one === "t4")).toEqual(["t5", "macmini/t2", "t3"])
 })
 
 test("a reorder puts the keys given first, the rest after, and passes over what is not pinned", async () => {

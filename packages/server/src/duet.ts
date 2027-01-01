@@ -52,7 +52,10 @@ export interface DuetSession {
 type Row = Readonly<Record<string, unknown>>
 const duetTag = "config:aibo"
 const live = (one: Row) =>
-  (one.session_status === "running" || one.session_status === "idle") &&
+  // One stopped on a permission is as live as any: it is waiting on him.
+  (one.session_status === "running" ||
+    one.session_status === "idle" ||
+    one.session_status === "requires_action") &&
   typeof one.id === "string" &&
   Array.isArray(one.tags) &&
   one.tags.includes(duetTag)
@@ -108,7 +111,7 @@ export function duet({ call, apiError, post, inactive }: ClaudeSessions): Duet {
       if (found) return found
     }
     throw new DuetAway(
-      `no live Duet coordinator: no running or idle session titled ${title}${exclude ? ` other than ${exclude}` : ""}`,
+      `no live Duet coordinator: no live session titled ${title}${exclude ? ` other than ${exclude}` : ""}`,
       404,
     )
   }

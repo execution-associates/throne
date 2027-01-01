@@ -33,14 +33,16 @@ export async function run(s: System) {
   await chooseMenu(page, '[aria-label="Bots"] a[title="cy"]', "Pin", "right")
   await page.waitForSelector('[aria-label="Pinned"] a[title="cy"]')
   assert.deepEqual(await rows("Bots"), ["ada", "bea", "dee"])
-  assert.equal(await page.$('[aria-label="Bots"] .row-grip'), null)
+  // The section's own head has a grip; no unpinned row does.
+  assert.equal(await page.$('[aria-label="Bots"] > :not(.rail-head) .row-grip'), null)
   assert.equal(await page.$('[aria-label="Bots"] [aria-keyshortcuts*="Alt+ArrowUp"]'), null)
   await s.until(
     async () => (await s.api<Pins>("pins")).pins.includes("bot:cy"),
     "pin saved by Chrome",
   )
   await s.tool("pin_bot", { name: "ada", pinned: true })
-  assert.deepEqual((await s.api<Pins>("pins")).pins, ["bot:cy", "bot:ada"])
+  // The newest pin is at the top.
+  assert.deepEqual((await s.api<Pins>("pins")).pins, ["bot:ada", "bot:cy"])
 
   for (const [path, method, body] of [
     ["bot-order", "PUT", { names: ["cy"] }],
@@ -61,8 +63,8 @@ export async function run(s: System) {
   assert.deepEqual(await rows("Pinned"), ["cy", "ada"])
   await s.api("bots/cy", undefined, "DELETE")
   assert.deepEqual((await s.api<Pins>("pins/bot", { name: "bea", pinned: true })).pins, [
-    "bot:ada",
     "bot:bea",
+    "bot:ada",
   ])
   assert.deepEqual((await s.api<Pins>("pins/bot", { name: "ada", pinned: false })).pins, [
     "bot:bea",
@@ -188,15 +190,15 @@ async function resumedKeepsPin(s: System, address: string) {
     return !all.some((one) => one.address === address)
   }, "the survey finished")
   await s.tool("pin_bot", { name: "dee", pinned: true })
-  assert.deepEqual(await pins(), [...before, "bot:dee"])
+  assert.deepEqual(await pins(), ["bot:dee", ...before])
   await s.tool("resume_agent", { agent: address })
   const back = await s.until(async () => {
     const all = await s.tool<Array<Listed & { title: string }>>("list_agents", {})
     return all.find((one) => one.title === "Reef survey" && one.address !== address)
   }, "the resumed survey")
   assert.deepEqual(await pins(), [
-    ...before.map((key) => (key === address ? back.address : key)),
     "bot:dee",
+    ...before.map((key) => (key === address ? back.address : key)),
   ])
   await page.goto(`${s.base}/now`)
   await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')

@@ -1602,6 +1602,21 @@ away, and its pushes wait. `send_to_duet` and `send_to_claude_project` write to 
 `list_coordinators` lists both. `THRONE_CLAUDE_SESSIONS_URL` puts a stand-in in place of Claude's API, for the
 end-to-end tests.
 
+The Claude page (`ui/src/claude/`, `/chats`) has the same channels and projects as chats: their timelines,
+threads and a composer, over `/api/claude-chats` (`claude-chats.ts`), which calls the channel API claude.ai's
+own app does. A Duet channel is found by its coordinator's session, which says the channel it is for. The page
+reads the open chat every 4 seconds. A message posted there is the person's own, so the routes are no actions:
+no agent has them as a tool, and a post is taken only from the person's own page (never a call naming a
+terminal, carrying a token, or an Access service token). That stops an agent by accident, not one set on it: on
+this machine an agent runs as the person, can forge a page's headers, and has the same Claude login. Beside an open chat are a
+project’s threads or a Duet channel’s tasks with their steps, read again every 15 seconds. A permission a session is
+stopped on shows as its card, to be read; it is approved in claude.ai, which refuses an answer sent from here, as
+every other card and question is. Duet channels are grouped as claude.ai keeps them
+(`/v1/code/channel-groups`), read and saved there. In the sidebar Duet and Projects are sections of their
+own, there only with chats to list, so not when Claude Code is signed out; a chat or a group can be pinned (`chat:<id>` among the pins). The sidebar’s sections are dragged by their grips into
+the person’s order (`sectionOrder` in the UI’s state). Settings › Agents › Claude chats turns all of it off
+(`THRONE_CLAUDE_CHATS`).
+
 `list_claude_sessions`, `read_claude_session` and `send_to_claude_session` (`claude-own-sessions.ts`) reach
 the person's other claude.ai sessions over the same login: cloud Claude Code sessions, Remote Control sessions,
 and the coordinators and threads above, each labelled. claude.ai chats are not reachable, as Claude Code's login

@@ -2274,7 +2274,7 @@ test("resume_agent brings a finished agent back in its folder, staying as a shel
   await w.tool("pin_agent", { terminal: "t5", pinned: true })
   const done = await w.http("POST", "agents/resume", { agent: "t3" })
   expect(done.json).toEqual({ address: "t9" })
-  expect(await new Pins(w.deps.store).all()).toEqual(["t1", "t9", "t5"])
+  expect(await new Pins(w.deps.store).all()).toEqual(["t5", "t9", "t1"])
   expect(w.runs.at(-1)).toMatchObject({
     argv: ["claude", "--continue"],
     cwd: "/p/exa/throne/wt",

@@ -1,3 +1,5 @@
+import { mergeOrder, type SectionKey, sectionDragKey, sectionOrderOf } from "./domain/pinOrder.ts"
+import { claudeUrl } from "./claude/mark.ts"
 import { chatInput, isSessionCommand } from "./agent/Chat.ts"
 import {
   comboOf,
@@ -330,6 +332,9 @@ import { DocsIndex, type LibraryOwner } from "./docs/DocsIndex.ts"
 import { JobNew } from "./jobs/JobNew.ts"
 import { JobPage } from "./jobs/JobPage.ts"
 import { JobsIndex, JobsTabs } from "./jobs/JobsIndex.ts"
+import { ClaudePage } from "./claude/ClaudePage.ts"
+import { ReadClaudeGroups, SaveClaudeGroups } from "./claude/groups.ts"
+import { watchClaudeChats } from "./claude/watch.ts"
 import { LogPage } from "./log/LogPage.ts"
 import { SetupPage } from "./setup/SetupPage.ts"
 import { bodyClass, pageClass } from "./jobs/parts.ts"
@@ -361,6 +366,7 @@ import {
   rowRoute,
   connectionsRoute,
   askRoute,
+  claudeRoute,
   chatLinkOf,
   href,
   oldLinkOf,
@@ -375,7 +381,14 @@ import {
 } from "./settings/rows.ts"
 import { ConnectionsView } from "./connections/Connections.ts"
 import { watchApps } from "./connections/watch.ts"
-import { libraryPinRoute, pinnedRows, UnpinLibrary, watchLibraryPins } from "./docs/pinned.ts"
+import {
+  chatPin,
+  groupPin,
+  libraryPinRoute,
+  pinnedRows,
+  UnpinLibrary,
+  watchLibraryPins,
+} from "./docs/pinned.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
 import { endPeek, leavePeek, peekEnding, peekOpen, turnPeek } from "./domain/peek.ts"
@@ -394,7 +407,15 @@ import { ParkedView, parkedAddress, parkedByAgentId, parkedTerminal } from "./ag
 import { AgentsList, BotsList } from "./shell/Lists.ts"
 import { RowMenu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
-import { doneAskRoute, pinLink, doneSection, Rail, RailStrip, TabBar } from "./shell/Rail.ts"
+import {
+  doneAskRoute,
+  pinLink,
+  sectionHeadRef,
+  doneSection,
+  Rail,
+  RailStrip,
+  TabBar,
+} from "./shell/Rail.ts"
 import { dragThreshold, dropOf, movedBy } from "./domain/pinOrder.ts"
 import { UsageFooter, UsageStrip } from "./shell/Usage.ts"
 import { Inbox } from "./shell/Inbox.ts"
@@ -1127,6 +1148,62 @@ const menuItemsOf = (
       ],
     }
   }
+  if (kind === "chat") {
+    const chat = model.claudeChats.find((one) => one.id === id)
+    if (!chat) return { label: id, items: [] }
+    return {
+      label: chat.name,
+      items: [
+        { id: "open", label: "Open", danger: false },
+        {
+          id: "claude",
+          label: "Open in claude.ai",
+          danger: false,
+          href: claudeUrl(chat.id, chat.kind),
+        },
+        model.pins.includes(chatPin(chat.id))
+          ? { id: "unpin", label: "Unpin", danger: false }
+          : { id: "pin", label: "Pin", danger: false },
+        ...(chat.kind === "duet"
+          ? [
+              ...model.claudeGroups
+                .filter((group) => !group.channels.includes(chat.id))
+                .map((group) => group.name)
+                .map((group) => ({
+                  id: `group:${group}`,
+                  label: `Move to ${group}`,
+                  danger: false,
+                })),
+              { id: "newgroup", label: "New group…", danger: false },
+              ...(model.claudeGroups.some((group) => group.channels.includes(chat.id))
+                ? [{ id: "ungroup", label: "Remove from group", danger: false }]
+                : []),
+            ]
+          : []),
+      ],
+    }
+  }
+  if (kind === "chatgroup")
+    return {
+      label: id,
+      items: [
+        model.claudeGroups.some(
+          (group) => group.name === id && model.pins.includes(groupPin(group.id)),
+        )
+          ? { id: "unpin", label: "Unpin", danger: false }
+          : { id: "pin", label: "Pin", danger: false },
+        { id: "rename", label: "Rename…", danger: false },
+        { id: "dissolve", label: "Ungroup its channels", danger: false },
+      ],
+    }
+  if (kind === "section")
+    return {
+      label: "Section",
+      items: [
+        { id: "up", label: "Move up", danger: false },
+        { id: "down", label: "Move down", danger: false },
+      ],
+    }
   if (kind === "theme") {
     const theme = allThemes(model).find((one) => one.id === id)
     if (!theme) return { label: "Theme", items: [] }
@@ -1484,6 +1561,8 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   helpQuery: "",
   recordingShortcut: null,
   agentOrder: "priority",
+  sectionOrder: [],
+  claudeGroups: [],
   uiStateRead: false,
   remote: {},
   sdkLive: {},
@@ -1518,6 +1597,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   jobRuns: null,
   libraryPins: [],
   appsWaiting: 0,
+  claudeChats: [],
   made: 0,
 })
 
@@ -1813,6 +1893,40 @@ export const App = Html.component({
         ? $.set(base)
         : $.set({ ...base, renaming: { id: `machine:${id}`, draft: name } })
     }
+    /** Channels into the group of a name, or ("") out of theirs; or a group renamed or undone. */
+    const groupChats = (base: AppModel, chats: ReadonlyArray<string>, name: string) =>
+      $.set(base).run(SaveClaudeGroups.make({ chats, id: "", name }))
+    const editGroup = (base: AppModel, group: string, name: string) => {
+      const id = model.claudeGroups.find((one) => one.name === group)?.id
+      return id === undefined
+        ? $.set(base)
+        : $.set(base).run(SaveClaudeGroups.make({ chats: [], id, name }))
+    }
+    /** The sidebar's sections in a new order, on screen at once and kept for every device. */
+    const orderSections = (base: AppModel, shown: ReadonlyArray<string>) => {
+      const order = mergeOrder(sectionOrderOf(model.sectionOrder), shown)
+      return $.set({ ...base, sectionOrder: order }).run(SaveUiState.make({ sectionOrder: order }))
+    }
+    /** The movable sections that are on screen, in order: a move is among these. */
+    const sectionsShown = () => {
+      const seen = together(model)
+      return sectionOrderOf(model.sectionOrder).filter((one) =>
+        one === "duet" || one === "projects"
+          ? seen.claudeChats.some(
+              (chat) =>
+                chat.kind === (one === "duet" ? "duet" : "project") &&
+                !seen.pins.includes(chatPin(chat.id)),
+            )
+          : one === "bots"
+            ? seen.world.bots.length > 0 || offers("POST bots")
+            : one === "terminals"
+              ? shells(seen.world).length > 0
+              : true,
+      )
+    }
+    /** What a drag moves among: the pins on screen, or the sections. */
+    const draggedAmong = (name: string) =>
+      name.startsWith("section:") ? sectionsShown().map(sectionDragKey) : shownPins()
     /** The pins on screen, and how a new order of them is kept: the page's, where there are several machines. */
     const shownPins = () => {
       return pinnedRows(together(model)).map((one) => one.key)
@@ -1832,7 +1946,7 @@ export const App = Html.component({
               ]),
             ],
           })
-        : reorderPins(base, [...order, ...base.pins.filter((one) => !order.includes(one))])
+        : reorderPins(base, mergeOrder(base.pins, order))
     /** The world's asks once throne learns of `ask`: held while open, kept for Done once settled. */
     const asksWith = (ask: Ask, now: number): Partial<World> => {
       const { machine } = offMachine(ask.id)
@@ -1883,7 +1997,7 @@ export const App = Html.component({
       if (machine !== undefined) {
         const had = pinsWith(model.pins, world.others, key).filter((one) => one !== key)
         return $.set({
-          ...withOther(machine, { pins: pinned ? [...had, key] : had }),
+          ...withOther(machine, { pins: pinned ? [key, ...had] : had }),
           menu: null,
         }).run(SavePinOn.make({ machine, key: own, pinned }))
       }
@@ -1891,7 +2005,7 @@ export const App = Html.component({
       const pins = pinned
         ? model.pins.includes(key)
           ? model.pins
-          : [...model.pins, key]
+          : [key, ...model.pins]
         : model.pins.filter((one) => one !== key)
       return $.set({ ...model, menu: null, pins, pinRev: rev }).run(
         SavePin.make({ key, pinned, rev }),
@@ -2973,6 +3087,36 @@ export const App = Html.component({
             })
           return $.set({ ...model, menu: null })
         }
+        if (kind === "section") {
+          const order = [...sectionsShown()]
+          const at = order.indexOf(id as SectionKey)
+          const to = at + (message.id === "up" ? -1 : 1)
+          if (at < 0 || to < 0 || to >= order.length) return $.set({ ...model, menu: null })
+          order.splice(to, 0, ...order.splice(at, 1))
+          return orderSections({ ...model, menu: null }, order)
+        }
+        if (kind === "chat" && message.id.startsWith("group:"))
+          return groupChats({ ...model, menu: null }, [id], message.id.slice("group:".length))
+        if (kind === "chat" && message.id === "ungroup")
+          return groupChats({ ...model, menu: null }, [id], "")
+        if (kind === "chat" && message.id === "newgroup")
+          return $.set({ ...model, menu: null, renaming: { id: `chatgroup-new:${id}`, draft: "" } })
+        if (kind === "chatgroup" && (message.id === "pin" || message.id === "unpin")) {
+          const group = model.claudeGroups.find((one) => one.name === id)
+          return group === undefined
+            ? $.set({ ...model, menu: null })
+            : pin(groupPin(group.id), message.id === "pin")
+        }
+        if (kind === "chatgroup")
+          return message.id === "rename"
+            ? $.set({ ...model, menu: null, renaming: { id: `chatgroup:${id}`, draft: id } })
+            : editGroup({ ...model, menu: null }, id, "")
+        // Its link has opened it.
+        if (kind === "chat" && message.id === "claude") return $.set({ ...model, menu: null })
+        if (kind === "chat")
+          return message.id === "open"
+            ? $.set({ ...model, menu: null }).run(go(claudeRoute(id)))
+            : pin(chatPin(id), message.id === "pin")
         if (kind === "library") {
           const chosen = model.libraryPins.find((one) => libraryPinKey(one) === id)
           if (chosen === undefined) return $.set(model)
@@ -3072,6 +3216,15 @@ export const App = Html.component({
       }
       case "SubmittedRename": {
         const renaming = model.renaming
+        if (renaming?.id.startsWith("chatgroup")) {
+          const name = renaming.draft.trim().slice(0, 60)
+          const closed = { ...model, renaming: null }
+          if (name === "") return $.set(closed)
+          const [what, of = ""] = renaming.id.split(/:(.*)/s)
+          return what === "chatgroup-new"
+            ? groupChats(closed, [of], name)
+            : editGroup(closed, of, name)
+        }
         if (renaming?.id.startsWith("machine:"))
           return $.set({ ...model, renaming: null }).run(
             RenameMachine.make({
@@ -3347,6 +3500,17 @@ export const App = Html.component({
         return message.waiting === model.appsWaiting
           ? model
           : $.set({ ...model, appsWaiting: message.waiting })
+      case "ListedClaudeChats":
+        // The same list again changes nothing, so nothing is drawn again.
+        return JSON.stringify([message.chats, message.groups]) ===
+          JSON.stringify([model.claudeChats, model.claudeGroups])
+          ? model
+          : $.set({ ...model, claudeChats: message.chats, claudeGroups: message.groups })
+      case "SavedClaudeGroups":
+        // Read what Claude has now, whether or not it took the change.
+        return $.set(
+          message.error === "" ? model : notice(model, message.error, { error: true }),
+        ).run(ReadClaudeGroups.make())
       case "TickedReads": {
         const rev = world.askRev + 1
         const next = withWorld({ askRev: rev })
@@ -3841,9 +4005,13 @@ export const App = Html.component({
           empty &&
           (kept === "grouped" || kept === "priority")
         ) {
-          return $.set({ ...model, panes, uiStateRead: true, agentOrder: kept }).run(
-            SaveUiState.make({ agentOrder: kept }),
-          )
+          return $.set({
+            ...model,
+            panes,
+            uiStateRead: true,
+            sectionOrder: message.sectionOrder ?? model.sectionOrder,
+            agentOrder: kept,
+          }).run(SaveUiState.make({ agentOrder: kept }))
         }
         // throne's views, but a switch made here and not yet kept stays as it was made.
         const saving = Object.fromEntries(
@@ -3861,6 +4029,7 @@ export const App = Html.component({
         const read: AppModel = {
           ...model,
           uiStateRead: true,
+          sectionOrder: message.sectionOrder ?? model.sectionOrder,
           minimizedAsks: { ...message.minimizedAsks, ...minimizing },
           folded: pressed ? { ...message.folded, ...pressed.folded } : message.folded,
           agentOrder: (pressed && pressed.order) || (message.agentOrder ?? "priority"),
@@ -5343,7 +5512,7 @@ export const App = Html.component({
 
       // The pins' order: a drag on a pinned row, or Alt+↑/↓ on it.
       case "PressedPinRow": {
-        const shown = shownPins()
+        const shown = draggedAmong(message.key)
         if (!shown.includes(message.key)) return model
         return $.set({
           ...model,
@@ -5366,7 +5535,9 @@ export const App = Html.component({
                     height: rect.value.height,
                   })
                 : Component.noop
-            return HtmlCommand.measure(pinLink.at(key), measured)
+            return key.startsWith("section:") || key.startsWith("chat:group_")
+              ? HtmlCommand.measure(sectionHeadRef.at(key), measured)
+              : HtmlCommand.measure(pinLink.at(key), measured)
           }),
         )
       }
@@ -5389,10 +5560,15 @@ export const App = Html.component({
         const drag = model.pinDrag
         if (drag === null) return model
         // The order of the pins on screen; any pin of something not there keeps its place after.
-        const drop = drag.active ? dropOf(shownPins(), drag) : null
+        const drop = drag.active ? dropOf(draggedAmong(drag.name), drag) : null
         return drop === null
           ? $.set({ ...model, pinDrag: null })
-          : orderPins({ ...model, pinDrag: null }, drop.order)
+          : drag.name.startsWith("section:")
+            ? orderSections(
+                { ...model, pinDrag: null },
+                drop.order.map((one) => one.replace("section:", "")),
+              )
+            : orderPins({ ...model, pinDrag: null }, drop.order)
       }
       case "CancelledPinDrag":
         return model.pinDrag === null ? model : $.set({ ...model, pinDrag: null })
@@ -6045,6 +6221,9 @@ export const App = Html.component({
         ),
       ),
     model.visible && watchLibraryPins,
+    model.visible &&
+      offers("GET claude-chats") &&
+      watchClaudeChats((chats, groups) => AppMessage.ListedClaudeChats({ chats, groups })),
     // The mark on Connections: soon out after the sign-in that clears it, else now and then.
     model.visible &&
       hasConnections() &&
@@ -6288,6 +6467,13 @@ export const App = Html.component({
           : []),
       ]),
     // A pinned row pressed for a drag ends wherever the pointer is let go.
+    // A section's head is outside the pinned list, so the pointer is followed everywhere.
+    model.pinDrag?.name.startsWith("section:") === true &&
+      Subscription.make("section-drag", "moves", () =>
+        Stream.fromEventListener<PointerEvent>(document, "pointermove").pipe(
+          Stream.map(({ clientY }) => AppMessage.MovedPinDrag({ y: clientY })),
+        ),
+      ),
     model.pinDrag !== null &&
       HtmlSubscription.onDocument("pointerup", () => AppMessage.ReleasedPinDrag()),
     model.pinDrag !== null &&
@@ -6384,11 +6570,18 @@ export const App = Html.component({
             })()
           : renameTarget(world, model.renaming.id)
     const ofMachine = model.renaming?.id.startsWith("machine:") === true
-    const renamingTitle = ofMachine
-      ? calledOf(world, model.renaming!.id.slice("machine:".length))
-      : renaming === undefined
-        ? undefined
-        : titleOf(renaming)
+    // A group of channels being made or renamed, in the same dialog.
+    const ofGroup = model.renaming?.id.startsWith("chatgroup") === true
+    const newGroup = model.renaming?.id.startsWith("chatgroup-new:") === true
+    const renamingTitle = ofGroup
+      ? newGroup
+        ? "New group"
+        : model.renaming!.id.slice("chatgroup:".length)
+      : ofMachine
+        ? calledOf(world, model.renaming!.id.slice("machine:".length))
+        : renaming === undefined
+          ? undefined
+          : titleOf(renaming)
     const deleting =
       model.deletingBot === null
         ? undefined
@@ -6446,6 +6639,17 @@ export const App = Html.component({
           })
         case "file":
           return FilePage(h)
+        case "claude":
+          return ClaudePage(h, {
+            key: `claude:${place.chat}`,
+            props: {
+              chat: place.chat,
+              thread: place.thread,
+              now: model.now,
+              narrow: model.narrow,
+              folded: !model.railOpen,
+            },
+          })
         case "log":
           return LogPage(h, { key: "log", props: { now: model.now } })
         case "webhooks":
@@ -6886,7 +7090,7 @@ export const App = Html.component({
               .children(
                 dialog
                   .title(h.h2.class("text-18 font-medium text-strong wrap-anywhere"))
-                  .children(`Rename ${renamingTitle ?? ""}`),
+                  .children(newGroup ? "New group" : `Rename ${renamingTitle ?? ""}`),
                 h.div.class("relative").children(
                   dialog
                     .initialFocus(
@@ -6896,33 +7100,34 @@ export const App = Html.component({
                       ),
                     )
                     .attr("type", "text")
-                    .attr("aria-label", ofMachine ? "Name" : "Title")
-                    .attr("maxlength", ofMachine ? "60" : "80")
+                    .attr("aria-label", ofMachine || ofGroup ? "Name" : "Title")
+                    .attr("maxlength", ofMachine || ofGroup ? "60" : "80")
                     .attr("value", model.renaming?.draft ?? "")
                     // A shell's starts empty: its name now, faint, as the hint.
-                    .attr("placeholder", renamingTitle ?? "")
+                    .attr("placeholder", newGroup ? "Commercial" : (renamingTitle ?? ""))
                     .on("input", ({ value }) => AppMessage.TypedRename({ text: value })),
                   !ofMachine &&
+                    !ofGroup &&
                     NameWithAi(h, renamingTitle ?? "it").on("click", AppMessage.NamedWithAi()),
                 ),
                 h.p
                   .class("text-12 text-muted")
                   .children(
-                    ofMachine
-                      ? "Leave it empty for the name it gives itself."
-                      : "Leave it empty to show the title its program sets.",
+                    ofGroup
+                      ? "Channels in a group sit together under it in the sidebar."
+                      : ofMachine
+                        ? "Leave it empty for the name it gives itself."
+                        : "Leave it empty to show the title its program sets.",
                   ),
-                h.div
-                  .class("flex flex-wrap gap-2")
-                  .children(
-                    h.button
-                      .class("button button-primary", buttonClass("primary"))
-                      .attr("type", "submit")
-                      .children("Rename"),
-                    dialog
-                      .close(h.button.class("button", buttonClass("secondary")))
-                      .children("Cancel"),
-                  ),
+                h.div.class("flex flex-wrap gap-2").children(
+                  h.button
+                    .class("button button-primary", buttonClass("primary"))
+                    .attr("type", "submit")
+                    .children(newGroup ? "Create" : "Rename"),
+                  dialog
+                    .close(h.button.class("button", buttonClass("secondary")))
+                    .children("Cancel"),
+                ),
               ),
         }),
         Modal(h, {

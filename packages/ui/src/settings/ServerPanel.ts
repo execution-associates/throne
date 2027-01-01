@@ -22,6 +22,7 @@ import { count, OpenRow, Setting, SettingRows, unread } from "./Setting.ts"
 
 /** The parts throne's own settings are drawn in, each with its fields and its Save. */
 const Part = Schema.Literals([
+  "claude",
   "owner",
   "remote",
   "admins",
@@ -97,6 +98,7 @@ interface PartOf {
 }
 
 const parts: Readonly<Record<Part, PartOf>> = {
+  claude: { at: { section: "agents", row: "claude-chats" }, names: ["THRONE_CLAUDE_CHATS"] },
   owner: { at: { section: "server", row: "owner" }, names: ["THRONE_OWNER_NAME"] },
   remote: {
     at: { section: "server", row: "remote" },
@@ -160,6 +162,8 @@ const summaryOf = (loaded: ServerSettings, part: Part): string => {
   const value = (name: string) => loaded.settings.find((one) => one.name === name)?.value ?? ""
   const on = (name: string) => (isOn(value(name)) ? "on" : "off")
   switch (part) {
+    case "claude":
+      return isOn(value("THRONE_CLAUDE_CHATS")) ? "On" : "Off"
     case "owner":
       return value("THRONE_OWNER_NAME") || "Owner"
     case "remote": {

@@ -65,7 +65,7 @@
   background-color: var(--plate);
   box-shadow:
     0 0 0 1px var(--box-edge),
-    0 4px 20px rgb(0 0 0 / 3.5%);
+    var(--input-depth);
 }
 .app[data-scheme="dark"] .compose-box {
   background-color: color-mix(in srgb, var(--fg) 9%, var(--plate));
@@ -77,12 +77,25 @@
   --box-edge: color-mix(in srgb, var(--fg) 26%, transparent);
 }
 
-/* A field is a well: filled, with a line that comes up strong while it is typed in. */
+/* What every input stands on the page by, as claude.ai's do: one wide soft shadow. A dark
+   page takes more of it to show. */
+:root,
+.app {
+  --input-depth: 0 4px 20px rgb(0 0 0 / 7.5%);
+}
+.app[data-scheme="dark"] {
+  --input-depth: 0 4px 20px rgb(0 0 0 / 30%);
+}
+
+/* A field is filled, with a line that comes up strong while it is typed in. */
 .field {
   background-color: var(--well);
+  box-shadow: var(--input-depth);
 }
 .field:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--white);
+  box-shadow:
+    inset 0 0 0 1px var(--white),
+    var(--input-depth);
 }
 
 @media (width < 860px) {
@@ -145,6 +158,9 @@
 }
 .tabbar-tabs:has(:nth-child(6).tabbar-tab-on)::before {
   transform: translateX(500%);
+}
+.tabbar-tabs:has(:nth-child(7).tabbar-tab-on)::before {
+  transform: translateX(600%);
 }
 
 .tabbar-icon .glyph {
@@ -368,4 +384,105 @@
 :is(.pane-tab, .pane-switch-item):has(> button:first-child:focus-visible) {
   outline: var(--ring, 2px) solid var(--peach);
   outline-offset: 1px;
+}
+
+/* Claude's channel and project colours, by Claude's names, drawn toward the theme's ink so
+   each reads on a light theme and a dark one. */
+.claude-mark[data-tint] {
+  color: color-mix(in oklab, var(--tint) 85%, var(--text));
+}
+.claude-mark:is([data-tint="rose"], [data-tint="magenta"]) {
+  --tint: oklch(0.62 0.19 0);
+}
+.claude-mark:is([data-tint="clay"], [data-tint="orange"]) {
+  --tint: oklch(0.66 0.17 45);
+}
+.claude-mark:is([data-tint="ochre"], [data-tint="yellow"]) {
+  --tint: oklch(0.72 0.14 85);
+}
+.claude-mark:is([data-tint="mineral"], [data-tint="aqua"]) {
+  --tint: oklch(0.65 0.11 180);
+}
+.claude-mark[data-tint="green"] {
+  --tint: oklch(0.65 0.17 140);
+}
+.claude-mark:is([data-tint="cornflower"], [data-tint="blue"]) {
+  --tint: oklch(0.6 0.17 255);
+}
+.claude-mark:is([data-tint="heather"], [data-tint="violet"]) {
+  --tint: oklch(0.6 0.19 295);
+}
+.claude-mark[data-tint="red"] {
+  --tint: oklch(0.6 0.21 27);
+}
+/* In the sidebar a mark is the size of an agent's, clear of its name. */
+.row-claude .claude-mark svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2;
+}
+.claude-unread {
+  background: oklch(0.6 0.17 255);
+}
+
+/* Where a thread stands: a dashed ring at rest, turning while worked on, half full where it
+   waits on the person, full when done. */
+.claude-state {
+  border: 1.5px dashed var(--muted);
+}
+.claude-state[data-state="working"] {
+  border: 1.5px solid color-mix(in srgb, var(--muted) 35%, transparent);
+  border-top-color: oklch(0.6 0.17 255);
+  animation: claude-turn 1s linear infinite;
+}
+.claude-state[data-state="waiting"] {
+  border: 1.5px solid color-mix(in oklab, oklch(0.6 0.15 60) 70%, var(--text));
+  background: linear-gradient(
+    90deg,
+    transparent 50%,
+    color-mix(in oklab, oklch(0.6 0.15 60) 70%, var(--text)) 50%
+  );
+}
+.claude-state[data-state="done"] {
+  border: 1.5px solid var(--muted);
+  background: var(--muted);
+}
+@keyframes claude-turn {
+  to {
+    rotate: 360deg;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .claude-state[data-state="working"] {
+    animation: none;
+  }
+}
+.claude-state[data-state="review"] {
+  border: 1.5px solid color-mix(in oklab, oklch(0.55 0.15 150) 70%, var(--text));
+}
+.claude-status[data-state="waiting"] {
+  color: color-mix(in oklab, oklch(0.55 0.15 55) 45%, var(--text));
+  font-weight: 600;
+}
+.claude-status[data-state="review"] {
+  color: color-mix(in oklab, oklch(0.55 0.15 150) 45%, var(--text));
+  font-weight: 600;
+}
+/* In a chat's header its mark is the size of the title. */
+.claude-title .claude-mark svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.7;
+}
+
+/* A permission waiting on the person stands off the page as claude.ai's does. */
+.claude-card {
+  background-color: var(--plate);
+  box-shadow: var(--input-depth);
+}
+
+/* A chat's glyph, a size under the rows' other icons. */
+.claude-mark svg {
+  width: 14px;
+  height: 14px;
 }
