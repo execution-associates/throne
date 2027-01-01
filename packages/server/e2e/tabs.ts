@@ -66,10 +66,12 @@ export async function run(s: System) {
   }
   // Two agents put to work a second apart turn their marks together.
   await s.page.bringToFront()
+  // The test's Chrome asks for reduced motion, under which nothing turns.
+  await s.page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "no-preference" }])
   const working = '.mark[data-kind="working"]'
   for (const [n, { address }] of agents.slice(1).entries()) {
     if (n > 0) await Bun.sleep(1000)
-    await s.tool("send_agent", { agent: address, message: "PONDER: 5", expect_reply: false })
+    await s.tool("send_agent", { agent: address, message: "PONDER: 8", expect_reply: false })
   }
   await s.page.waitForFunction(
     (of) => {
@@ -80,6 +82,7 @@ export async function run(s: System) {
     working,
   )
   await s.page.waitForFunction((of) => document.querySelector(of) === null, {}, working)
+  await s.page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }])
 
   const all = async (word: string) => {
     for (const [n, page] of tabs.entries()) await sends(page, `${word} ${n + 1}`)
